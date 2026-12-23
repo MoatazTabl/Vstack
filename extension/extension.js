@@ -19,7 +19,8 @@ export default class VstackExtension extends Extension {
         });
         this._popup = new Popup(this._history, (item, plain) => this._paste(item, plain).catch(logError),
             query => this._daemon.search(query));
-        this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item));
+        this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
+            () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'));
         this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item));
 
         // POPUP lets the same hotkey close the popup while it holds the grab.

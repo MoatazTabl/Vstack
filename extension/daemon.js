@@ -2,13 +2,15 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {MAX_ITEMS, isRich, makeItem} from './history.js';
-import {Queue, lasting} from './queue.js';
+import {Queue, Rejected, lasting} from './queue.js';
 
 const APP_ID = 'io.github.MoatazTabl.Vstack';
 const OBJECT_PATH = '/io/github/MoatazTabl/Vstack';
 const INTERFACE = 'io.github.MoatazTabl.Vstack1';
 const TIMEOUT_MS = 5000;
 const SEARCH_LIMIT = 50;
+// What the daemon itself answers. Other errors mean that it isn't there or didn't answer in time.
+const REJECTIONS = ['org.freedesktop.DBus.Error.Failed', 'org.freedesktop.DBus.Error.InvalidArgs'];
 
 Gio._promisify(Gio.DBusConnection.prototype, 'call');
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
@@ -46,17 +48,22 @@ export class Daemon {
     /**
      * @param {Function} onRecent called with the latest items when they were (re)loaded
      * @param {Function} onPinned called with an item that turned out to be pinned already
+     * @param {Function} onRejected called when the daemon can't save changes, once until all are saved
      */
-    constructor(onRecent, onPinned) {
+    constructor(onRecent, onPinned, onRejected) {
         this._onRecent = onRecent;
         this._onPinned = onPinned;
+        this._onRejected = onRejected;
         this._queue = new Queue(waiting);
         this._changes = 0;
         this._cancellable = new Gio.Cancellable();
         this._file = Gio.File.new_build_filenamev([GLib.get_user_state_dir(), 'vstack', 'pending.json']);
         restored ??= this._restore();
         this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, APP_ID, Gio.BusNameWatcherFlags.AUTO_START,
-            () => this._load(), null);
+            () => {
+                this._queue.retry();
+                this._load();
+            }, null);
     }
 
     destroy() {
@@ -83,8 +90,10 @@ export class Daemon {
     async search(query) {
         await this._flush();
         const reply = await this._call('Search', [string(query), GLib.Variant.new_uint32(SEARCH_LIMIT)]);
-        return reply.recursiveUnpack()[0].map(([id, text, pinned, mimes]) =>
+        const found = reply.recursiveUnpack()[0].map(([id, text, pinned, mimes]) =>
             ({id, kind: 'text', text, pinned, rich: isRich(mimes)}));
+        const ids = new Set(found.map(({id}) => id));
+        return this._queue.apply(found).filter(({id}) => ids.has(id));
     }
 
     async _load() {
@@ -101,7 +110,7 @@ export class Daemon {
                     items.push(...page);
                 }
             } while (changes !== this._changes);
-            this._onRecent(items);
+            this._onRecent(this._queue.apply(items));
         } catch (error) {
             this._warn(error);
         }
@@ -117,11 +126,28 @@ export class Daemon {
                 await this._save();
             throw error;
         }
-        if (saved)
+        if (!waiting.length)
+            this._rejected = false;
+        if (saved || waiting.some(lasting))
             await this._save();
     }
 
     async _send(op) {
+        try {
+            await this._apply(op);
+        } catch (error) {
+            if (!(error instanceof GLib.Error) || !REJECTIONS.includes(Gio.DBusError.get_remote_error(error)))
+                throw error;
+            if (!this._rejected && !this._cancellable.is_cancelled()) {
+                this._rejected = true;
+                console.warn(`Vstack: the history service rejected a change: ${error.message}`);
+                this._onRejected();
+            }
+            throw new Rejected(error.message);
+        }
+    }
+
+    async _apply(op) {
         const id = string(op.id ?? '');
         switch (op.type) {
         case 'add': {

@@ -1,13 +1,31 @@
 // Changes on their way to the daemon, in order. While it is down they wait here.
 const MAX_OPS = 1000;
+const RETRY_MS = 60 * 1000;
 
 /** Changes that must survive a logout, or removed items would come back. They hold no clipboard contents. */
 export const lasting = op => ['remove', 'pin', 'clear'].includes(op.type);
 
+/** The daemon is running but can't apply this change. Others may still work. */
+export class Rejected extends Error {}
+
+/** Whether `later` would do something else if it overtook `earlier`. */
+const blocks = (earlier, later) => earlier.type === 'clear' || earlier.id === later.id ||
+    (later.type === 'clear' && earlier.type === 'pin');
+
 export class Queue {
-    /** @param {object[]} ops still waiting: {type: 'add', id, item}, {type: 'pin', id, pinned}, ... */
-    constructor(ops) {
+    /**
+     * @param {object[]} ops still waiting: {type: 'add', id, item}, {type: 'pin', id, pinned}, ...
+     * @param {Function} now the time in ms
+     */
+    constructor(ops, now = Date.now) {
         this.ops = ops;
+        this._now = now;
+        this.retry();
+    }
+
+    /** Try rejected changes again on the next flush, instead of a minute after they were rejected. */
+    retry() {
+        this._rejectedAt = new WeakMap();
     }
 
     push(op) {
@@ -23,9 +41,10 @@ export class Queue {
     }
 
     /**
-     * Send everything, oldest first. Stops at the first error, and the rest waits for the next flush.
+     * Send everything, oldest first. A rejected change is set aside for a while, with the later ones
+     * that depend on it. Any other error stops the flush, and the rest waits for the next one.
      *
-     * @param {Function} send throws if the daemon can't be reached
+     * @param {Function} send throws Rejected, or anything else if the daemon can't be reached
      */
     flush(send) {
         this._flushing ??= this._flush(send).finally(() => (this._flushing = null));
@@ -33,11 +52,37 @@ export class Queue {
     }
 
     async _flush(send) {
-        while (this.ops.length) {
-            const [op] = this.ops;
-            await send(op);
-            this._drop(other => other === op);  // it may have been dropped meanwhile
+        for (let op; (op = this.ops.find((other, i) => this._ready(other, i)));) {
+            try {
+                await send(op);
+                this._drop(other => other === op);  // it may have been dropped meanwhile
+            } catch (error) {
+                if (!(error instanceof Rejected))
+                    throw error;
+                this._rejectedAt.set(op, this._now());
+            }
         }
+    }
+
+    _ready(op, index) {
+        return this._now() - (this._rejectedAt.get(op) ?? -Infinity) >= RETRY_MS &&
+            !this.ops.slice(0, index).some(earlier => blocks(earlier, op));
+    }
+
+    /** What the daemon's items, newest first, will be once it has the waiting changes too. */
+    apply(items) {
+        for (const op of this.ops) {
+            const item = op.item ?? items.find(({id}) => id === op.id);
+            if (op.type === 'clear')
+                items = items.filter(({pinned}) => pinned);
+            else if (op.type === 'pin' && item)
+                item.pinned = op.pinned;
+            else if (op.type !== 'pin')
+                items = items.filter(({id}) => id !== op.id);
+            if (['add', 'touch'].includes(op.type) && item)
+                items = [item, ...items];
+        }
+        return items;
     }
 
     _drop(test) {
