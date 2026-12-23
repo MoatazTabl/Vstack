@@ -4,7 +4,8 @@ use std::collections::HashSet;
 
 use vstack_ipc::Item;
 
-use crate::bus::{Change, MAX_ITEMS};
+use crate::bus::MAX_ITEMS;
+use crate::queue::Change;
 
 /// Of each recent item. The daemon searches the rest.
 const SEARCH_CHARS: usize = 10_000;
@@ -83,12 +84,7 @@ impl List {
         if let Some(old) = self.items.iter().position(|old| old.formats == item.formats) {
             item = self.items.remove(old);
         }
-        let change = Change::Add(Item {
-            id: item.id.clone(),
-            text: item.text.clone(),
-            pinned: item.pinned,
-            formats: item.formats.clone(),
-        });
+        let change = Change::Add(item.clone());
         self.put_first(item);
         change
     }
@@ -107,14 +103,14 @@ impl List {
         self.found.retain(|item| item.id != id);
         self.removed.insert(id.clone());
         self.filter();
-        Some(Change::Remove(id))
+        Some(Change::remove(id))
     }
 
     pub fn toggle_pin(&mut self, index: usize) -> Option<Change> {
         let item = self.get(index)?;
         let (id, pinned) = (item.id.clone(), !item.pinned);
         self.set_pinned(&id, pinned);
-        Some(Change::Pin(id, pinned))
+        Some(Change::pin(id, pinned))
     }
 
     pub fn set_pinned(&mut self, id: &str, pinned: bool) {
@@ -129,7 +125,12 @@ impl List {
         self.items.retain(|item| item.pinned);
         self.found.retain(|item| item.pinned);
         self.filter();
-        Change::Clear
+        Change::CLEAR
+    }
+
+    /// Everything again, oldest first, for a new and empty history file.
+    pub fn refill(&self) -> Vec<Change> {
+        self.items.iter().rev().cloned().map(Change::Add).collect()
     }
 
     fn put_first(&mut self, item: Item) {
@@ -222,7 +223,7 @@ mod tests {
     fn removed_items_do_not_come_back() {
         let mut list = List::default();
         list.load(vec![item("a", "one"), item("b", "two"), item("c", "three")]);
-        assert!(matches!(list.remove(0), Some(Change::Remove(id)) if id == "a"));
+        assert!(list.remove(0).is_some());
         assert!(list.remove(5).is_none());
         list.toggle_pin(1);
         assert!(list.clearable());

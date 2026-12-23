@@ -8,7 +8,7 @@ pub const APP_ID: &str = "io.github.MoatazTabl.Vstack";
 pub const OBJECT_PATH: &str = "/io/github/MoatazTabl/Vstack";
 
 /// `(ssba(say))`
-#[derive(Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize, Type)]
 pub struct Item {
     pub id: String,
     pub text: String,

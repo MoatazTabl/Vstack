@@ -6,6 +6,7 @@ use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
@@ -27,6 +28,13 @@ const MAX_BYTES: usize = 100 * 1024; // per item, all formats together
 const TEXT: &str = "text/plain;charset=utf-8";
 const HINT: &str = "x-kde-passwordManagerHint";
 const MARKER: &str = "application/x-vstack"; // recognises our own copies
+/// KDE's own clipboard puts its latest copy back when the app that offered it closes. Saving that
+/// would bring back copies that were removed here.
+const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
+/// At login it does so twice, with the marker and without, in any order. The first copy without it is
+/// not a new one if it comes this soon after the start, or after the one with the marker.
+const LOGIN: Duration = Duration::from_secs(15);
+const LOGIN_REST: Duration = Duration::from_secs(1);
 /// Names an app may offer for each format we store, best first.
 const SOURCES: [(&str, &[&str]); 3] = [
     (TEXT, &[TEXT, "UTF8_STRING", "text/plain"]),
@@ -40,11 +48,20 @@ pub struct Clipboard {
     copies: Sender<Item>,
     /// Counts the copies, so one that was replaced while it was read can be dropped.
     latest: Arc<AtomicU64>,
+    /// Until when the first copy may be one that was put back at login.
+    login: Option<Instant>,
 }
 
 impl Clipboard {
     pub fn new(globals: &GlobalList, qh: &QueueHandle<App>, copies: Sender<Item>) -> Result<Self, BindError> {
-        Ok(Self { manager: globals.bind(qh, 1..=1, Quiet)?, device: None, copies, latest: Arc::default() })
+        let manager = globals.bind(qh, 1..=1, Quiet)?;
+        Ok(Self {
+            manager,
+            device: None,
+            copies,
+            latest: Arc::default(),
+            login: Some(Instant::now() + LOGIN),
+        })
     }
 
     pub fn watch(&mut self, seat: &WlSeat, qh: &QueueHandle<App>) {
@@ -68,7 +85,15 @@ impl Clipboard {
         device.set_selection(Some(&source));
     }
 
-    fn capture(&self, offer: ExtDataControlOfferV1, conn: &Connection) {
+    fn capture(&mut self, offer: ExtDataControlOfferV1, conn: &Connection) {
+        let now = Instant::now();
+        if mimes(&offer).iter().any(|mime| mime == PUT_BACK) {
+            self.login = self.login.map(|end| end.min(now + LOGIN_REST));
+            return offer.destroy();
+        }
+        if self.login.take().is_some_and(|end| now < end) {
+            return offer.destroy();
+        }
         let number = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
         let (latest, copies, conn) = (self.latest.clone(), self.copies.clone(), conn.clone());
         // A thread, because the other app decides how long this takes.

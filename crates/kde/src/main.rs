@@ -7,6 +7,7 @@ mod draw;
 mod list;
 mod paste;
 mod position;
+mod queue;
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -14,11 +15,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use bus::{Change, News, Request};
+use bus::{News, Request};
 use clipboard::Clipboard;
 use draw::{Painter, Target, VISIBLE, View, WIDTH};
 use list::List;
 use paste::Paster;
+use queue::Change;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -202,6 +204,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                     list.found(items);
                     None
                 });
+            }
+        }
+        channel::Event::Msg(News::Damaged(path)) => {
+            bus::notify(format!(
+                "The history file was damaged, so Vstack started a new one. The old file is kept: {path}"
+            ));
+            // The new file is empty, but the latest copies are still here.
+            for change in app.list.refill() {
+                let _ = app.requests.send(Request::Change(change));
             }
         }
         channel::Event::Msg(News::Loaded(item)) => app.loaded(item),
@@ -397,12 +408,7 @@ impl App {
             popup.loading = Some(plain);
         } else {
             self.clipboard.offer(item, plain, &self.qh);
-            let item = Item {
-                id: item.id.clone(),
-                text: item.text.clone(),
-                pinned: item.pinned,
-                formats: item.formats.clone(),
-            };
+            let item = item.clone();
             let _ = self.requests.send(Request::Change(self.list.touch(item)));
         }
         popup.chosen = true;
