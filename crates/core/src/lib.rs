@@ -1,8 +1,10 @@
 //! Clipboard history: storage, dedupe and search. No OS, UI or D-Bus code.
 
+mod damage;
 mod search;
 mod store;
 
+pub use damage::{is_damage, set_aside};
 pub use rusqlite::Error;
 pub use store::Store;
 
