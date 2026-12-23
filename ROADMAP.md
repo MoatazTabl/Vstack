@@ -21,7 +21,27 @@ Found by trying everyday cases after milestone 3.
 **Checks**
 - Run the extension's JavaScript unit tests on GitHub too.
 
-## Milestone 4, part A: better search and undo
+## Milestone 4, second: privacy and limits
+
+**Pause capture**
+- Pause for 10 minutes, or until turned back on. The popup shows when capture is paused.
+- Copies made while paused are never saved, not even after resuming.
+
+**Excluded apps**
+- Copies made in these apps are not saved. The list starts with common password managers and can be changed.
+- Needed because Vstack can only skip passwords that the app marks.
+- First step: check how reliably the shell can tell which app a copy came from. The focused window may not be the source.
+
+**History limits**
+- In total: 10,000 copies, 30 days and 1 GB.
+- The 1 GB counts the real size on disk. With the search index, 100 KB texts took 5.6 times their own size in a small test.
+- The oldest unpinned copies are removed first. Pinned ones never expire.
+
+**One-time codes**
+- Short numeric codes are deleted after a few minutes. Optional and off by default, because it will sometimes guess wrong.
+- Pinned copies are never deleted this way.
+
+## Milestone 4, part A: better search, undo and pasting in order
 
 **Search typed in the wrong keyboard layout**
 - `lvpfh` typed with the English layout finds "مرحبا", and `اثممخ` finds "hello".
@@ -38,12 +58,16 @@ Found by trying everyday cases after milestone 3.
 - It uses the physical key, so it works with the Arabic layout.
 - Deleted copies are wiped from the database when the 10 seconds end. If the daemon stops before that, it wipes them on the next start. They never come back by themselves.
 
+**Paste several in order**
+- Select a few copies in the popup. Each paste then gives the next one, for example to fill in a form.
+- The popup shows what is left, and Esc cancels the rest.
+
 **Fixes**
 - The first typo search after a new copy takes about 10 ms. Target: under 5 ms.
 - "Clear all" can't be reached with the keyboard.
 - The "paste as plain text" icon has no tooltip.
 
-## Milestone 4, part B: images, files and limits
+## Milestone 4, part B: images, files and full view
 
 **Images**
 - Saved and pasted byte for byte, never resized or recompressed.
@@ -59,17 +83,26 @@ Found by trying everyday cases after milestone 3.
 - Esc goes back to the list. Enter pastes.
 - Opening the popup must not get slower because of it.
 
-**Limits**
-- 50 MB per copy. In total: 10,000 copies, 30 days and 1 GB.
-- The 1 GB counts the real size on disk. With the search index, 100 KB texts took 5.6 times their own size in a small test.
-- The oldest unpinned copies are removed first. Pinned ones never expire.
+**Edit before pasting**
+- Text can be edited in the full view. The edit is saved as a new copy, so the original stays exact.
+
+**Filter by type**
+- One key switches between all, text, links, images and files. It works together with search.
+
+**Small actions**
+- Open a link, show a color next to its code, and remove tracking codes from a web address.
+- All of it works offline. Only opening a link starts another app.
+
+**Size limit**
+- 50 MB per copy, instead of 100 KB.
 
 **Less memory**
 - The daemon takes over formatted pasting from the separate helper process, which uses about 21 MB.
 
 ## Milestone 5: ready for daily use
 
-- Settings page, including the shortcut.
+- Settings page, including the shortcut, excluded apps and limits.
+- A default shortcut that doesn't clash: Copyous, another GNOME clipboard manager, also uses Super+Shift+V. Pick another one, or notice the clash and say so.
 - Top bar icon: pause capture, clear history, settings.
 - Start at login.
 - A `.deb` package for Ubuntu.
@@ -90,7 +123,7 @@ KDE, then Windows, then macOS. They reuse the Rust core and get their own popup,
 
 ## Decided against
 
-- A list of apps to ignore
 - Quick paste with Ctrl+1 to 9
 - Syncing between devices: Vstack doesn't use the network
 - AI features
+- Tags, tabs, scripting and themes: pins and good search cover most of it
