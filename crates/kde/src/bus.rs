@@ -2,36 +2,33 @@
 //! threads of their own, so the popup never waits for them.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::Receiver;
-use std::thread;
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+use std::{env, thread};
 
 use futures_util::StreamExt;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
-
 use zbus::{Connection, Variant, fdo, proxy};
+
+use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
 
 /// Kept in memory, for the popup.
 pub const MAX_ITEMS: usize = 200;
 const SEARCH_LIMIT: u32 = 50;
+/// How long to wait for a daemon that is down: at first, and at most.
 const RETRY: Duration = Duration::from_secs(1);
+const MAX_RETRY: Duration = Duration::from_secs(30);
+/// When to tell that it is down. A restart takes less.
+const TELL: Duration = Duration::from_secs(4);
 /// Meta+Shift+V, the way Qt writes it. With an Arabic layout the same keys give Meta+{.
 const SHORTCUTS: [i32; 2] = [0x1000_0000 | 0x0200_0000 | 'V' as i32, 0x1000_0000 | '{' as i32];
 const ACTION: [&str; 4] = ["vstack", "open", "Vstack", "Open clipboard history"];
 const IS_DEFAULT: u32 = 8;
 const SET_PRESENT: u32 = 2;
-
-/// What the daemon has to do to the full history.
-pub enum Change {
-    Add(Item),
-    Touch(String),
-    Remove(String),
-    Pin(String, bool),
-    Clear,
-}
 
 /// Handled in order, so a search never finds what was removed before.
 pub enum Request {
@@ -48,6 +45,8 @@ pub enum News {
     Found(u64, Vec<Item>),
     /// The requested item, if it could be loaded.
     Loaded(Option<Item>),
+    /// The history starts empty, because its file was damaged. That file is kept here.
+    Damaged(String),
     /// An added item turned out to be pinned already.
     Pinned(String),
     /// The shortcut was pressed.
@@ -64,6 +63,9 @@ trait History {
     fn recent(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn get(&self, id: &str) -> zbus::Result<Vec<Item>>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
+    // Asked for after every change instead: the daemon only finds damage while it does something.
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn damaged_file(&self) -> zbus::Result<String>;
 }
 
 type Keys = Vec<(Vec<i32>,)>;
@@ -106,10 +108,11 @@ pub fn start(requests: Receiver<Request>, latest_search: Arc<AtomicU64>, news: S
 }
 
 /// Show a notification.
-pub fn notify(text: &'static str) {
+pub fn notify(text: impl Into<String>) {
+    let text = text.into();
     thread::spawn(move || {
         let (actions, hints): (&[&str], HashMap<&str, Variant>) = (&[], HashMap::new());
-        let body = ("Vstack", 0u32, "edit-paste", "Vstack", text, actions, hints, -1i32);
+        let body = ("Vstack", 0u32, "edit-paste", "Vstack", text.as_str(), actions, hints, -1i32);
         let sent = zbus::block_on(async {
             let (name, path) = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications");
             Connection::session().await?.call_method(Some(name), path, Some(name), "Notify", &body).await
@@ -147,60 +150,170 @@ async fn sync(
 ) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let history = HistoryProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build().await?;
-    let mut told = false;
-    send_recent(&history, news).await;
-    for request in requests {
+    let state = env::var_os("XDG_STATE_HOME").map(Into::into).filter(|folder: &PathBuf| folder.is_absolute());
+    let state = state.or_else(|| Some(env::home_dir()?.join(".local/state")));
+    let queue = Queue::open(state.map(|folder| folder.join("vstack/pending.json")));
+    let mut daemon = Daemon {
+        history,
+        news,
+        queue,
+        stale: true,
+        damaged: String::new(),
+        delay: RETRY,
+        down: None,
+        told: false,
+    };
+    daemon.flush().await;
+    loop {
+        let request = if daemon.queue.is_empty() && !daemon.stale {
+            requests.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            requests.recv_timeout(daemon.delay)
+        };
         match request {
-            Request::Search(number, query) if number == latest_search.load(Ordering::Relaxed) => {
-                match history.search(&query, SEARCH_LIMIT).await {
-                    Ok(found) => {
-                        let found = found.into_iter().map(|Match { id, preview, pinned, .. }| Item {
-                            id,
-                            text: preview,
-                            pinned,
-                            formats: Vec::new(),
-                        });
-                        let _ = news.send(News::Found(number, found.collect()));
-                    }
-                    Err(error) => eprintln!("vstack-kde: only recent copies were searched: {error}"),
+            Ok(Request::Search(number, query)) => {
+                // Skipped if more was typed since.
+                if number == latest_search.load(Ordering::Relaxed) {
+                    daemon.search(number, &query).await;
                 }
             }
-            Request::Search(..) => {}
-            Request::Get(id) => {
-                let item = history.get(&id).await.ok().and_then(|items| items.into_iter().next());
+            Ok(Request::Get(id)) => {
+                let item = daemon.history.get(&id).await.ok().and_then(|items| items.into_iter().next());
                 let _ = news.send(News::Loaded(item));
             }
-            Request::Change(change) => {
-                // shortcut: what still waits here is lost at logout, port the queue of the GNOME version
-                loop {
-                    let Err(error) = apply(&history, &change, news).await else {
-                        told = false;
-                        break;
-                    };
-                    let refused = is_refusal(&error);
-                    if !told {
-                        told = true;
-                        eprintln!("vstack-kde: a change was not saved: {error}");
-                        notify(match (refused, &change) {
-                            (true, Change::Remove(_) | Change::Clear) => {
-                                "Deleting failed, so those copies may come back. Try again later."
-                            }
-                            (true, _) => "A change could not be saved.",
-                            (false, _) => "The history can't be reached. Vstack will keep trying.",
-                        });
-                    }
-                    if refused {
-                        break; // the others may still work
-                    }
-                    thread::sleep(RETRY);
-                }
-                if matches!(change, Change::Clear) {
-                    send_recent(&history, news).await;
+            Ok(Request::Change(change)) => {
+                daemon.queue.push(change);
+                daemon.queue.save(); // before it is sent, because that may take until after a logout
+                daemon.flush().await;
+            }
+            Err(RecvTimeoutError::Timeout) => daemon.flush().await,
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+    }
+}
+
+struct Daemon<'a> {
+    history: HistoryProxy<'a>,
+    news: &'a Sender<News>,
+    queue: Queue,
+    /// Whether the popup still needs the latest items.
+    stale: bool,
+    /// The last damaged file we heard of.
+    damaged: String,
+    /// When to try again if something is left.
+    delay: Duration,
+    /// Since when the daemon can't be reached.
+    down: Option<Instant>,
+    /// Whether a notice was shown since everything was saved.
+    told: bool,
+}
+
+impl Daemon<'_> {
+    /// Send what can be sent, and load the latest items if the popup needs them.
+    async fn flush(&mut self) {
+        let result = self.try_flush().await;
+        self.queue.save();
+        match result {
+            Ok(()) => {
+                self.down = None;
+                self.delay = if self.queue.is_empty() { RETRY } else { RETRY_REFUSED };
+                self.told &= !self.queue.is_empty();
+            }
+            Err(error) => {
+                let down = self.down.get_or_insert_with(Instant::now).elapsed();
+                self.delay = down.clamp(RETRY, MAX_RETRY);
+                if down >= TELL {
+                    self.tell("The history can't be reached. Vstack will keep trying.", &error);
                 }
             }
         }
     }
-    Ok(())
+
+    /// Fails if the daemon can't be reached.
+    async fn try_flush(&mut self) -> zbus::Result<()> {
+        let mut sent = false;
+        while let Some((index, change)) = self.queue.next(Instant::now()) {
+            sent = true;
+            match apply(&self.history, change).await {
+                Ok(pinned) => {
+                    self.stale |= change.is_clear(); // older pinned items move up
+                    let change = change.clone();
+                    self.queue.done(index);
+                    if let Change::Add(item) = change
+                        && pinned
+                        && !item.pinned
+                        && !self.queue.pins(&item.id)
+                    {
+                        let _ = self.news.send(News::Pinned(item.id));
+                    }
+                }
+                Err(error) if is_refusal(&error) => {
+                    self.queue.refused(index, Instant::now());
+                    self.tell("Some changes could not be saved. Vstack will keep trying.", &error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if self.stale {
+            let items = self.recent().await?;
+            let _ = self.news.send(News::Recent(self.queue.apply(items)));
+            self.stale = false;
+            sent = true;
+        }
+        if sent { self.check_damage().await } else { Ok(()) }
+    }
+
+    async fn recent(&self) -> zbus::Result<Vec<Item>> {
+        let mut items = Vec::new();
+        while items.len() < MAX_ITEMS {
+            let page = self.history.recent(items.len() as u32, (MAX_ITEMS - items.len()) as u32).await?;
+            if page.is_empty() {
+                break;
+            }
+            items.extend(page);
+        }
+        Ok(items)
+    }
+
+    async fn search(&mut self, number: u64, query: &str) {
+        self.flush().await; // or it would find what was removed before
+        let found = match self.history.search(query, SEARCH_LIMIT).await {
+            Ok(found) => found,
+            Err(error) => return eprintln!("vstack-kde: only recent copies were searched: {error}"),
+        };
+        let found = found.into_iter().map(|Match { id, preview, pinned, .. }| Item {
+            id,
+            text: preview,
+            pinned,
+            formats: Vec::new(),
+        });
+        let found: Vec<Item> = found.collect();
+        let ids: Vec<String> = found.iter().map(|item| item.id.clone()).collect();
+        let mut found = self.queue.apply(found);
+        found.retain(|item| ids.contains(&item.id)); // not the copies that only wait here
+        let _ = self.news.send(News::Found(number, found));
+        let _ = self.check_damage().await;
+    }
+
+    async fn check_damage(&mut self) -> zbus::Result<()> {
+        let path = self.history.damaged_file().await?;
+        if path != self.damaged {
+            self.damaged = path.clone();
+            if !path.is_empty() {
+                let _ = self.news.send(News::Damaged(path));
+            }
+        }
+        Ok(())
+    }
+
+    /// Once until everything is saved, not once per change.
+    fn tell(&mut self, text: &str, error: &zbus::Error) {
+        if !self.told {
+            self.told = true;
+            eprintln!("vstack-kde: {error}");
+            notify(text);
+        }
+    }
 }
 
 /// Whether the daemon itself said no. Other errors mean that it isn't there.
@@ -209,35 +322,16 @@ fn is_refusal(error: &zbus::Error) -> bool {
     matches!(**error, fdo::Error::Failed(_) | fdo::Error::InvalidArgs(_))
 }
 
-async fn send_recent(history: &HistoryProxy<'_>, news: &Sender<News>) {
-    let mut items = Vec::new();
-    while items.len() < MAX_ITEMS {
-        match history.recent(items.len() as u32, (MAX_ITEMS - items.len()) as u32).await {
-            Ok(page) if page.is_empty() => break,
-            Ok(page) => items.extend(page),
-            Err(error) => {
-                eprintln!("vstack-kde: the saved copies could not be loaded: {error}");
-                break;
-            }
-        }
-    }
-    let _ = news.send(News::Recent(items));
-}
-
-async fn apply(history: &HistoryProxy<'_>, change: &Change, news: &Sender<News>) -> zbus::Result<()> {
+/// Returns whether an added item is pinned: an identical older one may have been.
+async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<bool> {
     match change {
-        Change::Add(item) => {
-            let pinned = history.add(&item.id, &item.text, item.pinned, &item.formats).await?;
-            if pinned && !item.pinned {
-                let _ = news.send(News::Pinned(item.id.clone()));
-            }
-            Ok(())
-        }
-        Change::Touch(id) => history.touch(id).await,
-        Change::Remove(id) => history.remove(id).await,
-        Change::Pin(id, pinned) => history.set_pinned(id, *pinned).await,
-        Change::Clear => history.clear().await,
+        Change::Add(item) => return history.add(&item.id, &item.text, item.pinned, &item.formats).await,
+        Change::Touch(id) => history.touch(id).await?,
+        Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,
+        Change::Lasting(Lasting::Pin { id, pinned }) => history.set_pinned(id, *pinned).await?,
+        Change::Lasting(Lasting::Clear) => history.clear().await?,
     }
+    Ok(false)
 }
 
 #[cfg(test)]

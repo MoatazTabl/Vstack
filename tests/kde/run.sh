@@ -36,7 +36,10 @@ seed() {
 }
 seed oldest zebra
 for n in $(seq 205); do seed "filler$n" "filler$n"; done
+# Plasma puts its latest copy back at login. It may have been removed from the history, so it isn't saved.
+printf restored | wl-copy
 VSTACK_DEBUG=1 vstack-kde 2> ~/vstack.log &
+kde=$!
 echo start > "$note"
 kwrite "$note" > ~/kwrite.log 2>&1 &
 sleep 4
@@ -46,12 +49,19 @@ check() { # name, expected text
     local text; text=$(tail -n +2 "$note")
     if [ "$text" = "$2" ]; then echo "PASS $1"; else echo "FAIL $1: expected '$2', got '$text'"; failed=1; fi
 }
+vstack() { # method, signature and values
+    busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 "$@"
+}
+expect() { # name, pattern, text
+    if [[ "$3" == $2 ]]; then echo "PASS $1"; else echo "FAIL $1: got '$3'"; failed=1; fi
+}
 press() { "$press" "$@" || failed=1; }
 
 for text in one two three; do printf $text | wl-copy; sleep 0.4; done
 printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
 press move 640,360 click wait 300 $open wait 500 key 28 wait 500
 check 'Enter pastes the latest copy, not a password' three
+expect 'what Plasma put back at login is not saved' 'a(ssbas) 0' "$(vstack Search su restored 9)"
 press $open wait 400 key 108 wait 100 key 28 wait 500
 check 'Down and Enter paste an older copy' threetwo
 press $open wait 400 key 1 wait 300 key 45 wait 200
@@ -82,6 +92,30 @@ check 'Clear all keeps the pinned copy' onezebraonethree
 count=$(busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
     Search su e 50 | cut -d' ' -f2)
 [ "$count" = 1 ] && echo 'PASS the saved history was cleared too' || { echo "FAIL $count copies are left"; failed=1; }
+
+history=~/.local/share/vstack/history.db
+# Let every request to the daemon fail as if it was gone, then remove a copy and log out.
+printf unwanted | wl-copy; sleep 0.6
+daemon=$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')
+kill -STOP "$daemon"
+press $open wait 400 key 111 wait 300 key 1 wait 200
+kill -9 $kde; wait $kde 2> /dev/null
+expect 'a removal waits on disk, without contents' '[[]{"type":"remove","id":"*"}]' "$(cat ~/.local/state/vstack/pending.json)"
+kill -9 "$daemon"; sleep 0.3
+VSTACK_DEBUG=1 vstack-kde 2>> ~/vstack.log &
+kde=$!
+sleep 2
+expect 'it is done after the next login' 'a(ssbas) 0' "$(vstack Search su unwanted 9)"
+expect 'and nothing is left waiting' '' "$(ls ~/.local/state/vstack)"
+
+# Damage the file behind the daemon's back. The latest copies must end up in the new one.
+printf before | wl-copy; sleep 0.6
+printf 'this is no database, not at all' | dd of="$history" conv=notrunc status=none
+rm -f "$history-wal" "$history-shm"
+kill -9 "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.3
+printf after | wl-copy; sleep 1.5
+expect 'a damaged file is kept' "$history" "$(ls ~/.local/share/vstack/history-damaged-1.db | sed 's/-damaged-1//')"
+expect 'the new file has the older copies too' 'a(ssba(say)) [3-9]*after*before*three*true*' "$(vstack Recent uu 0 9)"
 
 if [ $failed = 1 ]; then tail -n 30 ~/vstack.log ~/kwin.log ~/kwrite.log | grep -v XKB-; fi
 exit $failed
