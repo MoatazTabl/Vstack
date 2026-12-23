@@ -59,6 +59,7 @@ Search looks for each word you type, also inside longer words, in the full histo
 
 - The history has no size or age limit yet (milestone 4). The popup lists the latest 200 copies; search finds the older ones.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
+- If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - A copy over 100 KB is not saved, and you get a notice.
 - Formatted pastes need Xwayland and a small helper process, started with the first formatted copy. Without it, Vstack pastes plain text.
 - VS Code's built-in terminal can't be told apart from its editor.
@@ -70,6 +71,7 @@ Search looks for each word you type, also inside longer words, in the full histo
 gjs -m tests/position.test.js   # popup placement
 gjs -m tests/history.test.js    # history rules
 gjs -m tests/queue.test.js      # changes waiting for the daemon
+tests/daemon.sh                 # the extension's side of the daemon, against a real one
 cargo test                      # storage and search
 cargo bench -p vstack-core      # search over 10,000 items
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
