@@ -21,7 +21,7 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
 };
 use vstack_ipc::Item;
 
-use crate::{App, Quiet};
+use crate::{App, Quiet, bus};
 
 const MAX_BYTES: usize = 100 * 1024; // per item, all formats together
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -105,7 +105,8 @@ fn read(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<I
         let Some(name) = names.iter().find(|name| offers(name)) else { continue };
         let bytes = transfer(offer, name, room + 1, conn)?;
         if bytes.len() > room {
-            return Ok(None); // shortcut: no notice yet that the copy was too large
+            bus::notify("That copy is over 100 KB, so it was not saved.");
+            return Ok(None);
         }
         room -= bytes.len();
         if !bytes.is_empty() {

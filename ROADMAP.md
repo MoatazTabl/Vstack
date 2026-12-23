@@ -113,10 +113,10 @@ Found by trying everyday cases after milestone 3.
 
 KDE, then Windows, then macOS. They reuse the Rust core and get their own popup, shortcut, copy detection and paste.
 
-**KDE Plasma:** the prototype in `crates/kde` works on Wayland. All of it is Rust. Next, in this order:
+**KDE Plasma:** an early version in `crates/kde` works on Wayland. All of it is Rust. Next, in this order:
 
-- Search, pin, remove and clear.
-- Keep changes while the daemon is down, and show the notices, like the GNOME version.
+- Keep removals that the daemon hasn't seen across a logout, and fill the new file after a damaged one, with a notice. The GNOME version does both.
+- Typing with input methods in the search field.
 - Copies that carry only HTML.
 - The shortcut in keyboard layouts where Shift+V gives neither V nor {, which is what Arabic gives.
 - Icons, and following KDE's accent color and font.

@@ -4,17 +4,20 @@
 mod bus;
 mod clipboard;
 mod draw;
+mod list;
 mod paste;
 mod position;
 
 use std::collections::HashSet;
 use std::error::Error;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use bus::{Change, MAX_ITEMS, News};
+use bus::{Change, News, Request};
 use clipboard::Clipboard;
-use draw::{Painter, VISIBLE, WIDTH};
+use draw::{Painter, Target, VISIBLE, View, WIDTH};
+use list::List;
 use paste::Paster;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -63,6 +66,7 @@ const POINTER_TIMEOUT: Duration = Duration::from_millis(100);
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Qt apps ignore shortcuts that arrive together with the focus.
 const FOCUS_DELAY: Duration = Duration::from_millis(50);
+const KEY_P: u32 = 25; // evdev: the physical key, whatever the layout
 
 struct App {
     registry: RegistryState,
@@ -81,15 +85,14 @@ struct App {
     events: LoopHandle<'static, App>,
     keyboard: Option<WlKeyboard>,
     pointer: Option<(WlPointer, Option<WpCursorShapeDeviceV1>)>,
-    shift: bool,
+    modifiers: Modifiers,
     clipboard: Clipboard,
     paster: Paster,
     painter: Painter,
-    changes: mpsc::Sender<Change>,
-    /// Newest first.
-    items: Vec<Item>,
-    /// Copies made before the saved history arrived.
-    early: Option<Vec<Item>>,
+    requests: mpsc::Sender<Request>,
+    /// The number of the latest search.
+    searches: Arc<AtomicU64>,
+    list: List,
     popup: Option<Popup>,
 }
 
@@ -105,6 +108,11 @@ struct Popup {
     held: HashSet<u32>,
     /// Set once an item was chosen. Then only the held keys keep the popup from closing.
     chosen: bool,
+    /// The chosen item still has to be loaded, to be pasted as plain text or not.
+    loading: Option<bool>,
+    /// What the mouse is on, and where its button went down.
+    hover: Option<Target>,
+    pressed: Option<Target>,
     /// How often a held key repeated since we last looked.
     repeats: usize,
 }
@@ -122,6 +130,7 @@ struct Panel {
     subsurface: WlSubsurface,
     viewport: WpViewport,
     screen: usize,
+    place: (i32, i32),
 }
 
 impl Drop for Popup {
@@ -147,7 +156,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let (copies, copied) = channel::channel();
     let (news, heard) = channel::channel();
-    let (changes, changed) = mpsc::channel();
+    let (requests, requested) = mpsc::channel();
+    let searches = Arc::new(AtomicU64::new(0));
     let compositor = CompositorState::bind(&globals, &qh)?;
     let shm = Shm::bind(&globals, &qh)?;
     let mut app = App {
@@ -165,62 +175,74 @@ fn main() -> Result<(), Box<dyn Error>> {
         cursors: CursorShapeManager::bind(&globals, &qh).ok(),
         keyboard: None,
         pointer: None,
-        shift: false,
+        modifiers: Modifiers::default(),
         clipboard: Clipboard::new(&globals, &qh, copies)?,
         paster: Paster::new(&globals, &qh),
         painter: Painter::new(),
-        changes,
-        items: Vec::new(),
-        early: Some(Vec::new()),
+        requests,
+        searches: searches.clone(),
+        list: List::default(),
         popup: None,
         events: events.handle(),
         qh,
     };
     events.handle().insert_source(copied, |event, (), app| {
         if let channel::Event::Msg(item) = event {
-            app.add(item);
+            app.update(|list| Some(list.add(item)));
         }
     })?;
     events.handle().insert_source(heard, |event, (), app| match event {
-        channel::Event::Msg(News::Recent(items)) => app.load(items),
-        channel::Event::Msg(News::Pinned(id)) => {
-            app.items.iter_mut().filter(|item| item.id == id).for_each(|item| item.pinned = true);
+        channel::Event::Msg(News::Recent(items)) => app.update(|list| {
+            list.load(items);
+            None
+        }),
+        channel::Event::Msg(News::Found(number, items)) => {
+            if number == app.searches.load(Ordering::Relaxed) {
+                app.update(|list| {
+                    list.found(items);
+                    None
+                });
+            }
         }
+        channel::Event::Msg(News::Loaded(item)) => app.loaded(item),
+        channel::Event::Msg(News::Pinned(id)) => app.update(|list| {
+            list.set_pinned(&id, true);
+            None
+        }),
         channel::Event::Msg(News::Open) => app.toggle(),
         channel::Event::Closed => {}
     })?;
-    bus::start(changed, news);
+    bus::start(requested, searches, news);
     events.run(None, &mut app, |_| {})?;
     Ok(())
 }
 
 impl App {
-    fn load(&mut self, items: Vec<Item>) {
-        self.items = items;
-        self.early.take().into_iter().flatten().for_each(|item| self.add(item));
+    /// Change the list, and pass it on to the daemon. The same item stays selected.
+    fn update(&mut self, action: impl FnOnce(&mut List) -> Option<Change>) {
+        let selected = self.popup.as_ref().map_or(0, |popup| popup.selected);
+        let id = self.list.get(selected).map(|item| item.id.clone());
+        if let Some(change) = action(&mut self.list) {
+            let _ = self.requests.send(Request::Change(change));
+        }
+        let last = self.list.len().saturating_sub(1);
+        let index = id.and_then(|id| self.list.position(&id)).unwrap_or(selected.min(last));
+        if let Some(popup) = &mut self.popup {
+            popup.selected = index;
+            self.reveal();
+        }
     }
 
-    fn add(&mut self, mut item: Item) {
-        if let Some(early) = &mut self.early {
-            early.push(item);
-            return;
+    /// Show what matches, first from the recent items and then also from the full history.
+    fn search(&mut self, query: String) {
+        let number = self.searches.fetch_add(1, Ordering::Relaxed) + 1;
+        if !query.trim().is_empty() {
+            let _ = self.requests.send(Request::Search(number, query.clone()));
         }
-        if let Some(old) = self.items.iter().position(|old| old.formats == item.formats) {
-            item = self.items.remove(old);
-        }
-        let copy = Item {
-            id: item.id.clone(),
-            text: item.text.clone(),
-            pinned: item.pinned,
-            formats: item.formats.clone(),
-        };
-        let _ = self.changes.send(Change::Add(copy));
-        self.items.insert(0, item);
-        self.items.truncate(MAX_ITEMS);
-        if let Some(popup) = self.popup.as_mut().filter(|popup| !popup.chosen) {
-            // Keep the same item selected.
-            popup.selected = (popup.selected + 1).min(self.items.len() - 1);
-            self.reveal();
+        self.list.search(query);
+        if let Some(popup) = &mut self.popup {
+            (popup.selected, popup.top) = (0, 0);
+            self.paint();
         }
     }
 
@@ -228,6 +250,7 @@ impl App {
         if self.popup.take().is_some() {
             return;
         }
+        self.search(String::new());
         let outputs: Vec<_> = self.outputs.outputs().collect();
         let screens = outputs.iter().enumerate().map(|(index, output)| {
             let surface = self.compositor.create_surface(&self.qh);
@@ -258,12 +281,15 @@ impl App {
             top: 0,
             held: HashSet::new(),
             chosen: false,
+            loading: None,
+            hover: None,
+            pressed: None,
             repeats: 0,
         });
         self.after(POINTER_TIMEOUT, |app| {
             let size = app.popup.as_ref().and_then(|popup| popup.screens.first()).map(|screen| screen.size);
             if let Some((width, height)) = size.filter(|size| size.0 > 0) {
-                let corner = ((width - WIDTH) / 2 - GAP, (height - draw::height(app.items.len())) / 2);
+                let corner = ((width - WIDTH) / 2 - GAP, (height - draw::height(app.list.len())) / 2);
                 app.show(0, (corner.0.into(), corner.1.into()));
             }
         });
@@ -285,11 +311,10 @@ impl App {
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.panel.is_none()) else { return };
         let parent = popup.screens[screen].layer.wl_surface().clone();
         let (subsurface, surface) = self.subcompositor.create_subsurface(parent, &self.qh);
-        let size = (WIDTH, draw::height(self.items.len()));
-        let (x, y) = position::place(pointer, size, popup.screens[screen].size, GAP);
-        subsurface.set_position(x, y);
+        let size = (WIDTH, draw::height(self.list.len()));
+        let place = position::place(pointer, size, popup.screens[screen].size, GAP);
         let viewport = self.viewporter.get_viewport(&surface, &self.qh, Quiet);
-        popup.panel = Some(Panel { surface, subsurface, viewport, screen });
+        popup.panel = Some(Panel { surface, subsurface, viewport, screen, place });
         let opened = popup.opened;
         self.paint();
         if std::env::var_os("VSTACK_DEBUG").is_some() {
@@ -301,9 +326,18 @@ impl App {
         let Some(popup) = self.popup.as_ref().filter(|popup| !popup.chosen) else { return };
         let Some(panel) = &popup.panel else { return };
         let screen = &popup.screens[panel.screen];
-        let Some(image) = self.painter.paint(&self.items, popup.top, popup.selected, screen.scale) else {
-            return;
+        let view = View {
+            items: (popup.top..self.list.len())
+                .take(VISIBLE)
+                .filter_map(|index| self.list.get(index))
+                .collect(),
+            selected: popup.selected - popup.top,
+            query: self.list.query(),
+            clearable: self.list.clearable(),
+            hover: popup.hover,
         };
+        let logical = draw::height(view.items.len());
+        let Some(image) = self.painter.paint(&view, screen.scale) else { return };
         let (width, height) = (image.width() as i32, image.height() as i32);
         let buffer = self.pool.create_buffer(width, height, width * 4, wl_shm::Format::Argb8888);
         let Ok((buffer, canvas)) = buffer else {
@@ -313,7 +347,9 @@ impl App {
         for (to, from) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(image.data().as_chunks::<4>().0) {
             *to = [from[2], from[1], from[0], from[3]];
         }
-        panel.viewport.set_destination(WIDTH, draw::height(self.items.len()));
+        // It may have grown since it was opened.
+        panel.subsurface.set_position(panel.place.0, panel.place.1.min(screen.size.1 - logical).max(0));
+        panel.viewport.set_destination(WIDTH, logical);
         panel.surface.damage_buffer(0, 0, width, height);
         if buffer.attach_to(&panel.surface).is_ok() {
             panel.surface.commit();
@@ -323,7 +359,7 @@ impl App {
 
     fn select(&mut self, index: usize) {
         let Some(popup) = &mut self.popup else { return };
-        let index = index.min(self.items.len().saturating_sub(1));
+        let index = index.min(self.list.len().saturating_sub(1));
         if popup.selected != index {
             popup.selected = index;
             self.reveal();
@@ -333,6 +369,7 @@ impl App {
     /// Scroll to the selected item, and draw.
     fn reveal(&mut self) {
         if let Some(popup) = &mut self.popup {
+            popup.top = popup.top.min(self.list.len().saturating_sub(VISIBLE));
             popup.top = popup.top.clamp((popup.selected + 1).saturating_sub(VISIBLE), popup.selected);
             self.paint();
         }
@@ -340,7 +377,7 @@ impl App {
 
     fn scroll(&mut self, rows: isize) {
         let Some(popup) = &mut self.popup else { return };
-        let last = self.items.len().saturating_sub(VISIBLE);
+        let last = self.list.len().saturating_sub(VISIBLE);
         let top = popup.top.saturating_add_signed(rows).min(last);
         if top != popup.top {
             popup.top = top;
@@ -353,13 +390,21 @@ impl App {
     /// they would reach the app, and turn Ctrl+V into something else.
     fn choose(&mut self, plain: bool) {
         let Some(popup) = self.popup.as_mut().filter(|popup| !popup.chosen) else { return };
-        if self.items.is_empty() {
-            return;
+        let Some(item) = self.list.get(popup.selected) else { return };
+        if item.formats.is_empty() {
+            // Found in the full history: its contents are still in the daemon.
+            let _ = self.requests.send(Request::Get(item.id.clone()));
+            popup.loading = Some(plain);
+        } else {
+            self.clipboard.offer(item, plain, &self.qh);
+            let item = Item {
+                id: item.id.clone(),
+                text: item.text.clone(),
+                pinned: item.pinned,
+                formats: item.formats.clone(),
+            };
+            let _ = self.requests.send(Request::Change(self.list.touch(item)));
         }
-        let item = self.items.remove(popup.selected);
-        self.clipboard.offer(&item, plain, &self.qh);
-        let _ = self.changes.send(Change::Touch(item.id.clone()));
-        self.items.insert(0, item);
         popup.chosen = true;
         if let Some(panel) = &popup.panel {
             panel.surface.attach(None, 0, 0);
@@ -380,8 +425,23 @@ impl App {
         });
     }
 
+    /// The chosen item arrived from the full history, or it couldn't be loaded.
+    fn loaded(&mut self, item: Option<Item>) {
+        let Some(plain) = self.popup.as_mut().and_then(|popup| popup.loading.take()) else { return };
+        let Some(item) = item else {
+            self.popup = None;
+            bus::notify("That copy could not be loaded.");
+            return;
+        };
+        self.clipboard.offer(&item, plain, &self.qh);
+        let _ = self.requests.send(Request::Change(self.list.touch(item)));
+        self.finish();
+    }
+
+    /// Paste, once the item is on the clipboard and no key is held.
     fn finish(&mut self) {
-        if self.popup.take_if(|popup| popup.chosen && popup.held.is_empty()).is_some() {
+        let ready = |popup: &mut Popup| popup.chosen && popup.loading.is_none() && popup.held.is_empty();
+        if self.popup.take_if(ready).is_some() {
             let _ = self.events.insert_source(Timer::from_duration(FOCUS_DELAY), |_, (), app| {
                 app.paster.paste();
                 TimeoutAction::Drop
@@ -389,28 +449,91 @@ impl App {
         }
     }
 
-    fn repeat(&mut self, key: Keysym) {
+    fn repeat(&mut self, event: &KeyEvent) {
         if let Some(popup) = &mut self.popup {
             popup.repeats += 1;
         }
-        if !matches!(key, Keysym::Return | Keysym::KP_Enter) {
-            self.key(key);
+        // Holding these down would paste, delete or pin more than was meant.
+        let once =
+            matches!(event.keysym, Keysym::Return | Keysym::KP_Enter | Keysym::Delete | Keysym::KP_Delete);
+        if !once && !(self.modifiers.ctrl && event.raw_code == KEY_P) {
+            self.key(event);
         }
     }
 
-    fn key(&mut self, key: Keysym) {
+    fn key(&mut self, event: &KeyEvent) {
         let Some(popup) = self.popup.as_ref().filter(|popup| !popup.chosen) else { return };
         let selected = popup.selected;
-        match key {
+        if self.modifiers.ctrl && event.raw_code == KEY_P {
+            return self.update(|list| list.toggle_pin(selected));
+        }
+        match event.keysym {
             Keysym::Escape => self.popup = None,
-            Keysym::Return | Keysym::KP_Enter => self.choose(self.shift),
+            Keysym::Return | Keysym::KP_Enter => self.choose(self.modifiers.shift),
+            Keysym::Delete | Keysym::KP_Delete => self.update(|list| list.remove(selected)),
             Keysym::Down => self.select(selected + 1),
             Keysym::Up => self.select(selected.saturating_sub(1)),
             Keysym::Page_Down => self.select(selected + VISIBLE),
             Keysym::Page_Up => self.select(selected.saturating_sub(VISIBLE)),
             Keysym::Home => self.select(0),
             Keysym::End => self.select(usize::MAX),
-            _ => {}
+            Keysym::BackSpace if !self.list.query().is_empty() => {
+                let mut query = self.list.query().to_string();
+                query.pop();
+                if self.modifiers.ctrl {
+                    let kept = query.trim_end().rfind(char::is_whitespace).map_or(0, |space| space + 1);
+                    query.truncate(kept);
+                }
+                self.search(query);
+            }
+            _ => {
+                let typed = event.utf8.as_deref().unwrap_or_default();
+                let command = self.modifiers.ctrl || self.modifiers.alt || self.modifiers.logo;
+                let query = format!("{}{typed}", self.list.query());
+                // A search doesn't start with a space.
+                if !command
+                    && !typed.is_empty()
+                    && !typed.contains(char::is_control)
+                    && !query.trim().is_empty()
+                {
+                    self.search(query);
+                }
+            }
+        }
+    }
+
+    /// What the mouse is on, if there is something.
+    fn target(&self, position: (f64, f64)) -> Option<Target> {
+        let top = self.popup.as_ref()?.top;
+        draw::target(position).filter(|target| match *target {
+            Target::Clear => self.list.clearable(),
+            Target::Card(row) | Target::Pin(row) | Target::Delete(row) => top + row < self.list.len(),
+        })
+    }
+
+    /// The card under the mouse becomes the selected one.
+    fn hover(&mut self, target: Option<Target>) {
+        let Some(popup) = &mut self.popup else { return };
+        let selected = match target {
+            Some(Target::Card(row) | Target::Pin(row) | Target::Delete(row)) => popup.top + row,
+            _ => popup.selected,
+        };
+        if (popup.hover, popup.selected) != (target, selected) {
+            (popup.hover, popup.selected) = (target, selected);
+            self.paint();
+        }
+    }
+
+    fn click(&mut self, target: Target) {
+        let top = self.popup.as_ref().map_or(0, |popup| popup.top);
+        match target {
+            Target::Card(row) => {
+                self.select(top + row);
+                self.choose(self.modifiers.shift);
+            }
+            Target::Pin(row) => self.update(|list| list.toggle_pin(top + row)),
+            Target::Delete(row) => self.update(|list| list.remove(top + row)),
+            Target::Clear => self.update(|list| Some(list.clear())),
         }
     }
 }
@@ -464,11 +587,11 @@ impl KeyboardHandler for App {
         if let Some(popup) = &mut self.popup {
             popup.held.insert(event.raw_code);
         }
-        self.key(event.keysym);
+        self.key(&event);
     }
 
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlKeyboard, _: u32, event: KeyEvent) {
-        self.repeat(event.keysym);
+        self.repeat(&event);
     }
 
     fn release_key(
@@ -495,7 +618,7 @@ impl KeyboardHandler for App {
         _: RawModifiers,
         _: u32,
     ) {
-        self.shift = modifiers.shift;
+        self.modifiers = modifiers;
     }
 }
 
@@ -515,8 +638,7 @@ impl PointerHandler for App {
             }
             let Some(popup) = &self.popup else { return };
             let on_panel = popup.panel.as_ref().is_some_and(|panel| panel.surface == event.surface);
-            let row = on_panel.then(|| draw::card_at(event.position.1)).flatten();
-            let index = row.map(|row| popup.top + row).filter(|&index| index < self.items.len());
+            let target = if on_panel { self.target(event.position) } else { None };
             match event.kind {
                 PointerEventKind::Enter { .. } if !on_panel => {
                     let screens = &popup.screens;
@@ -526,16 +648,16 @@ impl PointerHandler for App {
                         self.show(screen, event.position);
                     }
                 }
-                PointerEventKind::Motion { .. } => {
-                    if let Some(index) = index {
-                        self.select(index);
-                    }
-                }
+                PointerEventKind::Motion { .. } => self.hover(target),
+                PointerEventKind::Leave { .. } if on_panel => self.hover(None),
                 PointerEventKind::Press { .. } if !on_panel => self.popup = None,
+                PointerEventKind::Press { button: BTN_LEFT, .. } => {
+                    self.popup.iter_mut().for_each(|popup| popup.pressed = target);
+                }
                 PointerEventKind::Release { button: BTN_LEFT, .. } => {
-                    if let Some(index) = index {
-                        self.select(index);
-                        self.choose(self.shift);
+                    let pressed = self.popup.as_mut().and_then(|popup| popup.pressed.take());
+                    if let Some(target) = target.filter(|_| pressed == target) {
+                        self.click(target);
                     }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
@@ -569,7 +691,7 @@ impl SeatHandler for App {
         self.clipboard.watch(&seat, qh);
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             let events = self.events.clone();
-            let repeat = Box::new(|app: &mut App, _: &WlKeyboard, event: KeyEvent| app.repeat(event.keysym));
+            let repeat = Box::new(|app: &mut App, _: &WlKeyboard, event: KeyEvent| app.repeat(&event));
             self.keyboard = self.seats.get_keyboard_with_repeat(qh, &seat, None, events, repeat).ok();
         }
         if capability == Capability::Pointer && self.pointer.is_none() {
