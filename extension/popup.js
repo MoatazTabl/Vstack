@@ -97,6 +97,7 @@ class VstackCard extends St.Button {
             this._pin.add_style_class_name('pinned');
         else
             this._pin.remove_style_class_name('pinned');
+        this._pin.accessible_name = item.pinned ? 'Unpin' : 'Pin';
         this._syncActions();
 
         // Added up by hand: Clutter keeps stale size requests while the popup is hidden.
@@ -161,9 +162,9 @@ export class Popup {
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         }));
-        const clear = new St.Button({label: 'Clear all', style_class: 'vstack-clear', can_focus: false});
-        clear.connect('clicked', () => this.setItems(this._items.filter(item => item.pinned)));
-        this._header.add_child(clear);
+        this._clear = new St.Button({label: 'Clear all', style_class: 'vstack-clear', can_focus: false});
+        this._clear.connect('clicked', () => this.setItems(this._items.filter(item => item.pinned)));
+        this._header.add_child(this._clear);
 
         this._empty = new St.Label({text: 'Nothing copied yet', style_class: 'vstack-empty', x_align: Clutter.ActorAlign.CENTER});
         this._list = new St.BoxLayout({
@@ -321,13 +322,17 @@ export class Popup {
         const [, chrome] = this.panel.get_preferred_height(width);
         this._viewport = MAX_HEIGHT * this._scale - chrome;
         this._cardWidth = this.panel.get_theme_node().adjust_for_width(width);
-        const listHeight = this._items.length ? Math.min(this._render(), this._viewport) : 0;
+        const listHeight = Math.min(this._render(), this._viewport);
         this._list.height = listHeight;
         this.panel.set_size(width, chrome + listHeight);
     }
 
     /** Draw the cards from this._top down and return their total height. */
     _render() {
+        const clearable = this._items.some(item => !item.pinned);
+        this._clear.opacity = clearable ? 255 : 0;
+        this._clear.reactive = clearable;
+
         let height = this._draw(this._top);
         // At the end of the list, fill the gap from above and align to the bottom.
         let first = this._top;

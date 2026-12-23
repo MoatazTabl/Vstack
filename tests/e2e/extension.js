@@ -143,7 +143,7 @@ export default class E2E extends Extension {
         const pin = popup._cards[0]._pin;
         pin.get_child().gicon = null;
         const [, unloaded] = pin.get_preferred_height(-1);
-        check(unloaded === 22, `button keeps its size without its icon, got ${unloaded}`);
+        check(unloaded === 24, `button keeps its size without its icon, got ${unloaded}`);
         pin.get_child().icon_name = 'view-pin-symbolic';
 
         // Memory mistakes in native calls only abort the shell once garbage is collected.
@@ -175,6 +175,7 @@ export default class E2E extends Extension {
         check(Math.abs(bottom(last) - bottom(popup._list)) < 1, 'last card sits at the bottom');
         await this._press(LEFTCTRL, P);
         check(popup._items[9].pinned, 'Ctrl+P pins');
+        check(popup._cards.some(c => c.index === 9 && c._pin.accessible_name === 'Unpin'), 'pinned card offers Unpin');
         await this._press(DEL);
         check(popup._items.length === 9 && popup._selected === 8, 'Delete removes');
         await this._press(ESC);
@@ -196,12 +197,16 @@ export default class E2E extends Extension {
         await this._move(monitor.x + 700, monitor.y + 300);
         await open();
         await this._shot('light', monitor);
+        await this._move(panel.x + 100, panel.y + 350);
+        await this._shot('light-hover', monitor);
 
         const clear = popup._header.get_last_child();
         const [bx, by] = clear.get_transformed_position();
         await this._move(bx + clear.width / 2, by + clear.height / 2);
         await this._click();
         check(popup._items.length === 1 && popup._items[0].pinned, 'Clear all keeps pinned');
+        check(!clear.reactive && clear.opacity === 0, 'nothing left to clear: button is gone');
+        await this._shot('light-pinned', monitor);
         await this._press(DEL);
         check(popup._items.length === 0, 'last item deleted');
         await this._press(ENTER);
