@@ -2,14 +2,14 @@
 
 Clipboard history in a compact popup beside the mouse pointer. Built first for GNOME Shell 50 on Wayland.
 
-**Status: milestone 2.** Copies text, formatted text (HTML, RTF), and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
+**Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
 
 ## Try it safely
 
 This opens a separate GNOME Shell window with its own settings, so it can't change your session:
 
 ```sh
-sudo apt install mutter-dev-bin
+sudo apt install mutter-dev-bin   # and Rust, from https://rustup.rs
 dev/devkit.sh
 ```
 
@@ -26,11 +26,26 @@ Press Super+Shift+V inside that window.
 | Delete | Remove |
 | Esc or click outside | Close |
 
+## How it works
+
+- **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies in memory, so opening never waits.
+- **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
+- **Core** (`crates/core`): SQLite storage and search, for every platform.
+
+Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it looks for similar words, so small typos still find something.
+
+## Privacy
+
+- The history is in `~/.local/share/vstack/history.db`. Only your user can read it, but it is **not encrypted**.
+- Passwords are skipped only if the app marks them (`x-kde-passwordManagerHint`). Others are saved like any text.
+- Deleted copies are overwritten in the file, not just hidden. Backups and SSDs may still hold old data.
+- Nothing uses the network, and logs never contain what you copied.
+
 ## Known limits
 
-- History is kept in memory only: it is lost when you log out or **lock the screen**. Milestone 3 stores it.
-- Keeps the latest 200 copies. A copy over 100 KB is not saved, and you get a notice.
-- Passwords are skipped only if the app marks them (`x-kde-passwordManagerHint`). Others are saved like any text.
+- The history has no size or age limit yet (milestone 4). The popup lists the latest 200 copies; search finds the older ones.
+- Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
+- A copy over 100 KB is not saved, and you get a notice.
 - Formatted pastes need Xwayland and a small helper process, started with the first formatted copy. Without it, Vstack pastes plain text.
 - VS Code's built-in terminal can't be told apart from its editor.
 - App-private formats are not saved, so spreadsheet formulas may paste as values. Copies with RTF only are skipped.
@@ -40,9 +55,12 @@ Press Super+Shift+V inside that window.
 ```sh
 gjs -m tests/position.test.js   # popup placement
 gjs -m tests/history.test.js    # history rules
+gjs -m tests/queue.test.js      # changes waiting for the daemon
+cargo test                      # storage and search
+cargo bench -p vstack-core      # search over 10,000 items
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
 ```
 
-The second command runs headless GNOME Shells with throwaway settings. It checks all screen corners on two monitors, 150% scaling, keyboard, mouse, search, latency, and real copying and pasting with US and Arabic layouts into a GTK app, Ptyxis and GNOME Terminal.
+The end-to-end test runs headless GNOME Shells with throwaway settings. It checks all screen corners on two monitors, 150% scaling, keyboard, mouse, search, latency, the daemon being killed and coming back, and real copying and pasting with US and Arabic layouts into a GTK app, Ptyxis and GNOME Terminal.
 
 Vstack logs each open as `Vstack: first paint … ms`, measured from the hotkey handler to the first paint.
