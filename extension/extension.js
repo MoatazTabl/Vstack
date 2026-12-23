@@ -20,7 +20,8 @@ export default class VstackExtension extends Extension {
         this._popup = new Popup(this._history, (item, plain) => this._paste(item, plain).catch(logError),
             query => this._daemon.search(query));
         this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
-            () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'));
+            () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'),
+            path => this._onDamaged(path));
         this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item));
 
         // POPUP lets the same hotkey close the popup while it holds the grab.
@@ -28,6 +29,13 @@ export default class VstackExtension extends Extension {
             Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP,
             () => this._popup.toggle());
+    }
+
+    _onDamaged(path) {
+        Main.notify('Vstack', `The history file was damaged, so Vstack started a new one. The old file is kept: ${path}`);
+        // The new file is empty, but the latest copies are still here.
+        for (const item of this._history.items.toReversed())
+            this._daemon.push({type: 'add', id: item.id, item});
     }
 
     async _paste(item, plain) {
