@@ -115,12 +115,15 @@ class VstackCard extends St.Button {
             if (actor.visible)
                 width -= actor.get_preferred_width(-1)[1] + this._box.get_theme_node().get_length('spacing');
         }
-        const layout = this._label.clutter_text.get_layout().copy();
-        layout.set_ellipsize(Pango.EllipsizeMode.NONE);
+        // A layout of our own: the label's is in physical pixels on scaled monitors.
+        const layout = this._label.create_pango_layout(this._label.text);
+        // Not clutter_text.get_font_description(): GJS frees its result wrongly and aborts the shell.
+        layout.set_font_description(this._label.get_theme_node().get_font());
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR);
         layout.set_width(width * Pango.SCALE);
         const iter = layout.get_iter();
         for (let line = 1; line < PREVIEW_LINES && iter.next_line(); line++);
-        return Math.ceil(iter.get_line_yrange()[1] / Pango.SCALE);
+        return Math.ceil(iter.get_line_yrange()[1] / Pango.SCALE) + 2;  // room for rounding when scaled
     }
 
     // Opacity, not visibility: hovering must not reflow the card.

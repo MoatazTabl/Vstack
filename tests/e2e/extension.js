@@ -3,6 +3,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
+import System from 'system';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -101,7 +102,11 @@ export default class E2E extends Extension {
                     check(Math.abs(cx - px) < 2 && Math.abs(cy - py) < 2, `pointer reached ${name}`);
                     check(h > 300 && h <= 420, `panel height: ${where}`);
                     check(cx < x || cx >= x + w || cy < y || cy >= y + h, `under pointer: ${where}`);
-                    await this._shot(`m${monitor.index}-${name}`, monitor);
+                    const lines = popup._cards.slice(0, 3).map(card =>
+                    card._label.clutter_text.get_layout().get_line_count()).join();
+                check(lines === '1,3,3', `cards show 1, 3 and 3 lines, got ${lines}: ${where}`);
+                check(popup._cards[0].height <= 90, `one-line card is compact, got ${popup._cards[0].height}: ${where}`);
+                await this._shot(`m${monitor.index}-${name}`, monitor);
                     await hotkey();
                     check(!popup.isOpen, 'hotkey closes');
                 }
@@ -126,6 +131,15 @@ export default class E2E extends Extension {
         this._log(`latency ms: first ${first.toFixed(2)}, median ${at(0.5)}, p95 ${at(0.95)}, max ${at(1)}, n ${rest.length}`);
         return;
         }
+
+        // Memory mistakes in native calls only abort the shell once garbage is collected.
+        for (let i = 0; i < 20; i++) {
+            for (let j = 0; j < 20; j++)
+                popup._layout();
+            System.gc();
+            await sleep(10);
+        }
+        this._log('survived 400 redraws with garbage collection');
 
         await open();
         await this._press(ENTER);
