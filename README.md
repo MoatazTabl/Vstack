@@ -53,6 +53,7 @@ Search looks for each word you type, also inside longer words, in the full histo
 - The history is in `~/.local/share/vstack/history.db`. Only your user can read it, but it is **not encrypted**.
 - Passwords are skipped only if the app marks them (`x-kde-passwordManagerHint`). Others are saved like any text.
 - Deleted copies are overwritten in the file, not just hidden. Backups and SSDs may still hold old data.
+- A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
 - Nothing uses the network, and logs never contain what you copied.
 
 ## Known limits
@@ -60,6 +61,7 @@ Search looks for each word you type, also inside longer words, in the full histo
 - The history has no size or age limit yet (milestone 4). The popup lists the latest 200 copies; search finds the older ones.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
+- If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.
 - A copy over 100 KB is not saved, and you get a notice.
 - Formatted pastes need Xwayland and a small helper process, started with the first formatted copy. Without it, Vstack pastes plain text.
 - VS Code's built-in terminal can't be told apart from its editor.

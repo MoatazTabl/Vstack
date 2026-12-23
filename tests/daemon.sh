@@ -7,5 +7,8 @@ D=$(mktemp -d)
 trap 'rm -rf --one-file-system "$D"' EXIT
 export XDG_DATA_HOME="$D/data" XDG_STATE_HOME="$D/state"
 mkdir -p "$XDG_DATA_HOME" "$XDG_STATE_HOME"
-dev/dbus-service.sh "$PWD/target/debug/vstack-daemon"
+# A name of its own, so the test can stop this daemon and no other.
+ln -s "$PWD/target/debug/vstack-daemon" "$D/daemon"
+export VSTACK_DAEMON="$D/daemon"
+dev/dbus-service.sh "$VSTACK_DAEMON"
 timeout 60 dbus-run-session gjs -m tests/daemon.test.js

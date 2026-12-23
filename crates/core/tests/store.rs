@@ -1,4 +1,4 @@
-use vstack_core::{Item, Store};
+use vstack_core::{Item, Store, is_damage, set_aside};
 
 const TEXT: &str = "text/plain;charset=utf-8";
 
@@ -156,4 +156,36 @@ fn deleted_text_is_gone_from_the_file() {
     assert_eq!(order(&store), ["keep"], "opens again");
     drop(store);
     std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn a_damaged_file_is_noticed_and_kept() {
+    let folder = std::env::temp_dir().join(format!("vstack-damage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("history.db");
+
+    std::fs::write(&path, "not a database").unwrap();
+    assert!(is_damage(&Store::open(&path).err().unwrap()), "noticed when opening");
+    std::fs::write(folder.join("history.db-journal"), "journal").unwrap();
+    let kept = set_aside(&path).unwrap();
+    assert_eq!(kept, folder.join("history-damaged-1.db"));
+    assert_eq!(std::fs::read(&kept).unwrap(), b"not a database", "kept as it was");
+    assert!(!folder.join("history.db-journal").exists(), "an old journal can't reach the new file");
+
+    let mut store = Store::open(&path).unwrap();
+    for n in 0..200 {
+        store.add(&item(&n.to_string(), &format!("copy {n} {}", "word ".repeat(40)))).unwrap();
+    }
+    drop(store);
+    // Everything but the first page, which is all that opening reads.
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[4096..].fill(0x55);
+    std::fs::write(&path, bytes).unwrap();
+    let mut store = Store::open(&path).unwrap();
+    assert!(is_damage(&store.add(&item("new", "new")).unwrap_err()), "noticed when used");
+    drop(store);
+    assert_eq!(set_aside(&path).unwrap(), folder.join("history-damaged-2.db"), "older ones are not replaced");
+
+    std::fs::remove_dir_all(&folder).unwrap();
 }

@@ -2,28 +2,86 @@
 
 use std::error::Error;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
 
-use vstack_core::Store;
+use vstack_core::{Store, is_damage, set_aside};
 use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
 use zbus::{connection, fdo, interface};
 
 /// Per reply, so the client never has to unpack much at once.
 const PAGE_BYTES: usize = 1 << 20;
 
-struct History(Mutex<Store>);
+struct History {
+    path: PathBuf,
+    state: Mutex<State>,
+    /// Hears about each damaged file that was set aside.
+    on_damage: Sender<()>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Opened when needed.
+    store: Option<Store>,
+    /// Where the last damaged file was moved to.
+    damaged: Option<PathBuf>,
+}
+
+impl State {
+    fn run<T>(
+        &mut self,
+        path: &Path,
+        action: impl Fn(&mut Store) -> vstack_core::Result<T>,
+    ) -> vstack_core::Result<T> {
+        let store = match &mut self.store {
+            Some(store) => store,
+            closed => closed.insert(Store::open(path)?),
+        };
+        action(store)
+    }
+}
 
 impl History {
-    fn store(&self) -> MutexGuard<'_, Store> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn new(path: PathBuf, on_damage: Sender<()>) -> Self {
+        Self { path, state: Mutex::default(), on_damage }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Do something with the store. If its file turns out to be damaged, keep that file under
+    /// another name and do it with a new one.
+    fn run<T>(&self, action: impl Fn(&mut Store) -> vstack_core::Result<T>) -> fdo::Result<T> {
+        let mut state = self.state();
+        match state.run(&self.path, &action) {
+            Err(error) if is_damage(&error) => {
+                state.store = None;
+                let kept = set_aside(&self.path).map_err(cant_replace)?;
+                create_private(&self.path).map_err(cant_replace)?;
+                eprintln!("database: {error}. It is kept as {}", kept.display());
+                state.damaged = Some(kept);
+                let _ = self.on_damage.send(()); // nobody listens while quitting
+                state.run(&self.path, &action)
+            }
+            result => result,
+        }
+        .map_err(failed)
     }
 }
 
 fn failed(error: vstack_core::Error) -> fdo::Error {
     eprintln!("database: {error}");
     fdo::Error::Failed(format!("database: {error}"))
+}
+
+fn cant_replace(error: io::Error) -> fdo::Error {
+    eprintln!("can't replace the damaged database: {error}");
+    fdo::Error::Failed(format!("can't replace the damaged database: {error}"))
 }
 
 fn to_ipc(item: vstack_core::Item) -> Item {
@@ -44,46 +102,59 @@ impl History {
         if id.is_empty() || formats.is_empty() {
             return Err(fdo::Error::InvalidArgs("an item needs an id and a format".into()));
         }
-        self.store().add(&vstack_core::Item { id, text, pinned, formats }).map_err(failed)
+        let item = vstack_core::Item { id, text, pinned, formats };
+        self.run(|store| store.add(&item))
     }
 
     fn touch(&self, id: &str) -> fdo::Result<()> {
-        self.store().touch(id).map_err(failed)
+        self.run(|store| store.touch(id))
     }
 
     fn remove(&self, id: &str) -> fdo::Result<()> {
-        self.store().remove(id).map_err(failed)
+        self.run(|store| store.remove(id))
     }
 
     fn set_pinned(&self, id: &str, pinned: bool) -> fdo::Result<()> {
-        self.store().set_pinned(id, pinned).map_err(failed)
+        self.run(|store| store.set_pinned(id, pinned))
     }
 
     fn clear(&self) -> fdo::Result<()> {
-        self.store().clear().map_err(failed)
+        self.run(Store::clear)
     }
 
     /// Newest first. May return fewer than `limit`: ask again from there until nothing comes back.
     fn recent(&self, offset: u32, limit: u32) -> fdo::Result<Vec<Item>> {
-        let items = self.store().recent(offset, limit, PAGE_BYTES).map_err(failed)?;
+        let items = self.run(|store| store.recent(offset, limit, PAGE_BYTES))?;
         Ok(items.into_iter().map(to_ipc).collect())
     }
 
     /// One item, or none.
     fn get(&self, id: &str) -> fdo::Result<Vec<Item>> {
-        Ok(self.store().get(id).map_err(failed)?.into_iter().map(to_ipc).collect())
+        Ok(self.run(|store| store.get(id))?.into_iter().map(to_ipc).collect())
     }
 
     fn search(&self, query: &str, limit: u32) -> fdo::Result<Vec<Match>> {
-        let found = self.store().search(query, limit).map_err(failed)?;
+        let found = self.run(|store| store.search(query, limit))?;
         Ok(found
             .into_iter()
             .map(|m| Match { id: m.id, preview: m.preview, pinned: m.pinned, mimes: m.mimes })
             .collect())
     }
+
+    /// Where the last damaged history file is kept, or empty if none was found since the start.
+    #[zbus(property)]
+    fn damaged_file(&self) -> String {
+        self.state().damaged.as_ref().map_or_else(String::new, |path| path.display().to_string())
+    }
 }
 
-/// The database file, readable by this user only. SQLite gives its journal the same permissions.
+/// Readable by this user only. SQLite gives its journal the same permissions.
+fn create_private(file: &Path) -> io::Result<()> {
+    OpenOptions::new().append(true).create(true).mode(0o600).open(file)?;
+    fs::set_permissions(file, Permissions::from_mode(0o600))
+}
+
+/// The database file.
 fn database() -> Result<PathBuf, Box<dyn Error>> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -94,19 +165,25 @@ fn database() -> Result<PathBuf, Box<dyn Error>> {
     DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
     fs::set_permissions(&folder, Permissions::from_mode(0o700))?;
     let file = folder.join("history.db");
-    OpenOptions::new().append(true).create(true).mode(0o600).open(&file)?;
-    fs::set_permissions(&file, Permissions::from_mode(0o600))?;
+    create_private(&file)?;
     Ok(file)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let store = Store::open(&database()?)?;
+    let (on_damage, damage) = channel();
+    let history = History::new(database()?, on_damage);
+    history.run(|_| Ok(()))?;
     zbus::block_on(async {
-        let connection = connection::Builder::session()
-            .name(APP_ID)
-            .serve_at(OBJECT_PATH, History(Mutex::new(store)))
-            .build()
-            .await?;
+        let connection =
+            connection::Builder::session().name(APP_ID).serve_at(OBJECT_PATH, history).build().await?;
+        let history = connection.object_server().interface::<_, History>(OBJECT_PATH).await?;
+        thread::spawn(move || {
+            for () in damage {
+                let _ = zbus::block_on(async {
+                    history.get().await.damaged_file_changed(history.signal_emitter()).await
+                });
+            }
+        });
         connection.closed().await;
         Ok(())
     })
