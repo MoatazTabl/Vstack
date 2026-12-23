@@ -1,0 +1,12 @@
+[package]
+name = "vstack-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+[[bench]]
+name = "search"
+harness = false

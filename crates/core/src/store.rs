@@ -1,0 +1,197 @@
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+
+use crate::search::fold;
+use crate::{Item, Result};
+
+/// shortcut: only the start of a very long text is searchable, raise it if someone misses a match
+const SEARCHABLE_CHARS: usize = 100_000;
+
+// `seq` is the order: the highest is the newest. `folded` is what both indexes contain.
+const SCHEMA: &str = "
+CREATE TABLE items (
+    n INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    seq INTEGER NOT NULL UNIQUE,
+    used_at INTEGER NOT NULL,
+    pinned INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    folded TEXT NOT NULL
+);
+CREATE INDEX items_size ON items(size);
+CREATE TABLE formats (
+    item INTEGER NOT NULL REFERENCES items(n) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    mime TEXT NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (item, position)
+);
+CREATE VIRTUAL TABLE substrings USING fts5(
+    folded, content='items', content_rowid='n', tokenize='trigram remove_diacritics 1');
+CREATE VIRTUAL TABLE words USING fts5(
+    folded, content='items', content_rowid='n', detail=none, tokenize='unicode61');
+CREATE VIRTUAL TABLE vocabulary USING fts5vocab(words, row);
+-- Without this, words of deleted copies would stay readable in the file.
+INSERT INTO substrings(substrings, rank) VALUES ('secure-delete', 1);
+INSERT INTO words(words, rank) VALUES ('secure-delete', 1);
+CREATE TRIGGER items_added AFTER INSERT ON items BEGIN
+    INSERT INTO substrings(rowid, folded) VALUES (new.n, new.folded);
+    INSERT INTO words(rowid, folded) VALUES (new.n, new.folded);
+END;
+CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
+    INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
+    INSERT INTO words(words, rowid, folded) VALUES ('delete', old.n, old.folded);
+END;
+PRAGMA user_version = 1;
+";
+
+pub struct Store {
+    pub(crate) db: Connection,
+    /// Every distinct word, one per line. Read on the first typo search after a change.
+    pub(crate) vocabulary: Option<String>,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::new(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::new(Connection::open_in_memory()?)
+    }
+
+    fn new(mut db: Connection) -> Result<Self> {
+        // Not WAL: it would keep deleted copies around in a second file.
+        db.execute_batch(
+            "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
+        )?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version == 0 {
+            let tx = db.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            tx.commit()?;
+        }
+        Ok(Self { db, vocabulary: None })
+    }
+
+    /// Save a copy as the newest item. An identical one is moved to the top instead, takes over
+    /// the new id and keeps its pin. Returns whether the item is pinned. Safe to repeat.
+    pub fn add(&mut self, item: &Item) -> Result<bool> {
+        self.vocabulary = None;
+        let size: usize = item.formats.iter().map(|(_, data)| data.len()).sum();
+        let tx = self.db.transaction()?;
+        let pinned = match find_identical(&tx, item, size)? {
+            Some((n, pinned)) => {
+                tx.execute("DELETE FROM items WHERE id = ? AND n != ?", params![item.id, n])?;
+                tx.execute("UPDATE items SET id = ? WHERE n = ?", params![item.id, n])?;
+                pinned
+            }
+            None => {
+                tx.execute("DELETE FROM items WHERE id = ?", [&item.id])?;
+                let folded = fold(item.text.chars().take(SEARCHABLE_CHARS));
+                tx.execute(
+                    "INSERT INTO items (id, seq, used_at, pinned, size, text, folded)
+                     VALUES (?, 0, 0, ?, ?, ?, ?)",
+                    params![item.id, item.pinned, size as i64, item.text, folded],
+                )?;
+                let n = tx.last_insert_rowid();
+                for (position, (mime, data)) in item.formats.iter().enumerate() {
+                    tx.execute(
+                        "INSERT INTO formats VALUES (?, ?, ?, ?)",
+                        params![n, position as i64, mime, data],
+                    )?;
+                }
+                item.pinned
+            }
+        };
+        to_top(&tx, &item.id)?;
+        tx.commit()?;
+        Ok(pinned)
+    }
+
+    pub fn touch(&mut self, id: &str) -> Result<()> {
+        to_top(&self.db, id)
+    }
+
+    pub fn remove(&mut self, id: &str) -> Result<()> {
+        self.vocabulary = None;
+        self.db.execute("DELETE FROM items WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
+        self.db.execute("UPDATE items SET pinned = ? WHERE id = ?", params![pinned, id])?;
+        Ok(())
+    }
+
+    /// Remove everything that isn't pinned.
+    pub fn clear(&mut self) -> Result<()> {
+        self.vocabulary = None;
+        self.db.execute("DELETE FROM items WHERE NOT pinned", [])?;
+        Ok(())
+    }
+
+    /// Newest first. Stops early once `max_bytes` is reached, but always returns at least one
+    /// item if there is one, so a caller can page until it gets nothing.
+    pub fn recent(&self, offset: u32, limit: u32, max_bytes: usize) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT n, id, text, pinned, size FROM items ORDER BY seq DESC LIMIT ? OFFSET ?",
+        )?;
+        let mut rows = query.query([limit, offset])?;
+        let mut items = Vec::new();
+        let mut bytes = 0;
+        while let Some(row) = rows.next()? {
+            bytes += row.get::<_, i64>(4)? as usize;
+            if bytes > max_bytes && !items.is_empty() {
+                break;
+            }
+            items.push(self.item(row)?);
+        }
+        Ok(items)
+    }
+
+    pub fn get(&self, id: &str) -> Result<Option<Item>> {
+        self.db
+            .query_row("SELECT n, id, text, pinned FROM items WHERE id = ?", [id], |row| self.item(row))
+            .optional()
+    }
+
+    fn item(&self, row: &Row) -> Result<Item> {
+        Ok(Item {
+            id: row.get(1)?,
+            text: row.get(2)?,
+            pinned: row.get(3)?,
+            formats: formats(&self.db, row.get(0)?)?,
+        })
+    }
+}
+
+fn formats(db: &Connection, n: i64) -> Result<Vec<(String, Vec<u8>)>> {
+    db.prepare_cached("SELECT mime, data FROM formats WHERE item = ? ORDER BY position")?
+        .query_map([n], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+fn find_identical(tx: &Transaction, item: &Item, size: usize) -> Result<Option<(i64, bool)>> {
+    let mut query = tx.prepare_cached("SELECT n, pinned FROM items WHERE size = ? AND text = ?")?;
+    let mut rows = query.query(params![size as i64, item.text])?;
+    while let Some(row) = rows.next()? {
+        let n = row.get(0)?;
+        if formats(tx, n)? == item.formats {
+            return Ok(Some((n, row.get(1)?)));
+        }
+    }
+    Ok(None)
+}
+
+fn to_top(db: &Connection, id: &str) -> Result<()> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+    db.execute(
+        "UPDATE items SET used_at = ?, seq = (SELECT max(seq) + 1 FROM items) WHERE id = ?",
+        params![now, id],
+    )?;
+    Ok(())
+}

@@ -1,0 +1,29 @@
+//! Clipboard history: storage, dedupe and search. No OS, UI or D-Bus code.
+
+mod search;
+mod store;
+
+pub use rusqlite::Error;
+pub use store::Store;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// One copy. `formats` holds the original bytes of each MIME type, never changed.
+/// `text` is for display and search only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub id: String,
+    pub text: String,
+    pub pinned: bool,
+    pub formats: Vec<(String, Vec<u8>)>,
+}
+
+/// A search result, without the copied bytes. Fetch those with [`Store::get`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Match {
+    pub id: String,
+    /// The start of the text.
+    pub preview: String,
+    pub pinned: bool,
+    pub mimes: Vec<String>,
+}

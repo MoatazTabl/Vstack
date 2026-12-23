@@ -1,0 +1,9 @@
+[package]
+name = "vstack-ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+zbus = { version = "6.8", default-features = false, features = ["service", "default-rt"] }
