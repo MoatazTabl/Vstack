@@ -189,3 +189,41 @@ fn a_damaged_file_is_noticed_and_kept() {
 
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn clear_shrinks_the_file_and_keeps_the_index_right() {
+    let path = std::env::temp_dir().join(format!("vstack-clear-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut store = Store::open(&path).unwrap();
+    store.add(&Item { pinned: true, ..item("pin", "mnbgfdkeeper words") }).unwrap();
+    for n in 0..200 {
+        store.add(&item(&n.to_string(), &format!("zqxjkvhunter {n} {}", "word ".repeat(100)))).unwrap();
+    }
+    let traces = |text: &str| {
+        let file = std::fs::read(&path).unwrap();
+        file.windows(text.len()).any(|bytes| bytes == text.as_bytes())
+    };
+    let size = || std::fs::metadata(&path).unwrap().len();
+    let full = size();
+    assert!(traces("zqxjkvhunter"));
+
+    store.clear().unwrap();
+    assert!(size() < full / 2, "{full} bytes before, {} after", size());
+    assert!(!traces("zqxjkvhunter") && !traces("qxjkvhunter") && !traces("xjk"));
+    assert_eq!(order(&store), ["pin"]);
+    assert_eq!(found(&mut store, "bgfdkeep"), ["pin"]);
+    assert_eq!(found(&mut store, "mnbgfdkeepre"), ["pin"], "typo search");
+    assert!(found(&mut store, "zqxjkvhunter").is_empty());
+
+    // Later changes still reach the indexes.
+    store.add(&item("secret", "wvutsrqhunter")).unwrap();
+    assert_eq!(found(&mut store, "wvutsrq"), ["secret"]);
+    store.remove("secret").unwrap();
+    assert!(!traces("wvutsrqhunter") && !traces("vutsrqhunter"), "removed from the indexes too");
+    store.clear().unwrap();
+    store.remove("pin").unwrap();
+    assert!(!traces("mnbgfdkeeper"), "also after clearing with nothing to clear");
+
+    drop(store);
+    std::fs::remove_file(&path).unwrap();
+}

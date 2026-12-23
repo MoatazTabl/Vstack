@@ -104,6 +104,20 @@ daemon = start();
 await until(() => recent !== null && damaged.length === 3, 'the daemon starts with a damaged file');
 push(copy('fresh'));
 check(await found('fresh') === 'fresh', 'new copies are saved');
+
+// Clearing many copies. The benchmark in crates/core checks the speed with more of them.
+for (let i = 0; i < 900; i++)
+    push(copy(`number ${i} ${'some ordinary words '.repeat(10)}`));
+await daemon.search('x');
+const size = () => Number(run('stat', '-c', '%s', file));
+const full = size();
+const clearing = GLib.get_monotonic_time();
+daemon.push({type: 'clear'});
+await daemon.search('x');
+const seconds = (GLib.get_monotonic_time() - clearing) / 1e6;
+check(daemon._queue.ops.length === 0 && await found('ordinary') === '', 'everything is cleared');
+check(seconds < 3, `clearing took ${seconds.toFixed(1)} s`);
+check(size() < full / 2, `the file shrinks: ${full} to ${size()} bytes`);
 check(notices === 1, 'damage is not reported as a rejected change');
 daemon.destroy();
 print('daemon: ok');
