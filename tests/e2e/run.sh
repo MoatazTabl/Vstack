@@ -26,7 +26,7 @@ fi
 unset DISPLAY WAYLAND_DISPLAY XAUTHORITY
 export E2E_PART="$2" E2E_OUT="$1/$2"
 mkdir -p "$E2E_OUT"
-rm -f "$E2E_OUT"/{done,app.json,term-*}
+rm -f "$E2E_OUT"/{done,started,app.json,term-*}
 D=$(mktemp -d)
 cleanup() {
     fusermount3 -qu "$D/run/doc" 2>/dev/null || true
@@ -55,6 +55,10 @@ dbus-run-session bash -c '
     gnome-shell --headless --wayland ${no_x11:-} --virtual-monitor 1920x1080 --virtual-monitor 1920x1080 &
     pid=$!
     if [ "$E2E_PART" = scaled ]; then
+        for _ in $(seq 100); do
+            [ -e "$E2E_OUT/started" ] && break
+            sleep 0.2
+        done
         for _ in $(seq 20); do
             gdctl set --layout-mode logical \
                 --logical-monitor --primary --monitor Meta-0 --scale 1.5 \

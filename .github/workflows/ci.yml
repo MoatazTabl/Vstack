@@ -1,5 +1,5 @@
 name: CI
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -22,3 +22,19 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace
+  arch:
+    # Rolling release: also run by hand to see whether today's packages still work.
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git rust
+      - uses: actions/checkout@v4
+      - run: pacman -Si gnome-shell mutter-devkit | grep -E '^(Name|Version)'
+      - name: Build, test and install the package
+        run: |
+          useradd -m build
+          echo 'build ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/build
+          chown -R build .
+          cd packaging/arch
+          runuser -u build -- makepkg -si --noconfirm
+          pacman -Qi vstack

@@ -104,6 +104,7 @@ Found by trying everyday cases after milestone 3.
 - Top bar icon: pause capture, clear history, settings.
 - Start at login.
 - A `.deb` package for Ubuntu.
+- Publish the Arch package in the AUR, so CachyOS can install it by name. Needs a public repository and a license.
 - Test in a real session, and paste into browsers, VS Code, Files and LibreOffice.
 - Test with a screen reader.
 - The first open after start sometimes takes more than 16 ms. Measure it in a real session and fix it if it happens there.
