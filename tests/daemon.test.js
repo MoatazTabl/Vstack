@@ -105,7 +105,7 @@ await until(() => recent !== null && damaged.length === 3, 'the daemon starts wi
 push(copy('fresh'));
 check(await found('fresh') === 'fresh', 'new copies are saved');
 
-// Clearing many copies, which used to take longer than the extension waits
+// Clearing many copies. The benchmark in crates/core checks the speed with more of them.
 for (let i = 0; i < 900; i++)
     push(copy(`number ${i} ${'some ordinary words '.repeat(10)}`));
 await daemon.search('x');
