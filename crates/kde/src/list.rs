@@ -1,0 +1,235 @@
+//! The latest items, and which of them the popup shows. Same rules as `extension/history.js`.
+
+use std::collections::HashSet;
+
+use vstack_ipc::Item;
+
+use crate::bus::{Change, MAX_ITEMS};
+
+/// Of each recent item. The daemon searches the rest.
+const SEARCH_CHARS: usize = 10_000;
+
+#[derive(Default)]
+pub struct List {
+    /// Newest first.
+    items: Vec<Item>,
+    /// Matches from the full history that aren't in `items`. Without formats: the daemon has them.
+    found: Vec<Item>,
+    query: String,
+    rows: Vec<Row>,
+    /// Removed here, but the daemon may not know yet.
+    removed: HashSet<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Row {
+    Recent(usize),
+    Found(usize),
+}
+
+impl List {
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Item> {
+        self.rows.get(index).map(|row| match *row {
+            Row::Recent(index) => &self.items[index],
+            Row::Found(index) => &self.found[index],
+        })
+    }
+
+    pub fn position(&self, id: &str) -> Option<usize> {
+        (0..self.len()).find(|&index| self.get(index).is_some_and(|item| item.id == id))
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Whether "Clear all" would do anything.
+    pub fn clearable(&self) -> bool {
+        self.items.iter().any(|item| !item.pinned)
+    }
+
+    /// Show what matches, or everything if the query is empty.
+    pub fn search(&mut self, query: String) {
+        self.query = query;
+        self.found.clear();
+        self.filter();
+    }
+
+    /// Matches from the full history.
+    pub fn found(&mut self, items: Vec<Item>) {
+        self.found = items;
+        self.filter();
+    }
+
+    /// Items from the daemon. They are older than what is here.
+    pub fn load(&mut self, items: Vec<Item>) {
+        for item in items {
+            let known = |old: &Item| old.id == item.id || old.formats == item.formats;
+            if self.items.len() < MAX_ITEMS
+                && !self.removed.contains(&item.id)
+                && !self.items.iter().any(known)
+            {
+                self.items.push(item);
+            }
+        }
+        self.filter();
+    }
+
+    pub fn add(&mut self, mut item: Item) -> Change {
+        if let Some(old) = self.items.iter().position(|old| old.formats == item.formats) {
+            item = self.items.remove(old);
+        }
+        let change = Change::Add(Item {
+            id: item.id.clone(),
+            text: item.text.clone(),
+            pinned: item.pinned,
+            formats: item.formats.clone(),
+        });
+        self.put_first(item);
+        change
+    }
+
+    /// Move an item to the top. It may come from the full history.
+    pub fn touch(&mut self, item: Item) -> Change {
+        self.items.retain(|old| old.id != item.id);
+        let change = Change::Touch(item.id.clone());
+        self.put_first(item);
+        change
+    }
+
+    pub fn remove(&mut self, index: usize) -> Option<Change> {
+        let id = self.get(index)?.id.clone();
+        self.items.retain(|item| item.id != id);
+        self.found.retain(|item| item.id != id);
+        self.removed.insert(id.clone());
+        self.filter();
+        Some(Change::Remove(id))
+    }
+
+    pub fn toggle_pin(&mut self, index: usize) -> Option<Change> {
+        let item = self.get(index)?;
+        let (id, pinned) = (item.id.clone(), !item.pinned);
+        self.set_pinned(&id, pinned);
+        Some(Change::Pin(id, pinned))
+    }
+
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) {
+        let both = self.items.iter_mut().chain(&mut self.found);
+        both.filter(|item| item.id == id).for_each(|item| item.pinned = pinned);
+    }
+
+    /// Remove everything that isn't pinned.
+    pub fn clear(&mut self) -> Change {
+        let gone = self.items.iter().chain(&self.found).filter(|item| !item.pinned);
+        self.removed.extend(gone.map(|item| item.id.clone()));
+        self.items.retain(|item| item.pinned);
+        self.found.retain(|item| item.pinned);
+        self.filter();
+        Change::Clear
+    }
+
+    fn put_first(&mut self, item: Item) {
+        self.items.insert(0, item);
+        if self.items.len() > MAX_ITEMS {
+            let oldest = self.items.iter().rposition(|item| !item.pinned).filter(|&index| index > 0);
+            self.items.remove(oldest.unwrap_or(MAX_ITEMS));
+        }
+        self.filter();
+    }
+
+    fn filter(&mut self) {
+        let query = self.query.to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let matches = |item: &Item| {
+            terms.is_empty() || {
+                let text = item.text.chars().take(SEARCH_CHARS).collect::<String>().to_lowercase();
+                terms.iter().all(|term| text.contains(term))
+            }
+        };
+        let recent: Vec<usize> = (0..self.items.len()).filter(|&index| matches(&self.items[index])).collect();
+        // The daemon also finds other spellings and typos, among the recent items too.
+        let more = self.found.iter().enumerate().filter_map(|(index, found)| {
+            match self.items.iter().position(|item| item.id == found.id) {
+                Some(known) => (!recent.contains(&known)).then_some(Row::Recent(known)),
+                None => Some(Row::Found(index)),
+            }
+        });
+        let more: Vec<Row> = if terms.is_empty() { Vec::new() } else { more.collect() };
+        self.rows = recent.into_iter().map(Row::Recent).chain(more).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, text: &str) -> Item {
+        Item { id: id.into(), text: text.into(), pinned: false, formats: vec![("t".into(), text.into())] }
+    }
+
+    fn match_of(id: &str, text: &str) -> Item {
+        Item { formats: Vec::new(), ..item(id, text) }
+    }
+
+    fn shown(list: &List) -> String {
+        (0..list.len()).map(|index| list.get(index).unwrap().id.as_str()).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn new_copies_and_used_ones_go_to_the_top() {
+        let mut list = List::default();
+        list.add(item("a", "one"));
+        list.load(vec![item("old", "one"), item("b", "two"), item("c", "three")]);
+        assert_eq!(shown(&list), "a b c", "a copy made before the history arrived stays first, and once");
+        let Change::Add(sent) = list.add(item("x", "three")) else { panic!() };
+        assert_eq!((sent.id.as_str(), shown(&list).as_str()), ("c", "c a b"));
+        list.touch(item("b", "two"));
+        assert_eq!(shown(&list), "b c a");
+    }
+
+    #[test]
+    fn the_limit_drops_the_oldest_unpinned_item() {
+        let mut list = List::default();
+        list.load((0..MAX_ITEMS).map(|n| item(&n.to_string(), &n.to_string())).collect());
+        list.toggle_pin(MAX_ITEMS - 1);
+        list.add(item("new", "new"));
+        assert_eq!(list.len(), MAX_ITEMS);
+        assert!(list.position("199").is_some() && list.position("198").is_none());
+    }
+
+    #[test]
+    fn search_adds_matches_from_the_full_history() {
+        let mut list = List::default();
+        list.load(vec![item("a", "Red apple"), item("b", "أحمد"), item("c", "green")]);
+        list.search("APP red".into());
+        assert_eq!(shown(&list), "a");
+        list.search("احمد".into());
+        assert_eq!(shown(&list), "");
+        list.found(vec![match_of("b", "أحمد"), match_of("z", "احمد علي")]);
+        assert_eq!(shown(&list), "b z");
+        assert!(!list.get(0).unwrap().formats.is_empty() && list.get(1).unwrap().formats.is_empty());
+        list.toggle_pin(1);
+        assert!(list.get(1).unwrap().pinned);
+        list.search(String::new());
+        assert_eq!(shown(&list), "a b c");
+    }
+
+    #[test]
+    fn removed_items_do_not_come_back() {
+        let mut list = List::default();
+        list.load(vec![item("a", "one"), item("b", "two"), item("c", "three")]);
+        assert!(matches!(list.remove(0), Some(Change::Remove(id)) if id == "a"));
+        assert!(list.remove(5).is_none());
+        list.toggle_pin(1);
+        assert!(list.clearable());
+        list.clear();
+        assert_eq!((shown(&list).as_str(), list.clearable()), ("c", false));
+        // What the daemon had before it heard of all this.
+        list.load(vec![item("a", "one"), item("b", "two"), item("c", "three"), item("d", "older, pinned")]);
+        assert_eq!(shown(&list), "c d");
+    }
+}

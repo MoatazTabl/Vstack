@@ -1,0 +1,40 @@
+# For CachyOS, Arch Linux and others based on it. Builds the checkout it is in: makepkg -si
+pkgname=vstack
+pkgver=0.1.0.r$(git -C "$startdir" rev-list --count HEAD)
+pkgrel=1
+pkgdesc='Clipboard history beside the mouse pointer, for GNOME Shell'
+arch=(x86_64 aarch64)
+url='https://github.com/MoatazTabl/Vstack'
+depends=(gcc-libs glibc 'gnome-shell>=1:50' 'gnome-shell<1:52' gjs gtk4 xorg-xwayland)
+makedepends=(git rust)
+conflicts=(vstack-kde)
+install=vstack.install
+options=(!lto !debug)  # the bundled SQLite doesn't link with makepkg's LTO flags
+
+_uuid=vstack@moataztabl.github.io
+_root="$startdir/../.."
+
+prepare() {
+    cd "$_root"
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$_root"
+    cargo build --frozen --release --target-dir "$srcdir/target" -p vstack-daemon
+}
+
+check() {
+    cd "$_root"
+    cargo test --frozen --release --target-dir "$srcdir/target" -p vstack-core -p vstack-daemon
+}
+
+package() {
+    cd "$_root"
+    install -Dm755 "$srcdir/target/release/vstack-daemon" -t "$pkgdir/usr/bin"
+    install -Dm644 packaging/io.github.MoatazTabl.Vstack.service -t "$pkgdir/usr/share/dbus-1/services"
+    install -Dm644 packaging/vstack-daemon.service -t "$pkgdir/usr/lib/systemd/user"
+    install -Dm644 extension/{*.js,metadata.json,stylesheet.css} -t "$pkgdir/usr/share/gnome-shell/extensions/$_uuid"
+    # pacman compiles the schemas in this folder after installing.
+    install -Dm644 extension/schemas/*.gschema.xml -t "$pkgdir/usr/share/glib-2.0/schemas"
+}

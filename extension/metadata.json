@@ -2,6 +2,6 @@
     "uuid": "vstack@moataztabl.github.io",
     "name": "Vstack",
     "description": "Clipboard history in a compact popup beside the pointer. Reads and writes the clipboard; nothing leaves this computer.",
-    "shell-version": ["50"],
+    "shell-version": ["50", "51"],
     "settings-schema": "org.gnome.shell.extensions.vstack"
 }

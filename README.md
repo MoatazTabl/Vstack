@@ -1,6 +1,6 @@
 # Vstack
 
-Clipboard history in a compact popup beside the mouse pointer. Built first for GNOME Shell 50 on Wayland.
+Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with an early version for KDE Plasma.
 
 **Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
 
@@ -13,17 +13,60 @@ Clipboard history in a compact popup beside the mouse pointer. Built first for G
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | First: fixes from the review. Second: pause, excluded apps and history limits. A: better search, undo and pasting in order. B: images, files and full view | Next |
 | 5 | Settings, top bar icon, start at login, `.deb` installer | Planned |
-| 6 | Plan for KDE, Windows and macOS | Planned |
+| 6 | KDE, Windows and macOS | KDE works, early version |
 | 7 | Search text inside screenshots | Planned |
 
 Details are in the [roadmap](ROADMAP.md).
+
+## Install on CachyOS or Arch Linux: KDE Plasma (early version)
+
+CachyOS installs KDE Plasma unless you chose another desktop. You need Plasma 6.4 or newer on Wayland: `echo $XDG_SESSION_TYPE` must say `wayland`.
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/MoatazTabl/Vstack.git
+cd Vstack/packaging/arch-kde
+makepkg -si
+```
+
+Log out and back in, then press Meta+Shift+V. You can change the shortcut in System Settings.
+
+- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, light and dark, Arabic and English keyboards.
+- **Differences from GNOME:** changes made while the daemon is down are saved once it is back, but they are lost if you log out before that. Copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
+- **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
+- **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
+
+KDE's own clipboard history (Meta+V) keeps working next to it.
+
+## Install on CachyOS or Arch Linux: GNOME
+
+Check that you use GNOME with `gnome-shell --version`.
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/MoatazTabl/Vstack.git
+cd Vstack/packaging/arch
+makepkg -si
+```
+
+Log out and back in, then turn it on:
+
+```sh
+gnome-extensions enable vstack@moataztabl.github.io
+```
+
+- **Update:** `git pull`, then `makepkg -si` again, and log out and back in.
+- **Remove:** `sudo pacman -R vstack`. Your history stays in `~/.local/share/vstack`, so delete that folder too if you don't want it.
+- **New GNOME version:** CachyOS gets new GNOME versions early. pacman won't update to GNOME 52 while this Vstack is installed, because it hasn't been tested there. Update Vstack first, or remove it.
+- **Shortcut does nothing:** another extension may use Super+Shift+V too. Copyous does.
 
 ## Try it safely
 
 This opens a separate GNOME Shell window with its own settings, so it can't change your session:
 
 ```sh
-sudo apt install mutter-dev-bin   # and Rust, from https://rustup.rs
+sudo pacman -S --needed mutter-devkit rust   # CachyOS, Arch
+sudo apt install mutter-dev-bin              # Ubuntu, and Rust from https://rustup.rs
 dev/devkit.sh
 ```
 
@@ -44,6 +87,7 @@ Press Super+Shift+V inside that window.
 
 - **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
+- **KDE version** (`crates/kde`): does the extension's job on KDE Plasma, in Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
 Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it looks for similar words, so small typos still find something.

@@ -2,3 +2,9 @@ gschemas.compiled
 /vstack-icons.zip
 /laqta.svg
 /target
+/packaging/arch/*
+!/packaging/arch/PKGBUILD
+!/packaging/arch/vstack.install
+/packaging/arch-kde/*
+!/packaging/arch-kde/PKGBUILD
+!/packaging/arch-kde/vstack-kde.install
