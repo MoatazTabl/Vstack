@@ -1,4 +1,4 @@
-//! Search over 10,000 short items. Run: cargo bench -p vstack-core
+//! Search over 10,000 short items, then clear them. Run: cargo bench -p vstack-core
 use std::time::Instant;
 use vstack_core::{Item, Store};
 
@@ -59,4 +59,11 @@ fn main() {
             times[100], times[199]
         );
     }
+
+    let start = Instant::now();
+    store.clear().unwrap();
+    let clear = start.elapsed();
+    println!("clear: {:.0} ms", clear.as_secs_f64() * 1000.0);
+    // The extension waits for it, so it must never go back to taking many seconds.
+    assert!(clear.as_secs() < 3, "clearing is too slow");
 }
