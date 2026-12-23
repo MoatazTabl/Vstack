@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Filled shapes, so GNOME can recolor the icon for light and dark panels -->
+  <g fill="#2e3436">
+    <path opacity="0.4" d="M2 1.2 L8 5.6 L14 1.2 V3.6 L8 8 L2 3.6 Z" transform="translate(0 -0.7)"/>
+    <path opacity="0.65" d="M2 1.2 L8 5.6 L14 1.2 V3.6 L8 8 L2 3.6 Z" transform="translate(0 3.3)"/>
+    <path d="M2 1.2 L8 5.6 L14 1.2 V3.6 L8 8 L2 3.6 Z" transform="translate(0 7.3)"/>
+  </g>
+</svg>
