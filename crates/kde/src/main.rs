@@ -310,8 +310,8 @@ impl App {
             eprintln!("vstack-kde: no memory for the popup");
             return;
         };
-        for (to, from) in canvas.chunks_exact_mut(4).zip(image.data().chunks_exact(4)) {
-            to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
+        for (to, from) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(image.data().as_chunks::<4>().0) {
+            *to = [from[2], from[1], from[0], from[3]];
         }
         panel.viewport.set_destination(WIDTH, draw::height(self.items.len()));
         panel.surface.damage_buffer(0, 0, width, height);
