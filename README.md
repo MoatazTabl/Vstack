@@ -4,6 +4,17 @@ Clipboard history in a compact popup beside the mouse pointer. Built first for G
 
 **Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
 
+## Milestones
+
+| | Milestone | Status |
+|---|---|---|
+| 1 | Popup beside the mouse, with sample cards | Done |
+| 2 | Real copy and paste, with or without formatting | Done |
+| 3 | Stored history, full search, automatic checks | Done |
+| 4 | Images, files and history limits | Next |
+| 5 | Settings, top bar icon, start at login, `.deb` installer | Planned |
+| 6 | Plan for KDE, Windows and macOS | Planned |
+
 ## Try it safely
 
 This opens a separate GNOME Shell window with its own settings, so it can't change your session:
