@@ -8,7 +8,6 @@ Found by trying everyday cases after milestone 3.
 
 **Bugs**
 - Pinned copies older than the latest 200 disappear from the list after a screen lock or login. They are still stored, and search finds them. They must always be listed.
-- Clearing is slow with large texts: eight texts of 100 KB took 1.7 s, and the extension waits 5 s at most. Clearing a big history must not time out, and the file must shrink afterwards.
 
 **Popup**
 - Only 5 one-line copies fit at once, because the icons are stacked. Put them side by side, so about 8 fit.

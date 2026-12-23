@@ -9,6 +9,7 @@ const OBJECT_PATH = '/io/github/MoatazTabl/Vstack';
 const INTERFACE = 'io.github.MoatazTabl.Vstack1';
 const PROPERTIES = 'org.freedesktop.DBus.Properties';
 const TIMEOUT_MS = 5000;
+const CLEAR_TIMEOUT_MS = 60000;  // takes seconds with many large pinned copies
 const SEARCH_LIMIT = 50;
 // What the daemon itself answers. Other errors mean that it isn't there or didn't answer in time.
 const REJECTIONS = ['org.freedesktop.DBus.Error.Failed', 'org.freedesktop.DBus.Error.InvalidArgs'];
@@ -186,14 +187,14 @@ export class Daemon {
             await this._call('SetPinned', [id, GLib.Variant.new_boolean(op.pinned)]);
             break;
         case 'clear':
-            await this._call('Clear', []);
+            await this._call('Clear', [], INTERFACE, CLEAR_TIMEOUT_MS);
             break;
         }
     }
 
-    _call(method, args, iface = INTERFACE) {
+    _call(method, args, iface = INTERFACE, timeout = TIMEOUT_MS) {
         return Gio.DBus.session.call(APP_ID, OBJECT_PATH, iface, method, GLib.Variant.new_tuple(args),
-            null, Gio.DBusCallFlags.NONE, TIMEOUT_MS, this._cancellable);
+            null, Gio.DBusCallFlags.NONE, timeout, this._cancellable);
     }
 
     /** Once per state, not per copy. */

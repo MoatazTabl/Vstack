@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::search::fold;
-use crate::{Item, Result};
+use crate::{Item, Result, is_damage};
 
 /// shortcut: only the start of a very long text is searchable, raise it if someone misses a match
 const SEARCHABLE_CHARS: usize = 100_000;
@@ -41,11 +41,14 @@ CREATE TRIGGER items_added AFTER INSERT ON items BEGIN
     INSERT INTO substrings(rowid, folded) VALUES (new.n, new.folded);
     INSERT INTO words(rowid, folded) VALUES (new.n, new.folded);
 END;
+PRAGMA user_version = 1;
+";
+
+const DELETE_TRIGGER: &str = "
 CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
     INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
     INSERT INTO words(words, rowid, folded) VALUES ('delete', old.n, old.folded);
 END;
-PRAGMA user_version = 1;
 ";
 
 pub struct Store {
@@ -64,14 +67,17 @@ impl Store {
     }
 
     fn new(mut db: Connection) -> Result<Self> {
-        // Not WAL: it would keep deleted copies around in a second file.
+        // Not WAL: it would keep deleted copies around in a second file. Temporary data stays in
+        // memory, so copies don't end up in files elsewhere.
         db.execute_batch(
-            "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;",
+            "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;",
         )?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version == 0 {
             let tx = db.transaction()?;
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(DELETE_TRIGGER)?;
             tx.commit()?;
         }
         Ok(Self { db, vocabulary: None })
@@ -127,11 +133,28 @@ impl Store {
         Ok(())
     }
 
-    /// Remove everything that isn't pinned.
+    /// Remove everything that isn't pinned, and give the space back.
     pub fn clear(&mut self) -> Result<()> {
         self.vocabulary = None;
-        self.db.execute("DELETE FROM items WHERE NOT pinned", [])?;
-        Ok(())
+        // Taking items out of the indexes one by one is very slow: 2,000 short ones took 15 s.
+        // Instead, the indexes are emptied and filled again with what is left.
+        let tx = self.db.transaction()?;
+        tx.execute_batch("DROP TRIGGER items_deleted")?;
+        if tx.execute("DELETE FROM items WHERE NOT pinned", [])? == 0 {
+            return Ok(()); // rolls back
+        }
+        tx.execute_batch(
+            "INSERT INTO substrings(substrings) VALUES ('rebuild');
+             INSERT INTO words(words) VALUES ('rebuild');",
+        )?;
+        tx.execute_batch(DELETE_TRIGGER)?;
+        tx.commit()?;
+        // The copies are gone by now. A file that can't shrink, on a full disk for example, is no
+        // reason to report that clearing failed.
+        match self.db.execute_batch("VACUUM") {
+            Err(error) if is_damage(&error) => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Newest first. Stops early once `max_bytes` is reached, but always returns at least one
