@@ -9,6 +9,8 @@
 /* Title and card text share one left edge: card border 2px + padding 10px. */
 .vstack-header { padding: 0 4px 6px 12px; }
 .vstack-title { font-weight: bold; }
+.vstack-search { padding: 2px 8px; border: 1px solid #5a5a5a; border-radius: 4px; background-color: #2d2d2d; color: #f2f2f2; caret-color: #f2f2f2; selected-color: #202020; selection-background-color: #ffc247; }
+.vstack-search:focus { box-shadow: none; border-color: #9a9a9a; }  /* replaces the theme's coloured ring */
 .vstack-clear { padding: 3px 8px; border-radius: 4px; }
 .vstack-clear:hover { background-color: #383838; }
 .vstack-clear:active { background-color: #474747; }
@@ -50,3 +52,5 @@
 .light .vstack-action.pinned { color: #1d2b64; background-color: rgba(29, 43, 100, 0.14); }
 .light .vstack-action:hover { background-color: #d4d4d4; }
 .light .vstack-action:active { background-color: #c4c4c4; }
+.light .vstack-search { background-color: #ffffff; color: #1b1b1b; border-color: #b0b0b0; caret-color: #1b1b1b; selected-color: #ffffff; selection-background-color: #1d2b64; }
+.light .vstack-search:focus { border-color: #6a6a6a; }

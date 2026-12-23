@@ -1,4 +1,3 @@
-// Milestone 1 only: replaced by real clipboard capture in milestone 2.
 export const fakeItems = () => [
     {kind: 'text', text: 'Latest copy: press Enter to paste this one', rich: true},
     {kind: 'text', text: 'function greet(name) {\n    if (!name)\n        return null;\n\treturn `Hello ${name}`;\n}'},
@@ -10,4 +9,4 @@ export const fakeItems = () => [
     {kind: 'text', text: 'A long paragraph that has to wrap. Vstack keeps the latest copies one shortcut away, shows at most three lines of each one, and ends the preview with an ellipsis when there is more text than the card can hold.', rich: true},
     {kind: 'text', text: 'Emoji 🎉 and symbols → ✓ ©'},
     {kind: 'text', text: 'Last item'},
-].map(item => ({rich: false, pinned: false, ...item}));
+].map(item => ({rich: false, pinned: false, formats: new Map(), ...item}));

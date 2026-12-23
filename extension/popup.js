@@ -16,6 +16,8 @@ const POINTER_GAP = 12;
 const POOL_SIZE = 10;
 const PREVIEW_CHARS = 400;
 const PREVIEW_LINES = 3;
+// shortcut: only the start of each item is searched, until the daemon searches everything (milestone 3)
+const SEARCH_CHARS = 10000;
 const PARKED_X = -10000;
 const KEYCODE_P = 33;  // evdev KEY_P + 8: the physical key, whatever the layout
 
@@ -139,34 +141,57 @@ class VstackCard extends St.Button {
 });
 
 export class Popup {
-    constructor() {
-        this._items = [];
+    /**
+     * @param {History} history
+     * @param {Function} onActivate called with the chosen item and whether to paste it as plain text
+     */
+    constructor(history, onActivate) {
+        this._history = history;
+        this._onActivate = onActivate;
+        this._items = [];  // what is shown: the history, or the search matches
         this._top = 0;
         this._selected = 0;
         this._grab = null;
 
-        this.panel = new St.BoxLayout({
-            style_class: 'vstack-panel',
-            orientation: Clutter.Orientation.VERTICAL,
+        // A plain actor holds the focus: focusing a styled one restyles every card, several ms.
+        this.panel = new Clutter.Actor({
+            layout_manager: new Clutter.BinLayout(),
             reactive: true,
-            can_focus: true,
             x: PARKED_X,
             accessible_role: Atk.Role.DIALOG,
             accessible_name: 'Clipboard',
         });
 
+        this._frame = new St.BoxLayout({
+            style_class: 'vstack-panel',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            y_expand: true,
+        });
+        this.panel.add_child(this._frame);
+
         this._header = new St.BoxLayout({style_class: 'vstack-header'});
-        this._header.add_child(new St.Label({
+        this._title = new St.Label({
             text: 'Clipboard',
             style_class: 'vstack-title',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
-        }));
+        });
+        this._entry = new St.Entry({
+            style_class: 'vstack-search',
+            accessible_name: 'Search',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._entry.clutter_text.connect('text-changed', () => this._onSearchChanged());
+        this._header.add_child(this._title);
+        this._header.add_child(this._entry);
         this._clear = new St.Button({label: 'Clear all', style_class: 'vstack-clear', can_focus: false});
-        this._clear.connect('clicked', () => this.setItems(this._items.filter(item => item.pinned)));
+        this._clear.connect('clicked', () => this._history.clear());
         this._header.add_child(this._clear);
 
-        this._empty = new St.Label({text: 'Nothing copied yet', style_class: 'vstack-empty', x_align: Clutter.ActorAlign.CENTER});
+        this._empty = new St.Label({style_class: 'vstack-empty', x_align: Clutter.ActorAlign.CENTER});
         this._list = new St.BoxLayout({
             style_class: 'vstack-list',
             orientation: Clutter.Orientation.VERTICAL,
@@ -175,13 +200,12 @@ export class Popup {
         this._cards = Array.from({length: POOL_SIZE}, () => new Card(this));
         this._cards.forEach(card => this._list.add_child(card));
 
-        this.panel.add_child(this._header);
-        this.panel.add_child(this._empty);
-        this.panel.add_child(this._list);
+        this._frame.add_child(this._header);
+        this._frame.add_child(this._empty);
+        this._frame.add_child(this._list);
         Main.uiGroup.add_child(this.panel);
 
         this.panel.connect('captured-event', (_actor, event) => this._onCapturedEvent(event));
-        this.panel.connect('key-press-event', (_actor, event) => this._onKeyPress(event));
         this.panel.connect('scroll-event', (_actor, event) => this._onScroll(event));
 
         this._stSettings = St.Settings.get();
@@ -204,7 +228,6 @@ export class Popup {
         if (this._grab)
             return;
         this.panel.opacity = 1;
-        this.panel.add_style_pseudo_class('focus');  // opening focuses the panel, which restyles it
         this.panel.set_position(0, 0);
         this._warmPaintId = global.stage.connect('after-paint', (_stage, view) => {
             if (!this.panel.peek_stage_views().includes(view))
@@ -221,7 +244,6 @@ export class Popup {
         if (this._warmPaintId)
             global.stage.disconnect(this._warmPaintId);
         this._warmUpId = this._warmPaintId = 0;
-        this.panel.remove_style_pseudo_class('focus');
         this.panel.opacity = 255;
     }
 
@@ -234,10 +256,44 @@ export class Popup {
         this.panel.destroy();
     }
 
-    setItems(items) {
-        this._items = items;
+    /** Show the current history. While open, keep the selected item selected. */
+    refresh() {
+        const selected = this.isOpen ? this._items[this._selected] : null;
+        this._filter();
+        const index = this._items.indexOf(selected);
+        this._selected = index >= 0 ? index : Math.max(0, Math.min(this._selected, this._items.length - 1));
+        this._top = Math.min(this._top, this._selected);
+        this._layout();
+    }
+
+    _reset() {
         this._top = 0;
         this._selected = 0;
+        this._entry.text = '';
+        this._entry.hide();
+        this._title.show();
+        this.refresh();
+    }
+
+    _filter() {
+        const query = this._entry.text.toLowerCase();
+        this._items = query
+            ? this._history.items.filter(item => item.text.slice(0, SEARCH_CHARS).toLowerCase().includes(query))
+            : this._history.items;
+        this._empty.text = query ? 'No matches' : 'Nothing copied yet';
+    }
+
+    _onSearchChanged() {
+        if (!this._entry.visible)
+            return;
+        if (!this._entry.text) {
+            this._entry.hide();
+            this._title.show();
+            this.panel.grab_key_focus();
+        }
+        this._top = 0;
+        this._selected = 0;
+        this._filter();
         this._layout();
     }
 
@@ -276,24 +332,21 @@ export class Popup {
         this.panel.x = PARKED_X;
         Main.popModal(this._grab);
         this._grab = null;
-        this.setItems(this._items);  // lay out now, so the next open only has to show
+        this._reset();  // lay out now, so the next open only has to show
     }
 
-    /** Milestone 1 only closes; pasting arrives in milestone 2. */
-    activate(_index, _plain) {
+    activate(index, plain) {
+        const item = this._items[index];
         this.close();
+        this._onActivate(item, plain);
     }
 
     remove(index) {
-        this._items.splice(index, 1);
-        this._selected = Math.max(0, Math.min(this._selected, this._items.length - 1));
-        this._top = Math.min(this._top, this._selected);
-        this._layout();
+        this._history.remove(this._items[index]);
     }
 
     togglePin(index) {
-        this._items[index].pinned = !this._items[index].pinned;
-        this._render();
+        this._history.togglePin(this._items[index]);
     }
 
     get _scale() {
@@ -302,12 +355,12 @@ export class Popup {
 
     _syncStyle() {
         if (this._stSettings.color_scheme === St.SystemColorScheme.PREFER_DARK)
-            this.panel.remove_style_class_name('light');
+            this._frame.remove_style_class_name('light');
         else
-            this.panel.add_style_class_name('light');
+            this._frame.add_style_class_name('light');
 
         const font = Pango.FontDescription.from_string(this._stSettings.font_name);
-        this.panel.style = `font-family: "${font.get_family()}"; font-size: ${font.get_size() / Pango.SCALE}pt;`;
+        this._frame.style = `font-family: "${font.get_family()}"; font-size: ${font.get_size() / Pango.SCALE}pt;`;
         this._layout();
     }
 
@@ -317,11 +370,10 @@ export class Popup {
         this._empty.visible = this._items.length === 0;
         this._list.visible = this._items.length > 0;
 
-        this.panel.set_size(-1, -1);
         this._list.height = 0;
-        const [, chrome] = this.panel.get_preferred_height(width);
+        const [, chrome] = this._frame.get_preferred_height(width);
         this._viewport = MAX_HEIGHT * this._scale - chrome;
-        this._cardWidth = this.panel.get_theme_node().adjust_for_width(width);
+        this._cardWidth = this._frame.get_theme_node().adjust_for_width(width);
         const listHeight = Math.min(this._render(), this._viewport);
         this._list.height = listHeight;
         this.panel.set_size(width, chrome + listHeight);
@@ -329,7 +381,7 @@ export class Popup {
 
     /** Draw the cards from this._top down and return their total height. */
     _render() {
-        const clearable = this._items.some(item => !item.pinned);
+        const clearable = this._history.items.some(item => !item.pinned);
         this._clear.opacity = clearable ? 255 : 0;
         this._clear.reactive = clearable;
 
@@ -386,6 +438,8 @@ export class Popup {
 
     _onCapturedEvent(event) {
         const type = event.type();
+        if (type === Clutter.EventType.KEY_PRESS)
+            return this._onKeyPress(event);
         if (type !== Clutter.EventType.BUTTON_PRESS && type !== Clutter.EventType.TOUCH_BEGIN)
             return Clutter.EVENT_PROPAGATE;
         if (this.panel.contains(global.stage.get_event_actor(event)))
@@ -443,8 +497,20 @@ export class Popup {
                 this.activate(this._selected, !!(state & Clutter.ModifierType.SHIFT_MASK));
             break;
         default:
-            return Clutter.EVENT_PROPAGATE;
+            return this._startSearch(event, state);
         }
+        return Clutter.EVENT_STOP;
+    }
+
+    _startSearch(event, state) {
+        const typing = Clutter.keysym_to_unicode(event.get_key_symbol()) > 0x20 &&
+            !(state & (Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.MOD4_MASK));
+        if (this._entry.visible || !typing)
+            return Clutter.EVENT_PROPAGATE;
+        this._title.hide();
+        this._entry.show();
+        this._entry.clutter_text.grab_key_focus();
+        this._entry.clutter_text.event(event, false);
         return Clutter.EVENT_STOP;
     }
 
