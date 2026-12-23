@@ -1,0 +1,7 @@
+post_install() {
+    echo 'Log out and back in. Then press Meta+Shift+V.'
+}
+
+post_upgrade() {
+    echo 'Log out and back in to use the new version of Vstack.'
+}

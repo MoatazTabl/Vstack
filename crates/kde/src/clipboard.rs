@@ -1,0 +1,210 @@
+//! Notices every copy and offers saved ones, through ext-data-control. Never logs what was copied.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+
+use smithay_client_toolkit::dispatch2::Dispatch2;
+use smithay_client_toolkit::reexports::calloop::channel::Sender;
+use smithay_client_toolkit::reexports::client::backend::ObjectData;
+use smithay_client_toolkit::reexports::client::globals::{BindError, GlobalList};
+use smithay_client_toolkit::reexports::client::protocol::wl_seat::WlSeat;
+use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
+use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client::{
+    ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+    ext_data_control_manager_v1::ExtDataControlManagerV1,
+    ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
+    ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+};
+use vstack_ipc::Item;
+
+use crate::{App, Quiet};
+
+const MAX_BYTES: usize = 100 * 1024; // per item, all formats together
+const TEXT: &str = "text/plain;charset=utf-8";
+const HINT: &str = "x-kde-passwordManagerHint";
+const MARKER: &str = "application/x-vstack"; // recognises our own copies
+/// Names an app may offer for each format we store, best first.
+const SOURCES: [(&str, &[&str]); 3] = [
+    (TEXT, &[TEXT, "UTF8_STRING", "text/plain"]),
+    ("text/html", &["text/html"]),
+    ("text/rtf", &["text/rtf", "application/rtf"]),
+];
+
+pub struct Clipboard {
+    manager: ExtDataControlManagerV1,
+    device: Option<ExtDataControlDeviceV1>,
+    copies: Sender<Item>,
+    /// Counts the copies, so one that was replaced while it was read can be dropped.
+    latest: Arc<AtomicU64>,
+}
+
+impl Clipboard {
+    pub fn new(globals: &GlobalList, qh: &QueueHandle<App>, copies: Sender<Item>) -> Result<Self, BindError> {
+        Ok(Self { manager: globals.bind(qh, 1..=1, Quiet)?, device: None, copies, latest: Arc::default() })
+    }
+
+    pub fn watch(&mut self, seat: &WlSeat, qh: &QueueHandle<App>) {
+        self.device.get_or_insert_with(|| self.manager.get_data_device(seat, qh, Device));
+    }
+
+    /// Put an item on the clipboard, in every saved format or as plain text only.
+    pub fn offer(&self, item: &Item, plain: bool, qh: &QueueHandle<App>) {
+        let Some(device) = &self.device else { return };
+        let mut formats: Vec<(String, Arc<[u8]>)> = vec![(MARKER.into(), Arc::default())];
+        let saved = item.formats.iter().find(|(mime, _)| mime == TEXT).map(|(_, bytes)| bytes.as_slice());
+        let text: Arc<[u8]> = saved.unwrap_or(item.text.as_bytes()).into();
+        formats.extend(SOURCES[0].1.iter().map(|name| (name.to_string(), text.clone())));
+        if !plain {
+            let rich = item.formats.iter().filter(|(mime, _)| mime != TEXT);
+            formats.extend(rich.map(|(mime, bytes)| (mime.clone(), bytes.as_slice().into())));
+        }
+        let mimes: Vec<String> = formats.iter().map(|(mime, _)| mime.clone()).collect();
+        let source = self.manager.create_data_source(qh, Source(formats));
+        mimes.into_iter().for_each(|mime| source.offer(mime));
+        device.set_selection(Some(&source));
+    }
+
+    fn capture(&self, offer: ExtDataControlOfferV1, conn: &Connection) {
+        let number = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
+        let (latest, copies, conn) = (self.latest.clone(), self.copies.clone(), conn.clone());
+        // A thread, because the other app decides how long this takes.
+        thread::spawn(move || {
+            match read(&offer, &conn) {
+                Ok(Some(item)) if latest.load(Ordering::Relaxed) == number => {
+                    let _ = copies.send(item);
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("vstack-kde: could not read a copy: {error}"),
+            }
+            offer.destroy();
+            let _ = conn.flush();
+        });
+    }
+}
+
+fn read(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<Item>> {
+    let offered = mimes(offer);
+    let offers = |name: &str| offered.iter().any(|mime| mime == name);
+    // Handled in milestone 4. Such copies often carry text too, which must not be saved as a text item.
+    let not_text = |mime: &String| {
+        mime.starts_with("image/") || mime == "text/uri-list" || mime == "x-special/gnome-copied-files"
+    };
+    if offers(MARKER) || offered.iter().any(not_text) {
+        return Ok(None);
+    }
+    if offers(HINT) && transfer(offer, HINT, 64, conn)?.trim_ascii() == b"secret" {
+        return Ok(None);
+    }
+    let mut formats = Vec::new();
+    let mut room = MAX_BYTES;
+    for (mime, names) in SOURCES {
+        let Some(name) = names.iter().find(|name| offers(name)) else { continue };
+        let bytes = transfer(offer, name, room + 1, conn)?;
+        if bytes.len() > room {
+            return Ok(None); // shortcut: no notice yet that the copy was too large
+        }
+        room -= bytes.len();
+        if !bytes.is_empty() {
+            formats.push((mime.to_string(), bytes));
+        }
+    }
+    // shortcut: copies without plain text are skipped, convert HTML like the GNOME version does
+    let Some((TEXT, bytes)) = formats.first().map(|(mime, bytes)| (mime.as_str(), bytes)) else {
+        return Ok(None);
+    };
+    let text = String::from_utf8_lossy(bytes).replace('\0', "");
+    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_string();
+    Ok((!text.is_empty()).then_some(Item { id, text, pinned: false, formats }))
+}
+
+fn transfer(
+    offer: &ExtDataControlOfferV1,
+    mime: &str,
+    limit: usize,
+    conn: &Connection,
+) -> io::Result<Vec<u8>> {
+    let (reader, writer) = io::pipe()?;
+    offer.receive(mime.to_string(), writer.as_fd());
+    conn.flush().map_err(io::Error::other)?;
+    drop(writer);
+    let mut bytes = Vec::new();
+    reader.take(limit as u64).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub struct Device;
+#[derive(Default)]
+pub struct Offer(Mutex<Vec<String>>);
+pub struct Source(Vec<(String, Arc<[u8]>)>);
+
+fn mimes(offer: &ExtDataControlOfferV1) -> Vec<String> {
+    use smithay_client_toolkit::reexports::client::Proxy;
+    offer
+        .data::<Offer>()
+        .map_or_else(Vec::new, |Offer(mimes)| mimes.lock().unwrap_or_else(PoisonError::into_inner).clone())
+}
+
+impl Dispatch2<ExtDataControlDeviceV1, App> for Device {
+    fn event(
+        &self,
+        app: &mut App,
+        _: &ExtDataControlDeviceV1,
+        event: ext_data_control_device_v1::Event,
+        conn: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        use ext_data_control_device_v1::Event;
+        match event {
+            Event::Selection { id: Some(offer) } => app.clipboard.capture(offer, conn),
+            Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
+            _ => {}
+        }
+    }
+
+    fn event_created_child(_: u16, qh: &QueueHandle<App>) -> Arc<dyn ObjectData> {
+        qh.make_data::<ExtDataControlOfferV1, _>(Offer::default())
+    }
+}
+
+impl Dispatch2<ExtDataControlOfferV1, App> for Offer {
+    fn event(
+        &self,
+        _: &mut App,
+        _: &ExtDataControlOfferV1,
+        event: ext_data_control_offer_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).push(mime_type);
+        }
+    }
+}
+
+impl Dispatch2<ExtDataControlSourceV1, App> for Source {
+    fn event(
+        &self,
+        _: &mut App,
+        source: &ExtDataControlSourceV1,
+        event: ext_data_control_source_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        use ext_data_control_source_v1::Event;
+        match event {
+            Event::Send { mime_type, fd } => {
+                if let Some((_, bytes)) = self.0.iter().find(|(mime, _)| *mime == mime_type) {
+                    let bytes = bytes.clone();
+                    // A thread, because the other app decides how fast it reads. It may also stop.
+                    thread::spawn(move || fs::File::from(fd).write_all(&bytes));
+                }
+            }
+            Event::Cancelled => source.destroy(),
+            _ => {}
+        }
+    }
+}

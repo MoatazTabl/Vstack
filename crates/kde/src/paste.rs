@@ -1,0 +1,115 @@
+//! Presses the paste keys in the focused window. KDE only allows this, and only tells which app is
+//! focused, if our desktop file asks for it.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::{env, fs};
+
+use smithay_client_toolkit::dispatch2::Dispatch2;
+use smithay_client_toolkit::reexports::client::backend::ObjectId;
+use smithay_client_toolkit::reexports::client::globals::GlobalList;
+use smithay_client_toolkit::reexports::client::{Connection, Proxy, QueueHandle};
+use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
+use wayland_protocols_plasma::plasma_window_management::client::{
+    org_kde_plasma_window::{self, OrgKdePlasmaWindow},
+    org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
+};
+
+use crate::{App, Quiet};
+
+// Physical keys (evdev), so pasting works in every layout.
+const LEFT_CTRL: u32 = 29;
+const LEFT_SHIFT: u32 = 42;
+const V: u32 = 47;
+const ACTIVE: u32 = 1;
+
+pub struct Paster {
+    keyboard: Option<OrgKdeKwinFakeInput>,
+    windows: HashMap<ObjectId, Window>,
+}
+
+#[derive(Default)]
+struct Window {
+    app: String,
+    active: bool,
+}
+
+impl Paster {
+    pub fn new(globals: &GlobalList, qh: &QueueHandle<App>) -> Self {
+        let keyboard: Option<OrgKdeKwinFakeInput> = globals.bind(qh, 4..=5, Quiet).ok();
+        match &keyboard {
+            Some(keyboard) => keyboard.authenticate("Vstack".into(), "Paste the copy you choose".into()),
+            None => eprintln!(
+                "vstack-kde: KDE doesn't allow pasting. Is io.github.MoatazTabl.Vstack.desktop installed?"
+            ),
+        }
+        // It keeps reporting windows by itself.
+        let _: Result<OrgKdePlasmaWindowManagement, _> = globals.bind(qh, 13..=16, Windows);
+        Self { keyboard, windows: HashMap::new() }
+    }
+
+    pub fn paste(&self) {
+        let Some(keyboard) = &self.keyboard else { return };
+        let app = self.windows.values().find(|window| window.active).map(|window| window.app.as_str());
+        let keys: &[u32] =
+            if app.is_some_and(is_terminal) { &[LEFT_CTRL, LEFT_SHIFT, V] } else { &[LEFT_CTRL, V] };
+        keys.iter().for_each(|&key| keyboard.keyboard_key(key, 1));
+        keys.iter().rev().for_each(|&key| keyboard.keyboard_key(key, 0));
+    }
+}
+
+fn is_terminal(app: &str) -> bool {
+    let data = env::var("XDG_DATA_DIRS").ok().filter(|folders| !folders.is_empty());
+    let data = data.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let own = env::home_dir().map(|home| home.join(".local/share"));
+    own.into_iter()
+        .chain(data.split(':').map(PathBuf::from))
+        .find_map(|folder| fs::read_to_string(folder.join(format!("applications/{app}.desktop"))).ok())
+        .is_some_and(|entry| {
+            let categories = entry.lines().find_map(|line| line.strip_prefix("Categories="));
+            categories.is_some_and(|list| list.split(';').any(|name| name == "TerminalEmulator"))
+        })
+}
+
+struct Windows;
+struct Details;
+
+impl Dispatch2<OrgKdePlasmaWindowManagement, App> for Windows {
+    fn event(
+        &self,
+        _: &mut App,
+        manager: &OrgKdePlasmaWindowManagement,
+        event: org_kde_plasma_window_management::Event,
+        _: &Connection,
+        qh: &QueueHandle<App>,
+    ) {
+        if let org_kde_plasma_window_management::Event::WindowWithUuid { uuid, .. } = event {
+            manager.get_window_by_uuid(uuid, qh, Details);
+        }
+    }
+}
+
+impl Dispatch2<OrgKdePlasmaWindow, App> for Details {
+    fn event(
+        &self,
+        app: &mut App,
+        window: &OrgKdePlasmaWindow,
+        event: org_kde_plasma_window::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        use org_kde_plasma_window::Event;
+        let windows = &mut app.paster.windows;
+        match event {
+            Event::AppIdChanged { app_id } => windows.entry(window.id()).or_default().app = app_id,
+            Event::StateChanged { flags } => {
+                windows.entry(window.id()).or_default().active = flags & ACTIVE != 0;
+            }
+            Event::Unmapped => {
+                windows.remove(&window.id());
+                window.destroy();
+            }
+            _ => {}
+        }
+    }
+}
