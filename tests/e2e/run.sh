@@ -35,8 +35,10 @@ ln -s "$PWD/tests/e2e" "$XDG_DATA_HOME/gnome-shell/extensions/vstack-e2e@local"
 dbus-run-session bash -c '
     gsettings set org.gnome.shell enabled-extensions "[\"vstack@local\", \"vstack-e2e@local\"]"
     gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
-    gsettings set org.gnome.desktop.interface color-scheme prefer-dark
-    gsettings set org.gnome.desktop.interface font-name "Ubuntu Sans 11"
+    if [ "$E2E_PART" != corners ]; then  # corners keeps the defaults of a fresh account
+        gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+        gsettings set org.gnome.desktop.interface font-name "Ubuntu Sans 11"
+    fi
     gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --virtual-monitor 1920x1080 &
     pid=$!
     if [ "$E2E_PART" = scaled ]; then

@@ -24,10 +24,11 @@
 .vstack-card-box { spacing: 8px; }
 .vstack-text { font-weight: normal; }
 .vstack-text.rtl { text-align: right; }
-.vstack-thumbnail { icon-size: 72px; }
-.vstack-file-icon { icon-size: 24px; }
+/* Fixed boxes: icons load in the background and have no height until then. */
+.vstack-thumbnail { icon-size: 72px; width: 72px; height: 72px; }
+.vstack-file-icon { icon-size: 24px; width: 24px; height: 24px; }
 .vstack-action { padding: 4px; border-radius: 4px; color: #d0d0d0; }
-.vstack-action StIcon { icon-size: 14px; }
+.vstack-action StIcon { icon-size: 14px; width: 14px; height: 14px; }
 .vstack-action:hover { background-color: #4a4a4a; }
 .vstack-action.pinned { color: #ffc247; }
 

@@ -104,6 +104,13 @@ export default class E2E extends Extension {
                     check(cx < x || cx >= x + w || cy < y || cy >= y + h, `under pointer: ${where}`);
                     const lines = popup._cards.slice(0, 3).map(card =>
                     card._label.clutter_text.get_layout().get_line_count()).join();
+                for (const card of popup._cards.filter(c => c.visible)) {
+                    for (const part of [card._actions, card._label, card._icon].filter(a => a.visible)) {
+                        const [top, bottom] = [card, part].map(a => a.get_transformed_position()[1]);
+                        check(bottom >= top && bottom + part.height <= top + card.height,
+                            `card ${card.index} holds its content (${part}): ${where}`);
+                    }
+                }
                 check(lines === '1,3,3', `cards show 1, 3 and 3 lines, got ${lines}: ${where}`);
                 check(popup._cards[0].height <= 90, `one-line card is compact, got ${popup._cards[0].height}: ${where}`);
                 await this._shot(`m${monitor.index}-${name}`, monitor);
@@ -131,6 +138,13 @@ export default class E2E extends Extension {
         this._log(`latency ms: first ${first.toFixed(2)}, median ${at(0.5)}, p95 ${at(0.95)}, max ${at(1)}, n ${rest.length}`);
         return;
         }
+
+        // Icons load in the background; cards measured before that must not come out too short.
+        const pin = popup._cards[0]._pin;
+        pin.get_child().gicon = null;
+        const [, unloaded] = pin.get_preferred_height(-1);
+        check(unloaded === 22, `button keeps its size without its icon, got ${unloaded}`);
+        pin.get_child().icon_name = 'view-pin-symbolic';
 
         // Memory mistakes in native calls only abort the shell once garbage is collected.
         for (let i = 0; i < 20; i++) {
