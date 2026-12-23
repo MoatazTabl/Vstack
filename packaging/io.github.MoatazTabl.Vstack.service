@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.MoatazTabl.Vstack
+Exec=/usr/bin/vstack-daemon
+SystemdService=vstack-daemon.service

@@ -1,0 +1,12 @@
+[Unit]
+Description=Vstack clipboard history
+
+[Service]
+Type=dbus
+BusName=io.github.MoatazTabl.Vstack
+ExecStart=/usr/bin/vstack-daemon
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+# No network: only local sockets, for D-Bus.
+RestrictAddressFamilies=AF_UNIX
