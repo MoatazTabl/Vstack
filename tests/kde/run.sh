@@ -11,7 +11,7 @@ if [ -z "${VSTACK_TEST_HOME:-}" ]; then
     env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
         VSTACK_TEST_HOME="$VSTACK_TEST_HOME" HOME="$VSTACK_TEST_HOME" XDG_RUNTIME_DIR="$VSTACK_TEST_HOME/run" \
         XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LANG=C.UTF-8 \
-        timeout 150 dbus-run-session -- bash "$(realpath "$0")" "$press"
+        timeout 170 dbus-run-session -- bash "$(realpath "$0")" "$press"
     exit
 fi
 
@@ -35,6 +35,9 @@ seed() {
         Add 'ssba(say)' "$1" "$2" false 1 'text/plain;charset=utf-8' ${#2} $(printf %s "$2" | od -An -tu1) > /dev/null
 }
 seed oldest zebra
+seed pin 'old pin'
+busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
+    SetPinned sb pin true > /dev/null
 for n in $(seq 205); do seed "filler$n" "filler$n"; done
 # Plasma puts its latest copy back at login. It may have been removed from the history, so it isn't saved.
 printf restored | wl-copy
@@ -86,14 +89,38 @@ press $open wait 400 key 111 wait 300 key 28 wait 500
 check 'Delete removes the latest copy' onezebraone
 press $open wait 400 key 44 key 18 key 48 key 19 wait 500 key 28 wait 500 key 1 wait 200
 check 'a removed copy is not found again' onezebraone
+press $open wait 400 key 107 wait 200 key 28 wait 500
+check 'a pinned copy older than the latest 200 is listed' 'onezebraoneold pin'
 # The popup is at 648,282 and the button "Clear all" is at its top right.
-press $open wait 400 key 108 key 108 wait 100 key 29+25 wait 200 move 960,302 wait 100 click wait 700 key 28 wait 500
-check 'Clear all keeps the pinned copy' onezebraonethree
+press $open wait 400 key 108 key 108 key 108 wait 100 key 29+25 wait 200 move 960,302 wait 100 click wait 700 key 28 wait 500
+check 'Clear all keeps the pinned copy' 'onezebraoneold pinthree'
 count=$(busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
     Search su e 50 | cut -d' ' -f2)
 [ "$count" = 1 ] && echo 'PASS the saved history was cleared too' || { echo "FAIL $count copies are left"; failed=1; }
 
 history=~/.local/share/vstack/history.db
+login() { # start again, like after a logout
+    VSTACK_DEBUG=1 vstack-kde 2>> ~/vstack.log &
+    kde=$!
+    sleep 1.5
+    printf 'put back' | wl-copy; sleep 0.3 # the first copy may be Plasma's
+}
+press $open wait 400 key 29+42+25 wait 200 key 1 wait 200 # Ctrl+Shift+P
+printf 'hidden one' | wl-copy; sleep 0.5
+kill $kde; wait $kde 2> /dev/null; login
+printf 'hidden two' | wl-copy; sleep 0.5
+press $open wait 400 key 29+42+25 wait 200 key 1 wait 200
+printf visible | wl-copy; sleep 0.5
+expect 'copies made while paused are not saved, not after a restart either' 'a(ssbas) 0' "$(vstack Search su hidden 9)"
+expect 'copies are saved again after resuming' 'a(ssbas) 1 *' "$(vstack Search su visible 9)"
+kill $kde; wait $kde 2> /dev/null
+echo $(($(date +%s) + 5)) > ~/.local/state/vstack/paused
+login
+printf 'hidden three' | wl-copy; sleep 5
+printf 'pause over' | wl-copy; sleep 0.5
+expect 'a pause ends by itself' 'a(ssbas) 0 a(ssbas) 1 *' "$(vstack Search su hidden 9) $(vstack Search su 'pause over' 9)"
+rm ~/.local/state/vstack/paused
+
 # Let every request to the daemon fail as if it was gone, then remove a copy and log out.
 printf unwanted | wl-copy; sleep 0.6
 daemon=$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')

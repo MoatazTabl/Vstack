@@ -6,8 +6,10 @@ mod clipboard;
 mod draw;
 mod list;
 mod paste;
+mod pause;
 mod position;
 mod queue;
+mod state;
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -20,6 +22,7 @@ use clipboard::Clipboard;
 use draw::{Painter, Target, VISIBLE, View, WIDTH};
 use list::List;
 use paste::Paster;
+use pause::{Left, Pause};
 use queue::Change;
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -89,6 +92,7 @@ struct App {
     pointer: Option<(WlPointer, Option<WpCursorShapeDeviceV1>)>,
     modifiers: Modifiers,
     clipboard: Clipboard,
+    pause: Pause,
     paster: Paster,
     painter: Painter,
     requests: mpsc::Sender<Request>,
@@ -166,7 +170,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         registry: RegistryState::new(&globals),
         outputs: OutputState::new(&globals, &qh),
         seats: SeatState::new(&globals, &qh),
-        pool: SlotPool::new((WIDTH * draw::height(VISIBLE) * 4) as usize, &shm)?,
+        pool: SlotPool::new((WIDTH * draw::height(VISIBLE, None) * 4) as usize, &shm)?,
         shm,
         subcompositor: SubcompositorState::bind(compositor.wl_compositor().clone(), &globals, &qh)?,
         compositor,
@@ -179,6 +183,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         pointer: None,
         modifiers: Modifiers::default(),
         clipboard: Clipboard::new(&globals, &qh, copies)?,
+        pause: Pause::open(state::file("paused")),
         paster: Paster::new(&globals, &qh),
         painter: Painter::new(),
         requests,
@@ -221,9 +226,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             None
         }),
         channel::Event::Msg(News::Open) => app.toggle(),
+        channel::Event::Msg(News::KlipperGone) => app.clipboard.expect_put_back(),
         channel::Event::Closed => {}
     })?;
     bus::start(requested, searches, news);
+    if app.pause.left() == Some(Left::UntilResumed) {
+        bus::notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
+    }
     events.run(None, &mut app, |_| {})?;
     Ok(())
 }
@@ -297,10 +306,14 @@ impl App {
             pressed: None,
             repeats: 0,
         });
+        self.show_pause();
         self.after(POINTER_TIMEOUT, |app| {
             let size = app.popup.as_ref().and_then(|popup| popup.screens.first()).map(|screen| screen.size);
             if let Some((width, height)) = size.filter(|size| size.0 > 0) {
-                let corner = ((width - WIDTH) / 2 - GAP, (height - draw::height(app.list.len())) / 2);
+                let corner = (
+                    (width - WIDTH) / 2 - GAP,
+                    (height - draw::height(app.list.len(), app.pause.left())) / 2,
+                );
                 app.show(0, (corner.0.into(), corner.1.into()));
             }
         });
@@ -322,7 +335,7 @@ impl App {
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.panel.is_none()) else { return };
         let parent = popup.screens[screen].layer.wl_surface().clone();
         let (subsurface, surface) = self.subcompositor.create_subsurface(parent, &self.qh);
-        let size = (WIDTH, draw::height(self.list.len()));
+        let size = (WIDTH, draw::height(self.list.len(), self.pause.left()));
         let place = position::place(pointer, size, popup.screens[screen].size, GAP);
         let viewport = self.viewporter.get_viewport(&surface, &self.qh, Quiet);
         popup.panel = Some(Panel { surface, subsurface, viewport, screen, place });
@@ -345,9 +358,10 @@ impl App {
             selected: popup.selected - popup.top,
             query: self.list.query(),
             clearable: self.list.clearable(),
+            pause: self.pause.left(),
             hover: popup.hover,
         };
-        let logical = draw::height(view.items.len());
+        let logical = draw::height(view.items.len(), view.pause);
         let Some(image) = self.painter.paint(&view, screen.scale) else { return };
         let (width, height) = (image.width() as i32, image.height() as i32);
         let buffer = self.pool.create_buffer(width, height, width * 4, wl_shm::Format::Argb8888);
@@ -471,7 +485,10 @@ impl App {
         let Some(popup) = self.popup.as_ref().filter(|popup| !popup.chosen) else { return };
         let selected = popup.selected;
         if self.modifiers.ctrl && event.raw_code == KEY_P {
-            return self.update(|list| list.toggle_pin(selected));
+            if !self.modifiers.shift {
+                return self.update(|list| list.toggle_pin(selected));
+            }
+            return self.click(if self.pause.left().is_some() { Target::Resume } else { Target::Pause });
         }
         match event.keysym {
             Keysym::Escape => self.popup = None,
@@ -511,10 +528,19 @@ impl App {
     /// What the mouse is on, if there is something.
     fn target(&self, position: (f64, f64)) -> Option<Target> {
         let top = self.popup.as_ref()?.top;
-        draw::target(position).filter(|target| match *target {
+        draw::target(position, self.pause.left()).filter(|target| match *target {
             Target::Clear => self.list.clearable(),
+            Target::Pause | Target::Keep | Target::Resume => true,
             Target::Card(row) | Target::Pin(row) | Target::Delete(row) => top + row < self.list.len(),
         })
+    }
+
+    /// Show how long the pause lasts, again after each minute.
+    fn show_pause(&mut self) {
+        self.paint();
+        if let Some(Left::Time(left)) = self.pause.left() {
+            self.after(Duration::from_secs(left.as_secs().saturating_sub(1) % 60 + 1), Self::show_pause);
+        }
     }
 
     /// The card under the mouse becomes the selected one.
@@ -540,6 +566,12 @@ impl App {
             Target::Pin(row) => self.update(|list| list.toggle_pin(top + row)),
             Target::Delete(row) => self.update(|list| list.remove(top + row)),
             Target::Clear => self.update(|list| Some(list.clear())),
+            Target::Pause => self.pause.start(),
+            Target::Keep => self.pause.keep(),
+            Target::Resume => self.pause.resume(),
+        }
+        if matches!(target, Target::Pause | Target::Keep | Target::Resume) {
+            self.show_pause();
         }
     }
 }

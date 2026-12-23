@@ -1,13 +1,12 @@
 //! The daemon with the full history, and KDE's global shortcuts. Both live on the session bus, in
 //! threads of their own, so the popup never waits for them.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, thread};
 
 use futures_util::StreamExt;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
@@ -15,6 +14,7 @@ use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
 use zbus::{Connection, Variant, fdo, proxy};
 
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
+use crate::state;
 
 /// Kept in memory, for the popup.
 pub const MAX_ITEMS: usize = 200;
@@ -51,6 +51,8 @@ pub enum News {
     Pinned(String),
     /// The shortcut was pressed.
     Open,
+    /// KDE's own clipboard went away. When it is back, it puts its latest copy back.
+    KlipperGone,
 }
 
 #[proxy(interface = "io.github.MoatazTabl.Vstack1")]
@@ -61,6 +63,7 @@ trait History {
     fn set_pinned(&self, id: &str, pinned: bool) -> zbus::Result<()>;
     fn clear(&self) -> zbus::Result<()>;
     fn recent(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
+    fn pinned(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn get(&self, id: &str) -> zbus::Result<Vec<Item>>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
     // Asked for after every change instead: the daemon only finds damage while it does something.
@@ -93,10 +96,15 @@ trait Component {
 }
 
 pub fn start(requests: Receiver<Request>, latest_search: Arc<AtomicU64>, news: Sender<News>) {
-    let shortcut = news.clone();
+    let (shortcut, klipper) = (news.clone(), news.clone());
     thread::spawn(move || {
         if let Err(error) = zbus::block_on(watch_shortcut(shortcut)) {
             eprintln!("vstack-kde: no shortcut: {error}");
+        }
+    });
+    thread::spawn(move || {
+        if let Err(error) = zbus::block_on(watch_klipper(klipper)) {
+            eprintln!("vstack-kde: a restart of Plasma won't be noticed: {error}");
         }
     });
     thread::spawn(move || {
@@ -121,6 +129,18 @@ pub fn notify(text: impl Into<String>) {
             eprintln!("vstack-kde: {text}");
         }
     });
+}
+
+async fn watch_klipper(news: Sender<News>) -> zbus::Result<()> {
+    let bus = Connection::session().await?;
+    let names = fdo::DBusProxy::new(&bus).await?;
+    let mut changes = names.receive_name_owner_changed_with_args(&[(0, "org.kde.klipper")]).await?;
+    while let Some(change) = changes.next().await {
+        if change.args().is_ok_and(|args| args.old_owner.is_some()) && news.send(News::KlipperGone).is_err() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 async fn watch_shortcut(news: Sender<News>) -> zbus::Result<()> {
@@ -150,9 +170,7 @@ async fn sync(
 ) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let history = HistoryProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build().await?;
-    let state = env::var_os("XDG_STATE_HOME").map(Into::into).filter(|folder: &PathBuf| folder.is_absolute());
-    let state = state.or_else(|| Some(env::home_dir()?.join(".local/state")));
-    let queue = Queue::open(state.map(|folder| folder.join("vstack/pending.json")));
+    let queue = Queue::open(state::file("pending.json"));
     let mut daemon = Daemon {
         history,
         news,
@@ -263,6 +281,7 @@ impl Daemon<'_> {
         if sent { self.check_damage().await } else { Ok(()) }
     }
 
+    /// The latest items, and all pinned ones.
     async fn recent(&self) -> zbus::Result<Vec<Item>> {
         let mut items = Vec::new();
         while items.len() < MAX_ITEMS {
@@ -272,7 +291,17 @@ impl Daemon<'_> {
             }
             items.extend(page);
         }
-        Ok(items)
+        let known: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
+        let mut offset = 0;
+        loop {
+            let page = self.history.pinned(offset, MAX_ITEMS as u32).await?;
+            if page.is_empty() {
+                return Ok(items);
+            }
+            offset += page.len() as u32;
+            // They are older than the rest.
+            items.extend(page.into_iter().filter(|item| !known.contains(&item.id)));
+        }
     }
 
     async fn search(&mut self, number: u64, query: &str) {
