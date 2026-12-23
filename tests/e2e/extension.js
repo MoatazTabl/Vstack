@@ -7,6 +7,9 @@ import System from 'system';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
+
+import {fakeItems} from './fakeItems.js';
 
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot_area');
 const sleep = ms => new Promise(resolve => GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, ms, resolve));
@@ -67,7 +70,12 @@ export default class E2E extends Extension {
         Main.overview.hide();
         await sleep(1000);
 
-        const popup = Main.extensionManager.lookup('vstack@local').stateObj._popup;
+        const vstack = Main.extensionManager.lookup('vstack@local').stateObj;
+        const popup = vstack._popup;
+        const show = items => {
+            vstack._history.items = items;
+            popup.refresh();
+        };
         const {panel} = popup;
         const hotkey = () => this._press(LEFTMETA, LEFTSHIFT, V);
         const open = async () => {
@@ -76,6 +84,13 @@ export default class E2E extends Extension {
         };
 
         const part = GLib.getenv('E2E_PART');
+        if (part === 'clipboard') {
+            await this._testClipboard(vstack, open, check);
+            return;
+        }
+        show(fakeItems());
+        const activated = [];
+        popup._onActivate = (item, plain) => activated.push(`${item.text},${plain}`);
         const primary = Main.layoutManager.primaryMonitor;
         if (part === 'corners' || part === 'scaled') {
             if (part === 'scaled')
@@ -157,7 +172,7 @@ export default class E2E extends Extension {
 
         await open();
         await this._press(ENTER);
-        check(!popup.isOpen, 'Enter closes');
+        check(!popup.isOpen && activated.pop() === `${fakeItems()[0].text},false`, 'Enter pastes the latest copy');
 
         await open();
         await this._click();
@@ -189,7 +204,30 @@ export default class E2E extends Extension {
         check(popup._top === 1, `wheel moves one card at a time (top ${popup._top})`);
         await this._shot('hover', monitor);
         await this._click();
-        check(!popup.isOpen, 'clicking a card closes');
+        check(!popup.isOpen && activated.length === 1, 'clicking a card pastes it');
+
+        await this._move(monitor.x + 700, monitor.y + 300);
+        await open();
+        await this._press(18);  // e
+        await this._press(50);  // m
+        check(popup._entry.text === 'em' && popup._items.length === 1, `typing searches (${popup._entry.text}, ${popup._items.length})`);
+        const shown = actor => actor.visible && actor.width > 50 && actor.height > 15 &&
+            actor.get_transformed_position()[1] < panel.y + panel.height;
+        check(shown(popup._entry) && shown(popup._cards[0]) && panel.height < 200, `search is drawn, panel ${panel.height}, entry ${popup._entry.width}x${popup._entry.height}`);
+        await this._shot('search', monitor);
+        await this._press(45);
+        check(popup._items.length === 0, 'no matches');
+        await this._shot('no-matches', monitor);
+        for (let i = 0; i < 3; i++)
+            await this._press(14);  // backspace
+        check(!popup._entry.visible && popup._items.length === 9, 'emptying the search shows everything');
+        await this._press(DOWN);
+        check(popup._selected === 1, 'arrows work after a search');
+        await this._press(18);
+        await this._press(ESC);
+        await open();
+        check(!popup._entry.visible && popup._selected === 0, 'opening again starts fresh');
+        await this._press(ESC);
 
         const settings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         settings.set_string('color-scheme', 'prefer-light');
@@ -216,5 +254,141 @@ export default class E2E extends Extension {
         Main.extensionManager.disableExtension('vstack@local');
         await sleep(300);
         check(!Main.uiGroup.get_children().some(c => c.style_class?.includes('vstack')), 'disable cleans up');
+    }
+
+    async _testClipboard(vstack, open, check) {
+        const out = GLib.getenv('E2E_OUT');
+        const {_history: history, _popup: popup} = vstack;
+        const read = name => {
+            try {
+                return new TextDecoder().decode(GLib.file_get_contents(`${out}/${name}`)[1]);
+            } catch {
+                return '';
+            }
+        };
+        const until = async (test, message) => {
+            for (let i = 0; i < 60 && !test(); i++)
+                await sleep(50);
+            check(test(), message);
+        };
+        const start = async (argv, message) => {
+            const before = global.display.focus_window;
+            Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
+            for (let i = 0; i < 100 && [before, null].includes(global.display.focus_window); i++)
+                await sleep(100);
+            check(![before, null].includes(global.display.focus_window), message);
+            await sleep(500);
+        };
+        const [F5, F7, F8] = [63, 65, 66];
+        const expected = {
+            'text/plain;charset=utf-8': '\tif (x)\r\n\t  مرحبا 🎉  \n', 'text/html': '<b>\tمرحبا</b>\n ', 'text/rtf': '{\\rtf1 hi}',
+        };
+        const text = expected['text/plain;charset=utf-8'];
+        const pasted = async (message, rich) => {
+            await until(() => read('app.json'), `${message}: nothing was pasted`);
+            const got = JSON.parse(read('app.json'));
+            GLib.unlink(`${out}/app.json`);
+            check(got['text/plain;charset=utf-8'] === text, `${message}: text is exact, got ${JSON.stringify(got)}`);
+            for (const mime of ['text/html', 'text/rtf'])
+                check(got[mime] === (rich ? expected[mime] : undefined), `${message}: ${mime} got ${JSON.stringify(got[mime])}`);
+            return got;
+        };
+
+        await start(['gjs', '-m', `${this.path}/app.js`], 'test app opens');
+        const app = global.display.focus_window;
+        await this._press(F5);
+        await until(() => history.items.length === 1, 'a copy is captured');
+        check(history.items[0].text === text && history.items[0].rich && history.items[0].formats.size === 3, 'captured with all formats');
+        // GTK apps can't send the password marker (its name has no slash), so stand in for the clipboard.
+        const {_selection: selection} = vstack._clipboard;
+        for (const [hint, saved] of [['secret', false], ['public', true]]) {
+            const read_ = [];
+            vstack._clipboard._selection = {
+                get_mimetypes: () => ['text/plain;charset=utf-8', 'x-kde-passwordManagerHint'],
+                transfer_async: async (_type, mime, _size, stream) => {
+                    read_.push(mime);
+                    stream.write_all(new TextEncoder().encode(mime.startsWith('x-kde') ? hint : `hunter2 ${hint}`), null);
+                },
+            };
+            await vstack._clipboard._capture();
+            check(history.items.some(i => i.text === `hunter2 ${hint}`) === saved, `password marker "${hint}"`);
+            check(read_[0] === 'x-kde-passwordManagerHint' && (saved || read_.length === 1), 'a secret itself is never read');
+        }
+        vstack._clipboard._selection = selection;
+        history.remove(history.items[0]);
+        await this._press(F8);
+        await sleep(300);
+        check(history.items.length === 1, 'a copy over the limit is not saved');
+        await this._press(F7);
+        await until(() => history.items.length === 2 && history.items[0].text === 'only & html', 'HTML only gets readable text');
+        await this._press(F5);
+        await until(() => history.items[0].text === text, 'copying again moves to the top');
+        check(history.items.length === 2, 'no duplicate');
+
+        for (const layout of [0, 1]) {
+            const name = ['US', 'Arabic'][layout];
+            getInputSourceManager().inputSources[layout].activate(true);
+            await sleep(500);
+            await this._press(F7);
+            await until(() => history.items[0].text === 'only & html', 'other copy on top');
+            await open();
+            await this._press(DOWN);
+            const began = GLib.get_monotonic_time();
+            await this._press(ENTER);
+            await pasted(`${name}: normal paste`, true);
+            this._log(`${name}: Enter to pasted, read back in three formats: ${((GLib.get_monotonic_time() - began) / 1000).toFixed(0)} ms or less`);
+            check(history.items[0].text === text && history.items.length === 2, 'pasting moves to the top, adds nothing');
+
+            await open();
+            await this._press(LEFTSHIFT, ENTER);
+            await pasted(`${name}: plain paste`, false);
+            await sleep(200);
+            check(history.items.length === 2, 'plain paste adds nothing');
+        }
+
+        // The helper is gone: formatted items still paste, as text.
+        const helper = vstack._clipboard._helper;
+        const spawn = vstack._clipboard._startHelper;
+        this._log(`helper memory: ${read(`../../../../../../../../proc/${helper.get_identifier()}/status`).match(/VmRSS:\s+(.*)/)?.[1]}, ` +
+            `its share: ${read(`../../../../../../../../proc/${helper.get_identifier()}/smaps_rollup`).match(/Pss:\s+(.*)/)?.[1]} (Pss)`);
+        helper.force_exit();
+        await sleep(300);
+        vstack._clipboard._startHelper = () => {};
+        await open();
+        await this._press(ENTER);
+        await pasted('without helper', false);
+        vstack._clipboard._startHelper = spawn;
+
+        const crlf = text.replaceAll('\r\n', '\r').replaceAll('\n', '\r');  // what Enter sends in a terminal
+        for (const [command, name] of [['ptyxis', 'Ptyxis'], ['gnome-terminal', 'GNOME Terminal']]) {
+            const file = `term-${command}`;
+            const run = `stty raw -echo; cat > "${out}/${file}"`;
+            await start(command === 'ptyxis' ? ['ptyxis', '-s', '--', 'sh', '-c', run] : ['gnome-terminal', '--', 'sh', '-c', run], `${name} opens`);
+            await sleep(700);
+            for (const layout of [0, 1]) {
+                getInputSourceManager().inputSources[layout].activate(true);
+                await sleep(300);
+                await open();
+                await this._press(ENTER);
+                await sleep(600);
+                check(read(file) === crlf.repeat(layout + 1), `${name}, layout ${layout}: pasted exactly once, got ${JSON.stringify(read(file))}`);
+            }
+        }
+
+        // GNOME offers a quitting app's last copy again, as text only. Not a new copy.
+        app.activate(global.get_current_time());
+        await sleep(300);
+        await this._press(F5);
+        await sleep(300);
+        const count = history.items.length;
+        app.delete(global.get_current_time());
+        await sleep(800);
+        check(history.items.length === count && history.items[0].rich, 'closing the app adds nothing');
+
+        const left = vstack._clipboard;
+        Main.extensionManager.disableExtension('vstack@local');
+        await sleep(300);
+        check(left._helper === null && left._timeouts.size === 0, 'disable stops the helper and timers');
+        check(!popup.isOpen, 'closed');
     }
 }

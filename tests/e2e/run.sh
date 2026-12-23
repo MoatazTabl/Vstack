@@ -10,17 +10,20 @@ if [ $# -lt 2 ]; then
     "$0" "$out" corners & a=$!
     "$0" "$out" behaviour & b=$!
     "$0" "$out" scaled & c=$!
+    "$0" "$out" clipboard & d=$!
     wait $a || failed=1
     wait $b || failed=1
     wait $c || failed=1
+    wait $d || failed=1
     "$0" "$out" latency || failed=1  # alone, so nothing else skews the timing
     echo "output: $out"
     exit $failed
 fi
 
+unset DISPLAY WAYLAND_DISPLAY XAUTHORITY
 export E2E_PART="$2" E2E_OUT="$1/$2"
 mkdir -p "$E2E_OUT"
-rm -f "$E2E_OUT/done"
+rm -f "$E2E_OUT"/{done,app.json,term-*}
 D=$(mktemp -d)
 cleanup() {
     fusermount3 -qu "$D/run/doc" 2>/dev/null || true
@@ -30,16 +33,20 @@ trap cleanup EXIT
 export XDG_CONFIG_HOME="$D/config" XDG_DATA_HOME="$D/data" XDG_CACHE_HOME="$D/cache" XDG_STATE_HOME="$D/state" XDG_RUNTIME_DIR="$D/run"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/gnome-shell/extensions" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
+ln -s "/run/user/$(id -u)/systemd" "$XDG_RUNTIME_DIR/systemd"  # Ptyxis starts its shell through systemd
 ln -s "$PWD/extension" "$XDG_DATA_HOME/gnome-shell/extensions/vstack@local"
 ln -s "$PWD/tests/e2e" "$XDG_DATA_HOME/gnome-shell/extensions/vstack-e2e@local"
 dbus-run-session bash -c '
     gsettings set org.gnome.shell enabled-extensions "[\"vstack@local\", \"vstack-e2e@local\"]"
     gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
+    gsettings set org.gnome.Terminal.Legacy.Settings always-check-default-terminal false || true
     if [ "$E2E_PART" != corners ]; then  # corners keeps the defaults of a fresh account
         gsettings set org.gnome.desktop.interface color-scheme prefer-dark
         gsettings set org.gnome.desktop.interface font-name "Ubuntu Sans 11"
     fi
-    gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --virtual-monitor 1920x1080 &
+    [ "$E2E_PART" = clipboard ] || no_x11=--no-x11  # the clipboard helper needs Xwayland
+    gsettings set org.gnome.desktop.input-sources sources "[(\"xkb\", \"us\"), (\"xkb\", \"ara\")]"
+    gnome-shell --headless --wayland ${no_x11:-} --virtual-monitor 1920x1080 --virtual-monitor 1920x1080 &
     pid=$!
     if [ "$E2E_PART" = scaled ]; then
         for _ in $(seq 20); do
