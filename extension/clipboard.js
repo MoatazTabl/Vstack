@@ -32,6 +32,10 @@ const [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V, KEY_INSERT] = [29, 42, 47, 110];
 // These also paste with Ctrl+Shift+Insert. Ctrl+Shift+V sends Escape there with an Arabic layout.
 const INSERT_TERMINALS = ['org.gnome.Ptyxis.desktop', 'org.gnome.Terminal.desktop'];
 
+// GNOME turns extensions off while the screen is locked. Reading the clipboard again afterwards would
+// bring back a copy that was deleted before.
+let started = false;
+
 const decode = bytes => new TextDecoder().decode(bytes.toArray());
 
 export class Clipboard {
@@ -50,7 +54,9 @@ export class Clipboard {
         }, this);
         this._keyboard = Clutter.get_default_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-        this._capture();
+        if (!started)
+            this._capture();
+        started = true;
     }
 
     destroy() {

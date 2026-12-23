@@ -11,12 +11,20 @@ import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keybo
 
 import {fakeItems} from './fakeItems.js';
 
+const UUID = 'vstack@moataztabl.github.io';
+const APP_ID = 'io.github.MoatazTabl.Vstack';
+const TEXT = 'text/plain;charset=utf-8';
+
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot_area');
 const sleep = ms => new Promise(resolve => GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, ms, resolve));
 const [LEFTCTRL, P, LEFTSHIFT, V, LEFTMETA, ESC, ENTER, UP, DOWN, DEL] = [29, 25, 42, 47, 125, 1, 28, 103, 108, 111];
 
 export default class E2E extends Extension {
     enable() {
+        // GNOME restarts later extensions too when it turns Vstack off and on.
+        if (this._running)
+            return;
+        this._running = true;
         this._run().then(() => this._finish('PASS'), e => this._finish(`FAIL ${e.message}\n${e.stack}`));
     }
 
@@ -70,7 +78,7 @@ export default class E2E extends Extension {
         Main.overview.hide();
         await sleep(1000);
 
-        const vstack = Main.extensionManager.lookup('vstack@moataztabl.github.io').stateObj;
+        const vstack = Main.extensionManager.lookup(UUID).stateObj;
         const popup = vstack._popup;
         const show = items => {
             vstack._history.items = items;
@@ -88,6 +96,11 @@ export default class E2E extends Extension {
             await this._testClipboard(vstack, open, check);
             return;
         }
+        if (part === 'daemon') {
+            await this._testDaemon(vstack, open, check);
+            return;
+        }
+        vstack._daemon.push = () => {};  // it doesn't have these samples
         show(fakeItems());
         const activated = [];
         popup._onActivate = (item, plain) => activated.push(`${item.text},${plain}`);
@@ -251,9 +264,119 @@ export default class E2E extends Extension {
         await this._shot('empty', monitor);
         await this._press(ESC);
 
-        Main.extensionManager.disableExtension('vstack@moataztabl.github.io');
+        Main.extensionManager.disableExtension(UUID);
         await sleep(300);
         check(!Main.uiGroup.get_children().some(c => c.style_class?.includes('vstack')), 'disable cleans up');
+    }
+
+    async _testDaemon(vstack, open, check) {
+        const {makeItem} = await import(`file://${vstack.path}/history.js`);
+        const until = async (test, message) => {
+            for (let i = 0; i < 100 && !test(); i++)
+                await sleep(50);
+            check(test(), message);
+        };
+        const copy = text => vstack._history.add(
+            makeItem(text, new Map([[TEXT, new GLib.Bytes(new TextEncoder().encode(text))]])));
+        const texts = () => vstack._history.items.map(item => item.text);
+        const idle = () => vstack._daemon._queue.ops.length === 0;
+        const lock = async () => {  // what GNOME does to extensions when the screen locks and unlocks
+            Main.extensionManager.disableExtension(UUID);
+            await sleep(300);
+            Main.extensionManager.enableExtension(UUID);
+            await sleep(100);
+        };
+        const pid = () => {
+            try {
+                return Gio.DBus.session.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                    'org.freedesktop.DBus', 'GetConnectionUnixProcessID', new GLib.Variant('(s)', [APP_ID]),
+                    null, Gio.DBusCallFlags.NO_AUTO_START, -1, null).deepUnpack()[0];
+            } catch {
+                return 0;
+            }
+        };
+        const proc = name => new TextDecoder().decode(GLib.file_get_contents(`/proc/${pid()}/${name}`)[1]);
+        const mode = path => (Gio.File.new_for_path(path).query_info('unix::mode', 0, null)
+            .get_attribute_uint32('unix::mode') & 0o777).toString(8);
+        const type = async (...keys) => {
+            for (const key of keys)
+                await this._press(key);
+            await sleep(150);
+        };
+        const [A, B, E, R, Z] = [30, 48, 18, 19, 44];
+
+        await until(() => pid() > 0, 'D-Bus starts the daemon');
+        const data = `${GLib.get_user_data_dir()}/vstack`;
+        check(mode(data) === '700' && mode(`${data}/history.db`) === '600', 'only the user can read the history');
+
+        const exact = '\tzebra crossing\r\n\t  مرحبا 🎉  \n';
+        copy(exact);
+        for (let i = 0; i < 250; i++)
+            copy(`number ${i}`);
+        await until(idle, 'everything is stored');
+        check(texts().length === 200 && !texts().includes(exact), 'the first copy is no longer in memory');
+
+        const {_popup: popup} = vstack;
+        await this._move(700, 300);
+        await open();
+        await type(Z, E, B, A, R);  // typo for "zebra"
+        check(popup._items.length === 1 && popup._items[0].text.includes('zebra'), `finds an old copy despite a typo, got ${popup._items.length}`);
+        await this._shot('search-full', Main.layoutManager.primaryMonitor);
+        await this._press(ENTER);
+        await until(() => texts()[0] === exact, 'an old copy is loaded and moves to the top');
+        check(new TextDecoder().decode(vstack._history.items[0].formats.get(TEXT).toArray()) === exact, 'its bytes are exact');
+        check(texts().length === 200, 'still 200 in memory');
+        vstack._history.togglePin(vstack._history.items[5]);
+        const before = texts();
+        await until(idle, 'stored');
+
+        await lock();
+        const began = GLib.get_monotonic_time();
+        await until(() => vstack._history.items.length === 200, 'history is back after the screen was locked');
+        this._log(`200 items loaded in ${((GLib.get_monotonic_time() - began) / 1000 + 100).toFixed(0)} ms or less`);
+        check(texts().join('|') === before.join('|') && vstack._history.items[5].pinned, 'same order and pins');
+
+        const cpu = () => proc('stat').split(' ').slice(13, 15).reduce((sum, ticks) => sum + Number(ticks), 0);
+        const ticks = cpu();
+        await sleep(5000);
+        const used = cpu() - ticks;
+        this._log(`daemon idle: ${proc('status').match(/VmRSS:\s+(.*)/)[1]} RSS, ${proc('smaps_rollup').match(/Pss:\s+(.*)/)[1]} Pss, ` +
+            `${used} CPU ticks in 5 s`);
+        check(used <= 1, 'the daemon does nothing when idle');
+
+        // Down, and it can't come back.
+        const link = GLib.getenv('E2E_DAEMON');
+        GLib.rename(link, `${link}-away`);
+        Gio.Subprocess.new(['kill', '-9', `${pid()}`], Gio.SubprocessFlags.NONE);
+        await until(() => pid() === 0, 'daemon is gone');
+        copy('private words');
+        const [, removed] = vstack._history.items;
+        vstack._history.remove(removed);
+        await sleep(500);
+        check(texts()[0] === 'private words' && texts().length === 199, 'recent items keep working without the daemon');
+        const pending = new TextDecoder().decode(GLib.file_get_contents(`${GLib.get_user_state_dir()}/vstack/pending.json`)[1]);
+        check(pending.includes(removed.id) && !pending.includes('private'), `the removal is on disk, the copy is not: ${pending}`);
+        check(mode(`${GLib.get_user_state_dir()}/vstack/pending.json`) === '600', 'only the user can read it');
+        await this._press(LEFTMETA, LEFTSHIFT, V);  // open() knows the popup from before the lock
+        await type(A);
+        check(vstack._popup.isOpen && vstack._popup._items.length === 1, `search still finds recent items, got ${vstack._popup._items.length}`);
+        await this._press(ESC);
+        await lock();
+        await sleep(300);
+        check(vstack._daemon._queue.ops.length === 2, 'changes wait through a screen lock');
+
+        GLib.rename(`${link}-away`, link);
+        await lock();
+        await until(() => idle() && texts().length === 200, 'daemon is back');
+        check(texts()[0] === 'private words' && !texts().includes(removed.text), 'the copy arrived, the removed one stays gone');
+        await sleep(300);
+        check(!GLib.file_test(`${GLib.get_user_state_dir()}/vstack/pending.json`, GLib.FileTest.EXISTS), 'nothing left waiting on disk');
+
+        vstack._history.clear();
+        await until(() => idle() && texts().length === 1, 'clear');
+        await lock();
+        await sleep(500);
+        check(texts().length === 1 && vstack._history.items[0].pinned, 'clear keeps only the pinned one');
     }
 
     async _testClipboard(vstack, open, check) {
@@ -386,7 +509,7 @@ export default class E2E extends Extension {
         check(history.items.length === count && history.items[0].rich, 'closing the app adds nothing');
 
         const left = vstack._clipboard;
-        Main.extensionManager.disableExtension('vstack@moataztabl.github.io');
+        Main.extensionManager.disableExtension(UUID);
         await sleep(300);
         check(left._helper === null && left._timeouts.size === 0, 'disable stops the helper and timers');
         check(!popup.isOpen, 'closed');

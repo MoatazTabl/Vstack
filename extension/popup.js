@@ -16,7 +16,7 @@ const POINTER_GAP = 12;
 const POOL_SIZE = 10;
 const PREVIEW_CHARS = 400;
 const PREVIEW_LINES = 3;
-// shortcut: only the start of each item is searched, until the daemon searches everything (milestone 3)
+// Of each recent item. The daemon searches the rest.
 const SEARCH_CHARS = 10000;
 const PARKED_X = -10000;
 const KEYCODE_P = 33;  // evdev KEY_P + 8: the physical key, whatever the layout
@@ -144,10 +144,13 @@ export class Popup {
     /**
      * @param {History} history
      * @param {Function} onActivate called with the chosen item and whether to paste it as plain text
+     * @param {Function} onSearch called with the query, resolves to matches from the full history
      */
-    constructor(history, onActivate) {
+    constructor(history, onActivate, onSearch) {
         this._history = history;
         this._onActivate = onActivate;
+        this._onSearch = onSearch;
+        this._found = [];  // matches from the full history
         this._items = [];  // what is shown: the history, or the search matches
         this._top = 0;
         this._selected = 0;
@@ -188,7 +191,10 @@ export class Popup {
         this._header.add_child(this._title);
         this._header.add_child(this._entry);
         this._clear = new St.Button({label: 'Clear all', style_class: 'vstack-clear', can_focus: false});
-        this._clear.connect('clicked', () => this._history.clear());
+        this._clear.connect('clicked', () => {
+            this._found = this._found.filter(item => item.pinned);
+            this._history.clear();
+        });
         this._header.add_child(this._clear);
 
         this._empty = new St.Label({style_class: 'vstack-empty', x_align: Clutter.ActorAlign.CENTER});
@@ -269,6 +275,7 @@ export class Popup {
     _reset() {
         this._top = 0;
         this._selected = 0;
+        this._found = [];
         this._entry.text = '';
         this._entry.hide();
         this._title.show();
@@ -276,11 +283,18 @@ export class Popup {
     }
 
     _filter() {
-        const query = this._entry.text.toLowerCase();
-        this._items = query
-            ? this._history.items.filter(item => item.text.slice(0, SEARCH_CHARS).toLowerCase().includes(query))
-            : this._history.items;
-        this._empty.text = query ? 'No matches' : 'Nothing copied yet';
+        const terms = this._entry.text.toLowerCase().split(/\s+/).filter(term => term);
+        this._items = this._history.items;
+        if (terms.length) {
+            const matches = this._items.filter(item => {
+                const text = item.text.slice(0, SEARCH_CHARS).toLowerCase();
+                return terms.every(term => text.includes(term));
+            });
+            const known = new Map(this._items.map(item => [item.id, item]));
+            const more = this._found.map(item => known.get(item.id) ?? item).filter(item => !matches.includes(item));
+            this._items = [...matches, ...more];
+        }
+        this._empty.text = terms.length ? 'No matches' : 'Nothing copied yet';
     }
 
     _onSearchChanged() {
@@ -293,8 +307,18 @@ export class Popup {
         }
         this._top = 0;
         this._selected = 0;
+        this._found = [];
         this._filter();
         this._layout();
+        const query = this._entry.text;
+        if (!query.trim())
+            return;
+        this._onSearch(query).then(found => {
+            if (!this.isOpen || this._entry.text !== query)
+                return;
+            this._found = found;
+            this.refresh();
+        }).catch(() => {});  // the daemon is down: recent items only
     }
 
     get isOpen() {
@@ -342,7 +366,9 @@ export class Popup {
     }
 
     remove(index) {
-        this._history.remove(this._items[index]);
+        const item = this._items[index];
+        this._found = this._found.filter(other => other.id !== item.id);
+        this._history.remove(item);
     }
 
     togglePin(index) {

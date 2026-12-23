@@ -6,15 +6,18 @@ cd "$(dirname "$0")/../.."
 if [ $# -lt 2 ]; then
     out="${1:-$(mktemp -d)}"
     glib-compile-schemas --strict extension/schemas
+    PATH="$PATH:$HOME/.cargo/bin" cargo build -q --release --locked -p vstack-daemon
     failed=0
     "$0" "$out" corners & a=$!
     "$0" "$out" behaviour & b=$!
     "$0" "$out" scaled & c=$!
     "$0" "$out" clipboard & d=$!
+    "$0" "$out" daemon & e=$!
     wait $a || failed=1
     wait $b || failed=1
     wait $c || failed=1
     wait $d || failed=1
+    wait $e || failed=1
     "$0" "$out" latency || failed=1  # alone, so nothing else skews the timing
     echo "output: $out"
     exit $failed
@@ -36,6 +39,9 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 ln -s "/run/user/$(id -u)/systemd" "$XDG_RUNTIME_DIR/systemd"  # Ptyxis starts its shell through systemd
 ln -s "$PWD/extension" "$XDG_DATA_HOME/gnome-shell/extensions/vstack@moataztabl.github.io"
 ln -s "$PWD/tests/e2e" "$XDG_DATA_HOME/gnome-shell/extensions/vstack-e2e@local"
+dev/dbus-service.sh "$D/daemon"
+ln -s "$PWD/target/release/vstack-daemon" "$D/daemon"  # a test takes this link away to keep the daemon down
+export E2E_DAEMON="$D/daemon"
 dbus-run-session bash -c '
     gsettings set org.gnome.shell enabled-extensions "[\"vstack@moataztabl.github.io\", \"vstack-e2e@local\"]"
     gsettings set org.gnome.shell welcome-dialog-last-shown-version 999

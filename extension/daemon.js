@@ -1,0 +1,194 @@
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+import {MAX_ITEMS, isRich, makeItem} from './history.js';
+import {Queue, lasting} from './queue.js';
+
+const APP_ID = 'io.github.MoatazTabl.Vstack';
+const OBJECT_PATH = '/io/github/MoatazTabl/Vstack';
+const INTERFACE = 'io.github.MoatazTabl.Vstack1';
+const TIMEOUT_MS = 5000;
+const SEARCH_LIMIT = 50;
+
+Gio._promisify(Gio.DBusConnection.prototype, 'call');
+Gio._promisify(Gio.File.prototype, 'load_contents_async');
+Gio._promisify(Gio.File.prototype, 'make_directory_async');
+Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
+Gio._promisify(Gio.File.prototype, 'delete_async');
+
+// Outside the class on purpose: GNOME disables extensions while the screen is locked, and changes
+// the daemon hasn't seen yet must not get lost then.
+const waiting = [];
+let restored = null;
+let saved = false;
+
+const string = value => GLib.Variant.new_string(value.toWellFormed().replaceAll('\0', ''));
+const children = variant => Array.from({length: variant.n_children()}, (_, i) => variant.get_child_value(i));
+
+function packItem({id, text, pinned, formats}) {
+    const pairs = [...formats].map(([mime, bytes]) => GLib.Variant.new_tuple([
+        string(mime), GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), bytes, true)]));
+    return GLib.Variant.new_tuple([string(id), string(text), GLib.Variant.new_boolean(pinned),
+        GLib.Variant.new_array(new GLib.VariantType('(say)'), pairs)]);
+}
+
+function unpackItem(variant) {
+    const [id, text, pinned, formats] = children(variant);
+    const item = makeItem(text.unpack(), new Map(children(formats).map(pair => {
+        const [mime, bytes] = children(pair);
+        return [mime.unpack(), bytes.get_data_as_bytes()];
+    })));
+    return Object.assign(item, {id: id.unpack(), pinned: pinned.unpack()});
+}
+
+/** The full history, in another process. Nothing here blocks, and everything may fail. */
+export class Daemon {
+    /**
+     * @param {Function} onRecent called with the latest items when they were (re)loaded
+     * @param {Function} onPinned called with an item that turned out to be pinned already
+     */
+    constructor(onRecent, onPinned) {
+        this._onRecent = onRecent;
+        this._onPinned = onPinned;
+        this._queue = new Queue(waiting);
+        this._changes = 0;
+        this._cancellable = new Gio.Cancellable();
+        this._file = Gio.File.new_build_filenamev([GLib.get_user_state_dir(), 'vstack', 'pending.json']);
+        restored ??= this._restore();
+        this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, APP_ID, Gio.BusNameWatcherFlags.AUTO_START,
+            () => this._load(), null);
+    }
+
+    destroy() {
+        Gio.bus_unwatch_name(this._watchId);
+        this._cancellable.cancel();
+    }
+
+    /** Pass on a change. It waits if the daemon is down. */
+    push(op) {
+        this._changes++;
+        this._queue.push(op);
+        if (op.type === 'clear')
+            this._load();  // older pinned items move up
+        else
+            this._flush().catch(() => {});
+    }
+
+    async get(id) {
+        const [item] = children((await this._call('Get', [string(id)])).get_child_value(0));
+        return item ? unpackItem(item) : null;
+    }
+
+    /** Matches from the full history, without their contents. */
+    async search(query) {
+        await this._flush();
+        const reply = await this._call('Search', [string(query), GLib.Variant.new_uint32(SEARCH_LIMIT)]);
+        return reply.recursiveUnpack()[0].map(([id, text, pinned, mimes]) =>
+            ({id, kind: 'text', text, pinned, rich: isRich(mimes)}));
+    }
+
+    async _load() {
+        try {
+            let items, changes;
+            do {
+                changes = this._changes;
+                await this._flush();
+                items = [];
+                for (let page = null; page?.length !== 0 && items.length < MAX_ITEMS;) {
+                    const reply = await this._call('Recent', [
+                        GLib.Variant.new_uint32(items.length), GLib.Variant.new_uint32(MAX_ITEMS - items.length)]);
+                    page = children(reply.get_child_value(0)).map(unpackItem);
+                    items.push(...page);
+                }
+            } while (changes !== this._changes);
+            this._onRecent(items);
+        } catch (error) {
+            this._warn(error);
+        }
+    }
+
+    async _flush() {
+        await restored;
+        try {
+            await this._queue.flush(op => this._send(op));
+        } catch (error) {
+            this._warn(error);
+            if (!this._cancellable.is_cancelled())
+                await this._save();
+            throw error;
+        }
+        if (saved)
+            await this._save();
+    }
+
+    async _send(op) {
+        const id = string(op.id ?? '');
+        switch (op.type) {
+        case 'add': {
+            const [pinned] = (await this._call('Add', children(packItem(op.item)))).deepUnpack();
+            if (pinned && !op.item.pinned && !waiting.some(other => other.type === 'pin' && other.id === op.id))
+                this._onPinned(op.item);
+            break;
+        }
+        case 'touch':
+            await this._call('Touch', [id]);
+            break;
+        case 'remove':
+            await this._call('Remove', [id]);
+            break;
+        case 'pin':
+            await this._call('SetPinned', [id, GLib.Variant.new_boolean(op.pinned)]);
+            break;
+        case 'clear':
+            await this._call('Clear', []);
+            break;
+        }
+    }
+
+    _call(method, args) {
+        return Gio.DBus.session.call(APP_ID, OBJECT_PATH, INTERFACE, method, GLib.Variant.new_tuple(args),
+            null, Gio.DBusCallFlags.NONE, TIMEOUT_MS, this._cancellable);
+    }
+
+    /** Once per state, not per copy. */
+    _warn(error) {
+        if (this._cancellable.is_cancelled() || this._warned === error.message)
+            return;
+        this._warned = error.message;
+        console.warn(`Vstack: the history service can't be reached: ${error.message}`);
+    }
+
+    // Waiting removals, on disk
+
+    async _restore() {
+        try {
+            const [contents] = await this._file.load_contents_async(null);
+            waiting.unshift(...JSON.parse(new TextDecoder().decode(contents)).filter(lasting));
+            saved = true;
+        } catch (error) {
+            if (!error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+                console.warn(`Vstack: could not read ${this._file.get_path()}: ${error.message}`);
+        }
+    }
+
+    _save() {
+        this._saving = (this._saving ?? Promise.resolve()).then(() => this._write()).catch(error =>
+            console.warn(`Vstack: could not save waiting changes: ${error.message}`));
+        return this._saving;
+    }
+
+    async _write() {
+        const ops = waiting.filter(lasting);
+        if (!ops.length) {
+            if (saved)
+                await this._file.delete_async(GLib.PRIORITY_DEFAULT, null);
+            saved = false;
+            return;
+        }
+        const folder = this._file.get_parent();
+        await folder.make_directory_async(GLib.PRIORITY_DEFAULT, null).catch(() => {});  // usually exists
+        await this._file.replace_contents_bytes_async(new GLib.Bytes(new TextEncoder().encode(JSON.stringify(ops))),
+            null, false, Gio.FileCreateFlags.PRIVATE, null);
+        saved = true;
+    }
+}

@@ -11,7 +11,11 @@ const item = (text, html) => {
     return makeItem(text, new Map(html ? [[TEXT, bytes(text)], [HTML, bytes(html)]] : [[TEXT, bytes(text)]]));
 };
 let changes = 0;
-const history = new History(() => changes++);
+let last;
+const history = new History(op => {
+    changes++;
+    last = op;
+});
 const order = () => history.items.map(({text}) => text).join();
 
 ['a', 'b', 'c', 'a'].forEach(text => history.add(item(text)));
@@ -34,6 +38,13 @@ history.remove(history.items[1]);
 check(history.items.length === 199, 'remove');
 history.clear();
 check(order() === 'b' && changes > 300, 'clear keeps pinned');
+
+const before = history.items[0];
+const other = item('other');
+history.load([other, {...item('b'), id: before.id, pinned: false}]);
+check(history.items[1] === before && !before.pinned && last === null, 'load keeps known items and takes their pin');
+history.add(item('other'));
+check(last.type === 'add' && last.id === other.id, 'a repeated copy keeps its id');
 
 check(htmlToText('<style>x{}</style><p>a &lt;b&gt;&#39;</p><div>  c<br>d&#x41;</div>') === "a <b>'\n  c\ndA", 'html to text');
 check(htmlToText('&#99999999;') === '&#99999999;', 'bad entity is left alone');
