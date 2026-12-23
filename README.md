@@ -32,11 +32,11 @@ makepkg -si
 Log out and back in, then press Meta+Shift+V. You can change the shortcut in System Settings.
 
 - **Works:** everything in the table of keys below, "Clear all", several screens, scaling, light and dark, Arabic and English keyboards.
-- **Differences from GNOME:** changes made while the daemon is down are saved once it is back, but they are lost if you log out before that. Copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
+- **Differences from GNOME:** copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
 - **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
 
-KDE's own clipboard history (Meta+V) keeps working next to it.
+KDE's own clipboard history (Meta+V) keeps working next to it, and keeps its own list. Removing a copy in Vstack doesn't remove it there. KDE also puts its latest copy back on the clipboard at login. Vstack doesn't save that again. Your own first copy can be mistaken for it in the 15 seconds after login; copy it again if it is missing.
 
 ## Install on CachyOS or Arch Linux: GNOME
 
