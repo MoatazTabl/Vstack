@@ -3,7 +3,7 @@
 pkgname=vstack-kde
 pkgver=0.1.0.r$(git -C "$startdir" rev-list --count HEAD)
 pkgrel=1
-pkgdesc='Clipboard history beside the mouse pointer, for KDE Plasma (prototype)'
+pkgdesc='Clipboard history beside the mouse pointer, for KDE Plasma'
 arch=(x86_64 aarch64)
 url='https://github.com/MoatazTabl/Vstack'
 depends=(fontconfig gcc-libs glibc kglobalacceld 'kwin>=6.4' libxkbcommon)

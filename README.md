@@ -1,6 +1,6 @@
 # Vstack
 
-Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with a first prototype for KDE Plasma.
+Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with an early version for KDE Plasma.
 
 **Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
 
@@ -13,12 +13,12 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | First: fixes from the review. Second: pause, excluded apps and history limits. A: better search, undo and pasting in order. B: images, files and full view | Next |
 | 5 | Settings, top bar icon, start at login, `.deb` installer | Planned |
-| 6 | KDE, Windows and macOS | KDE prototype works |
+| 6 | KDE, Windows and macOS | KDE works, early version |
 | 7 | Search text inside screenshots | Planned |
 
 Details are in the [roadmap](ROADMAP.md).
 
-## Install on CachyOS or Arch Linux: KDE Plasma (prototype)
+## Install on CachyOS or Arch Linux: KDE Plasma (early version)
 
 CachyOS installs KDE Plasma unless you chose another desktop. You need Plasma 6.4 or newer on Wayland: `echo $XDG_SESSION_TYPE` must say `wayland`.
 
@@ -31,8 +31,8 @@ makepkg -si
 
 Log out and back in, then press Meta+Shift+V. You can change the shortcut in System Settings.
 
-- **Works:** copying and pasting text with or without formatting, the keys below except search, pin and remove, several screens, scaling, light and dark, Arabic and English keyboards.
-- **Doesn't work yet:** search, pinning, removing, clearing, and notices. A copy made while the daemon is down isn't saved.
+- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, light and dark, Arabic and English keyboards.
+- **Differences from GNOME:** changes made while the daemon is down are saved once it is back, but they are lost if you log out before that. Copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
 - **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
 

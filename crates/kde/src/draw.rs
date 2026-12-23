@@ -1,4 +1,4 @@
-//! Draws the popup into memory. Sizes are logical pixels, times the scale of the screen.
+//! Draws the popup into memory, and knows what is where. Sizes are logical pixels, times the scale of the screen.
 
 use std::fs;
 
@@ -6,7 +6,9 @@ use cosmic_text::{
     Attrs, Buffer, Color, Ellipsize, EllipsizeHeightLimit, Family, FontSystem, Metrics, Shaping, SwashCache,
     Weight, Wrap,
 };
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Rect, Stroke, Transform};
+use tiny_skia::{
+    FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Rect, Stroke, Transform,
+};
 use vstack_ipc::Item;
 
 pub const WIDTH: i32 = 360;
@@ -15,6 +17,10 @@ const PADDING: i32 = 8;
 const HEADER: i32 = 32;
 const CARD: i32 = 60;
 const GAP: i32 = 6;
+/// Width of the "Clear all" button.
+const CLEAR: i32 = 76;
+/// Pin and delete, above each other at the right edge of a card.
+const ACTION: i32 = 24;
 const FONT: f32 = 14.0;
 const LINE: f32 = 20.0;
 /// More than two lines can show.
@@ -28,6 +34,9 @@ struct Theme {
     card: u32,
     selected: u32,
     ring: u32,
+    hover: u32,
+    field: u32,
+    field_edge: u32,
 }
 
 const DARK: Theme = Theme {
@@ -38,6 +47,9 @@ const DARK: Theme = Theme {
     card: 0x2d2d2d,
     selected: 0x383838,
     ring: 0xffc247,
+    hover: 0x4f4f4f,
+    field: 0x2d2d2d,
+    field_edge: 0x9a9a9a,
 };
 const LIGHT: Theme = Theme {
     panel: 0xf3f3f3,
@@ -47,6 +59,9 @@ const LIGHT: Theme = Theme {
     card: 0xffffff,
     selected: 0xeceef6,
     ring: 0x1d2b64,
+    hover: 0xd4d4d4,
+    field: 0xffffff,
+    field_edge: 0x6a6a6a,
 };
 
 /// Whether KDE's window colour is dark. Breeze, its default, is light.
@@ -68,11 +83,58 @@ pub fn height(items: usize) -> i32 {
     PADDING + HEADER + cards * CARD + (cards - 1) * GAP + PADDING
 }
 
-/// Which visible card is at this height, counted from the top one.
-pub fn card_at(y: f64) -> Option<usize> {
-    let y = y as i32 - PADDING - HEADER;
-    (y >= 0 && y % (CARD + GAP) < CARD).then_some((y / (CARD + GAP)) as usize)
+/// What the mouse can be on. Cards count from the first visible one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    Card(usize),
+    Pin(usize),
+    Delete(usize),
+    Clear,
 }
+
+pub fn target((x, y): (f64, f64)) -> Option<Target> {
+    let (x, y) = (x as i32, y as i32);
+    if (PADDING..PADDING + ACTION).contains(&y) {
+        return (WIDTH - PADDING - CLEAR..WIDTH - PADDING).contains(&x).then_some(Target::Clear);
+    }
+    let y = y - PADDING - HEADER;
+    if y < 0 || !(PADDING..WIDTH - PADDING).contains(&x) || y % (CARD + GAP) >= CARD {
+        return None;
+    }
+    let (row, y) = ((y / (CARD + GAP)) as usize, y % (CARD + GAP));
+    if x < ACTIONS_X {
+        return Some(Target::Card(row));
+    }
+    Some(if y < CARD / 2 { Target::Pin(row) } else { Target::Delete(row) })
+}
+
+const ACTIONS_X: i32 = WIDTH - PADDING - 6 - ACTION;
+
+/// What to draw.
+pub struct View<'a> {
+    /// The visible ones.
+    pub items: Vec<&'a Item>,
+    /// Among the visible ones.
+    pub selected: usize,
+    pub query: &'a str,
+    pub clearable: bool,
+    pub hover: Option<Target>,
+}
+
+type Lines = &'static [&'static [(f32, f32)]];
+
+// On a grid of 16 by 16.
+const PIN: Lines = &[
+    &[(5.0, 2.0), (11.0, 2.0)],
+    &[(6.0, 2.0), (6.0, 7.0), (4.0, 10.0), (12.0, 10.0), (10.0, 7.0), (10.0, 2.0)],
+    &[(8.0, 10.0), (8.0, 14.0)],
+];
+const BIN: Lines = &[
+    &[(3.0, 4.0), (13.0, 4.0)],
+    &[(6.0, 4.0), (6.0, 2.0), (10.0, 2.0), (10.0, 4.0)],
+    &[(4.5, 4.0), (5.0, 14.0), (11.0, 14.0), (11.5, 4.0)],
+    &[(8.0, 7.0), (8.0, 11.0)],
+];
 
 pub struct Painter {
     fonts: FontSystem,
@@ -84,35 +146,88 @@ impl Painter {
         Self { fonts: FontSystem::new(), glyphs: SwashCache::new() }
     }
 
-    pub fn paint(&mut self, items: &[Item], top: usize, selected: usize, scale: f32) -> Option<Pixmap> {
+    pub fn paint(&mut self, view: &View, scale: f32) -> Option<Pixmap> {
         let theme = if is_dark() { DARK } else { LIGHT };
-        let height = height(items.len());
+        let height = height(view.items.len());
         let size = |logical: i32| (logical as f32 * scale).round() as u32;
         let mut canvas = Pixmap::new(size(WIDTH), size(height))?;
         let whole = (0.0, 0.0, WIDTH as f32, height as f32);
         rounded(&mut canvas, whole, 8.0, theme.panel, Some((theme.edge, 1.0)), scale);
-        let title = (PADDING as f32 + 12.0, PADDING as f32 + 4.0, 200.0);
-        self.text(&mut canvas, "Clipboard", title, 1, Weight::BOLD, theme.text, scale);
-        if items.is_empty() {
+        self.header(&mut canvas, view, &theme, scale);
+        if view.items.is_empty() {
+            let text = if view.query.is_empty() { "Nothing copied yet" } else { "No matches" };
             let place = (PADDING as f32 + 12.0, (PADDING + HEADER + 20) as f32, WIDTH as f32 - 40.0);
-            self.text(&mut canvas, "Nothing copied yet", place, 1, Weight::NORMAL, theme.muted, scale);
+            self.text(&mut canvas, text, place, 1, Weight::NORMAL, theme.muted, scale);
         }
-        for (row, item) in items.iter().skip(top).take(VISIBLE).enumerate() {
+        for (row, item) in view.items.iter().enumerate() {
             let y = (PADDING + HEADER + row as i32 * (CARD + GAP)) as f32;
             let card = (PADDING as f32, y, (WIDTH - 2 * PADDING) as f32, CARD as f32);
-            let chosen = top + row == selected;
+            let chosen = row == view.selected;
             let (color, ring) =
                 if chosen { (theme.selected, Some((theme.ring, 2.0))) } else { (theme.card, None) };
             rounded(&mut canvas, card, 6.0, color, ring, scale);
             let words = item.text.split_whitespace().flat_map(|word| [word, " "]);
             let preview: String = words.flat_map(str::chars).take(PREVIEW_CHARS).collect();
-            let place = (card.0 + 12.0, y, card.2 - 24.0);
+            let place = (card.0 + 12.0, y, ACTIONS_X as f32 - card.0 - 18.0);
             self.text(&mut canvas, preview.trim_end(), place, 2, Weight::NORMAL, theme.text, scale);
+
+            let mut action = |target, icon, y: f32, color| {
+                let place = (ACTIONS_X as f32, y);
+                if view.hover == Some(target) {
+                    let area = (place.0, place.1, ACTION as f32, ACTION as f32);
+                    rounded(&mut canvas, area, 4.0, theme.hover, None, scale);
+                }
+                draw_icon(&mut canvas, icon, place, color, scale);
+            };
+            if chosen || item.pinned {
+                action(Target::Pin(row), PIN, y + 5.0, if item.pinned { theme.ring } else { theme.muted });
+            }
+            if chosen {
+                action(Target::Delete(row), BIN, y + 31.0, theme.muted);
+            }
         }
         Some(canvas)
     }
 
-    /// Up to `lines` lines. With two, they are centred in a card.
+    /// The title, or what was typed, and the button.
+    fn header(&mut self, canvas: &mut Pixmap, view: &View, theme: &Theme, scale: f32) {
+        let (left, top) = (PADDING as f32, PADDING as f32);
+        let clear = (WIDTH - PADDING - CLEAR) as f32;
+        if view.query.is_empty() {
+            self.text(
+                canvas,
+                "Clipboard",
+                (left + 12.0, top + 2.0, 200.0),
+                1,
+                Weight::BOLD,
+                theme.text,
+                scale,
+            );
+        } else {
+            let field = (left, top - 1.0, clear - left - 8.0, 26.0);
+            rounded(canvas, field, 4.0, theme.field, Some((theme.field_edge, 1.0)), scale);
+            let place = (left + 12.0, top + 2.0, field.2 - 24.0);
+            let end = self.text(canvas, view.query, place, 0, Weight::NORMAL, theme.text, scale);
+            rounded(canvas, (end, top + 3.0, 1.5, 18.0), 0.0, theme.text, None, scale);
+        }
+        if view.clearable {
+            if view.hover == Some(Target::Clear) {
+                rounded(canvas, (clear, top, CLEAR as f32, ACTION as f32), 4.0, theme.hover, None, scale);
+            }
+            self.text(
+                canvas,
+                "Clear all",
+                (clear + 9.0, top + 2.0, 66.0),
+                1,
+                Weight::NORMAL,
+                theme.text,
+                scale,
+            );
+        }
+    }
+
+    /// Up to `lines` lines. Two are centred in a card. With 0 it is one line that keeps its end instead
+    /// of its start. Returns where the text ends: at its left if it is Arabic.
     #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
@@ -123,29 +238,69 @@ impl Painter {
         weight: Weight,
         color: u32,
         scale: f32,
-    ) {
+    ) -> f32 {
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(FONT * scale, LINE * scale));
         buffer.set_wrap(Wrap::WordOrGlyph);
-        buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(lines)));
+        buffer.set_ellipsize(match lines {
+            0 => Ellipsize::Start(EllipsizeHeightLimit::Lines(1)),
+            _ => Ellipsize::End(EllipsizeHeightLimit::Lines(lines)),
+        });
         buffer.set_size(Some(width * scale), None);
         let attrs = Attrs::new().family(Family::SansSerif).weight(weight);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.fonts, false);
         let used = buffer.layout_runs().count().max(1) as f32;
+        let end = buffer.layout_runs().next().map_or(0.0, |run| {
+            let edges = run.glyphs.iter().map(|glyph| if run.rtl { glyph.x } else { glyph.x + glyph.w });
+            if run.rtl { edges.fold(width * scale, f32::min) } else { edges.fold(0.0, f32::max) }
+        });
         let offset = if lines == 2 { (CARD as f32 - used * LINE) / 2.0 } else { 0.0 };
         let (left, top) = ((x * scale).round() as i32, ((y + offset) * scale).round() as i32);
         let (columns, rows) = (canvas.width() as i32, canvas.height() as i32);
         let pixels = canvas.pixels_mut();
         let color = Color::rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);
-        buffer.draw(&mut self.fonts, &mut self.glyphs, color, |x, y, w, h, color| {
-            for y in (top + y).max(0)..(top + y + h as i32).min(rows) {
-                for x in (left + x).max(0)..(left + x + w as i32).min(columns) {
-                    let pixel = &mut pixels[(y * columns + x) as usize];
-                    *pixel = blend(*pixel, color);
-                }
+        for run in buffer.layout_runs() {
+            // The space where a line was broken is at the start of the next one.
+            let space = run.glyphs.iter().find(|glyph| {
+                let at_start =
+                    if run.rtl { glyph.x + glyph.w >= width * scale - 0.5 } else { glyph.x <= 0.0 };
+                at_start && run.text[glyph.start..glyph.end].trim().is_empty()
+            });
+            let space = space.map_or(0.0, |glyph| if run.rtl { glyph.w } else { -glyph.w });
+            for glyph in run.glyphs {
+                let glyph = glyph.physical((left as f32 + space, top as f32 + run.line_y), 1.0);
+                self.glyphs.with_pixels(&mut self.fonts, glyph.cache_key, color, |x, y, color| {
+                    let (x, y) = (glyph.x + x, glyph.y + y);
+                    if (0..columns).contains(&x) && (0..rows).contains(&y) {
+                        let pixel = &mut pixels[(y * columns + x) as usize];
+                        *pixel = blend(*pixel, color);
+                    }
+                });
             }
-        });
+        }
+        x + end / scale
     }
+}
+
+fn draw_icon(canvas: &mut Pixmap, icon: Lines, (x, y): (f32, f32), color: u32, scale: f32) {
+    let mut path = PathBuilder::new();
+    for line in icon {
+        path.move_to(line[0].0, line[0].1);
+        line[1..].iter().for_each(|&(x, y)| path.line_to(x, y));
+    }
+    let Some(path) = path.finish() else { return };
+    let pen =
+        Stroke { width: 1.3, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+    // 14 of the 24 pixels, in the middle.
+    let place = Transform::from_scale(scale * 14.0 / 16.0, scale * 14.0 / 16.0);
+    let place = place.post_translate((x + 5.0) * scale, (y + 5.0) * scale);
+    canvas.stroke_path(&path, &solid(color), &pen, place, None);
+}
+
+fn solid(color: u32) -> Paint<'static> {
+    let mut paint = Paint { anti_alias: true, ..Paint::default() };
+    paint.set_color_rgba8((color >> 16) as u8, (color >> 8) as u8, color as u8, 255);
+    paint
 }
 
 fn blend(under: PremultipliedColorU8, over: Color) -> PremultipliedColorU8 {
@@ -172,11 +327,6 @@ fn rounded(
     line: Option<(u32, f32)>,
     scale: f32,
 ) {
-    let paint = |color: u32| {
-        let mut paint = Paint { anti_alias: true, ..Paint::default() };
-        paint.set_color_rgba8((color >> 16) as u8, (color >> 8) as u8, color as u8, 255);
-        paint
-    };
     let inset = line.map_or(0.0, |(_, width)| width / 2.0);
     let Some(rect) = Rect::from_xywh(x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset) else { return };
     let r = radius - inset;
@@ -195,8 +345,25 @@ fn rounded(
     path.close();
     let Some(path) = path.finish() else { return };
     let scale = Transform::from_scale(scale, scale);
-    canvas.fill_path(&path, &paint(color), FillRule::Winding, scale, None);
+    canvas.fill_path(&path, &solid(color), FillRule::Winding, scale, None);
     if let Some((color, width)) = line {
-        canvas.stroke_path(&path, &paint(color), &Stroke { width, ..Stroke::default() }, scale, None);
+        canvas.stroke_path(&path, &solid(color), &Stroke { width, ..Stroke::default() }, scale, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mouse_finds_cards_and_buttons() {
+        assert_eq!(target((50.0, 20.0)), None);
+        assert_eq!(target((300.0, 20.0)), Some(Target::Clear));
+        assert_eq!(target((50.0, 41.0)), Some(Target::Card(0)));
+        assert_eq!(target((50.0, 102.0)), None, "between two cards");
+        assert_eq!(target((50.0, 107.0)), Some(Target::Card(1)));
+        assert_eq!(target((330.0, 110.0)), Some(Target::Pin(1)));
+        assert_eq!(target((330.0, 160.0)), Some(Target::Delete(1)));
+        assert_eq!(target((357.0, 110.0)), None);
     }
 }
