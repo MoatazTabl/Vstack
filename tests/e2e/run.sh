@@ -34,10 +34,10 @@ export XDG_CONFIG_HOME="$D/config" XDG_DATA_HOME="$D/data" XDG_CACHE_HOME="$D/ca
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/gnome-shell/extensions" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 ln -s "/run/user/$(id -u)/systemd" "$XDG_RUNTIME_DIR/systemd"  # Ptyxis starts its shell through systemd
-ln -s "$PWD/extension" "$XDG_DATA_HOME/gnome-shell/extensions/vstack@local"
+ln -s "$PWD/extension" "$XDG_DATA_HOME/gnome-shell/extensions/vstack@moataztabl.github.io"
 ln -s "$PWD/tests/e2e" "$XDG_DATA_HOME/gnome-shell/extensions/vstack-e2e@local"
 dbus-run-session bash -c '
-    gsettings set org.gnome.shell enabled-extensions "[\"vstack@local\", \"vstack-e2e@local\"]"
+    gsettings set org.gnome.shell enabled-extensions "[\"vstack@moataztabl.github.io\", \"vstack-e2e@local\"]"
     gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
     gsettings set org.gnome.Terminal.Legacy.Settings always-check-default-terminal false || true
     if [ "$E2E_PART" != corners ]; then  # corners keeps the defaults of a fresh account

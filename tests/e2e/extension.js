@@ -70,7 +70,7 @@ export default class E2E extends Extension {
         Main.overview.hide();
         await sleep(1000);
 
-        const vstack = Main.extensionManager.lookup('vstack@local').stateObj;
+        const vstack = Main.extensionManager.lookup('vstack@moataztabl.github.io').stateObj;
         const popup = vstack._popup;
         const show = items => {
             vstack._history.items = items;
@@ -251,7 +251,7 @@ export default class E2E extends Extension {
         await this._shot('empty', monitor);
         await this._press(ESC);
 
-        Main.extensionManager.disableExtension('vstack@local');
+        Main.extensionManager.disableExtension('vstack@moataztabl.github.io');
         await sleep(300);
         check(!Main.uiGroup.get_children().some(c => c.style_class?.includes('vstack')), 'disable cleans up');
     }
@@ -386,7 +386,7 @@ export default class E2E extends Extension {
         check(history.items.length === count && history.items[0].rich, 'closing the app adds nothing');
 
         const left = vstack._clipboard;
-        Main.extensionManager.disableExtension('vstack@local');
+        Main.extensionManager.disableExtension('vstack@moataztabl.github.io');
         await sleep(300);
         check(left._helper === null && left._timeouts.size === 0, 'disable stops the helper and timers');
         check(!popup.isOpen, 'closed');
