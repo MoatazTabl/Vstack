@@ -11,7 +11,7 @@ Clipboard history in a compact popup beside the mouse pointer. Built first for G
 | 1 | Popup beside the mouse, with sample cards | Done |
 | 2 | Real copy and paste, with or without formatting | Done |
 | 3 | Stored history, full search, automatic checks | Done |
-| 4 | A: better search and undo. B: images, files, full view and history limits | Next |
+| 4 | First: fixes from the review. A: better search and undo. B: images, files, full view and history limits | Next |
 | 5 | Settings, top bar icon, start at login, `.deb` installer | Planned |
 | 6 | Plan for KDE, Windows and macOS | Planned |
 | 7 | Search text inside screenshots | Planned |

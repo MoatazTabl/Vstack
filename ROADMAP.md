@@ -1,6 +1,25 @@
 # Roadmap
 
-What is left to build. Milestones 1 to 3 are done; the [README](README.md) describes what works today. Work stops for review after each milestone, and between the two parts of milestone 4.
+What is left to build. Milestones 1 to 3 are done; the [README](README.md) describes what works today. Work stops for review after each milestone, and between the parts of milestone 4.
+
+## Milestone 4, first: fixes from the review
+
+Found by trying everyday cases after milestone 3.
+
+**Bugs**
+- Pinned copies older than the latest 200 disappear from the list after a screen lock or login. They are still stored, and search finds them. They must always be listed.
+- If the history file is damaged, the daemon stops and nobody is told. Show a notice, keep the damaged file, and keep saving new copies.
+- Clearing is slow with large texts: eight texts of 100 KB took 1.7 s, and the extension waits 5 s at most. Clearing a big history must not time out, and the file must shrink afterwards.
+
+**Popup**
+- Only 5 one-line copies fit at once, because the icons are stacked. Put them side by side, so about 8 fit.
+- Skip blank lines in the preview, and label copies that contain only spaces. Pasting stays exact.
+- Add a small search icon to the header, so people know they can type to search.
+- Home, End, Page Up and Page Down move through the list.
+- The search box keeps its height when typing Arabic.
+
+**Checks**
+- Run the extension's JavaScript unit tests on GitHub too.
 
 ## Milestone 4, part A: better search and undo
 
@@ -42,7 +61,11 @@ What is left to build. Milestones 1 to 3 are done; the [README](README.md) descr
 
 **Limits**
 - 50 MB per copy. In total: 10,000 copies, 30 days and 1 GB.
+- The 1 GB counts the real size on disk. With the search index, 100 KB texts took 5.6 times their own size in a small test.
 - The oldest unpinned copies are removed first. Pinned ones never expire.
+
+**Less memory**
+- The daemon takes over formatted pasting from the separate helper process, which uses about 21 MB.
 
 ## Milestone 5: ready for daily use
 
