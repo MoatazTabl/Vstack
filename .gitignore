@@ -5,3 +5,6 @@ gschemas.compiled
 /packaging/arch/*
 !/packaging/arch/PKGBUILD
 !/packaging/arch/vstack.install
+/packaging/arch-kde/*
+!/packaging/arch-kde/PKGBUILD
+!/packaging/arch-kde/vstack-kde.install

@@ -109,9 +109,19 @@ Found by trying everyday cases after milestone 3.
 - Test with a screen reader.
 - The first open after start sometimes takes more than 16 ms. Measure it in a real session and fix it if it happens there.
 
-## Milestone 6: other systems (plan only)
+## Milestone 6: other systems
 
 KDE, then Windows, then macOS. They reuse the Rust core and get their own popup, shortcut, copy detection and paste.
+
+**KDE Plasma:** the prototype in `crates/kde` works on Wayland. All of it is Rust. Next, in this order:
+
+- Search, pin, remove and clear.
+- Keep changes while the daemon is down, and show the notices, like the GNOME version.
+- Copies that carry only HTML.
+- The shortcut in keyboard layouts where Shift+V gives neither V nor {, which is what Arabic gives.
+- Icons, and following KDE's accent color and font.
+
+Windows and macOS are only a plan so far.
 
 ## Milestone 7: search text inside screenshots
 

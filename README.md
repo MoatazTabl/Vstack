@@ -1,6 +1,6 @@
 # Vstack
 
-Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland.
+Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with a first prototype for KDE Plasma.
 
 **Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
 
@@ -13,14 +13,34 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | First: fixes from the review. Second: pause, excluded apps and history limits. A: better search, undo and pasting in order. B: images, files and full view | Next |
 | 5 | Settings, top bar icon, start at login, `.deb` installer | Planned |
-| 6 | Plan for KDE, Windows and macOS | Planned |
+| 6 | KDE, Windows and macOS | KDE prototype works |
 | 7 | Search text inside screenshots | Planned |
 
 Details are in the [roadmap](ROADMAP.md).
 
-## Install on CachyOS or Arch Linux
+## Install on CachyOS or Arch Linux: KDE Plasma (prototype)
 
-You need the GNOME desktop. CachyOS installs KDE Plasma unless you chose GNOME, and Vstack doesn't work there yet. Check with `gnome-shell --version`.
+CachyOS installs KDE Plasma unless you chose another desktop. You need Plasma 6.4 or newer on Wayland: `echo $XDG_SESSION_TYPE` must say `wayland`.
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/MoatazTabl/Vstack.git
+cd Vstack/packaging/arch-kde
+makepkg -si
+```
+
+Log out and back in, then press Meta+Shift+V. You can change the shortcut in System Settings.
+
+- **Works:** copying and pasting text with or without formatting, the keys below except search, pin and remove, several screens, scaling, light and dark, Arabic and English keyboards.
+- **Doesn't work yet:** search, pinning, removing, clearing, and notices. A copy made while the daemon is down isn't saved.
+- **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
+- **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
+
+KDE's own clipboard history (Meta+V) keeps working next to it.
+
+## Install on CachyOS or Arch Linux: GNOME
+
+Check that you use GNOME with `gnome-shell --version`.
 
 ```sh
 sudo pacman -S --needed base-devel git
@@ -67,6 +87,7 @@ Press Super+Shift+V inside that window.
 
 - **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
+- **KDE version** (`crates/kde`): does the extension's job on KDE Plasma, in Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
 Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it looks for similar words, so small typos still find something.

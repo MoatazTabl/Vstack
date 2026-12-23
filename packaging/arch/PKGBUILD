@@ -7,6 +7,7 @@ arch=(x86_64 aarch64)
 url='https://github.com/MoatazTabl/Vstack'
 depends=(gcc-libs glibc 'gnome-shell>=1:50' 'gnome-shell<1:52' gjs gtk4 xorg-xwayland)
 makedepends=(git rust)
+conflicts=(vstack-kde)
 install=vstack.install
 options=(!lto !debug)  # the bundled SQLite doesn't link with makepkg's LTO flags
 
@@ -25,7 +26,7 @@ build() {
 
 check() {
     cd "$_root"
-    cargo test --frozen --release --target-dir "$srcdir/target" --workspace
+    cargo test --frozen --release --target-dir "$srcdir/target" -p vstack-core -p vstack-daemon
 }
 
 package() {
