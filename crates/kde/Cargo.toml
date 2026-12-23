@@ -1,0 +1,14 @@
+[package]
+name = "vstack-kde"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vstack-ipc = { path = "../ipc" }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
+futures-util = { version = "0.3", default-features = false }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+zbus = { version = "6.8", default-features = false, features = ["service", "proxy", "default-rt"] }

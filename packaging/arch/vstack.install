@@ -1,0 +1,10 @@
+post_install() {
+    cat <<'EOF'
+Log out and back in, then turn Vstack on:
+    gnome-extensions enable vstack@moataztabl.github.io
+EOF
+}
+
+post_upgrade() {
+    echo 'Log out and back in to use the new version of Vstack.'
+}
