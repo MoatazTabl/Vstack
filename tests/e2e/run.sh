@@ -1,0 +1,58 @@
+#!/bin/bash
+# Drive Vstack in headless GNOME Shells with throwaway settings. Usage: run.sh [output folder]
+set -eu
+cd "$(dirname "$0")/../.."
+
+if [ $# -lt 2 ]; then
+    out="${1:-$(mktemp -d)}"
+    glib-compile-schemas --strict extension/schemas
+    failed=0
+    "$0" "$out" corners & a=$!
+    "$0" "$out" behaviour & b=$!
+    "$0" "$out" scaled & c=$!
+    wait $a || failed=1
+    wait $b || failed=1
+    wait $c || failed=1
+    "$0" "$out" latency || failed=1  # alone, so nothing else skews the timing
+    echo "output: $out"
+    exit $failed
+fi
+
+export E2E_PART="$2" E2E_OUT="$1/$2"
+mkdir -p "$E2E_OUT"
+rm -f "$E2E_OUT/done"
+D=$(mktemp -d)
+cleanup() {
+    fusermount3 -qu "$D/run/doc" 2>/dev/null || true
+    rm -rf --one-file-system "$D"
+}
+trap cleanup EXIT
+export XDG_CONFIG_HOME="$D/config" XDG_DATA_HOME="$D/data" XDG_CACHE_HOME="$D/cache" XDG_STATE_HOME="$D/state" XDG_RUNTIME_DIR="$D/run"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/gnome-shell/extensions" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+ln -s "$PWD/extension" "$XDG_DATA_HOME/gnome-shell/extensions/vstack@local"
+ln -s "$PWD/tests/e2e" "$XDG_DATA_HOME/gnome-shell/extensions/vstack-e2e@local"
+dbus-run-session bash -c '
+    gsettings set org.gnome.shell enabled-extensions "[\"vstack@local\", \"vstack-e2e@local\"]"
+    gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
+    gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+    gsettings set org.gnome.desktop.interface font-name "Ubuntu Sans 11"
+    gnome-shell --headless --wayland --no-x11 --virtual-monitor 1920x1080 --virtual-monitor 1920x1080 &
+    pid=$!
+    if [ "$E2E_PART" = scaled ]; then
+        for _ in $(seq 20); do
+            gdctl set --layout-mode logical \
+                --logical-monitor --primary --monitor Meta-0 --scale 1.5 \
+                --logical-monitor --monitor Meta-1 --right-of Meta-0 && break
+            sleep 0.2
+        done
+    fi
+    for _ in $(seq 200); do
+        [ -e "$E2E_OUT/done" ] && break
+        kill -0 $pid 2>/dev/null || break
+        sleep 0.2
+    done
+    kill $pid 2>/dev/null; wait $pid || true
+' > "$E2E_OUT/log.txt" 2>&1 || true
+grep -E "E2E|[Vv]stack.*(rror|arning)|JS ERROR" "$E2E_OUT/log.txt" | sed "s/^/[$E2E_PART] /" || true
+grep -q ^PASS "$E2E_OUT/done"
