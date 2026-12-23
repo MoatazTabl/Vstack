@@ -529,14 +529,19 @@ export class Popup {
     }
 
     _startSearch(event, state) {
-        const typing = Clutter.keysym_to_unicode(event.get_key_symbol()) > 0x20 &&
+        const char = Clutter.keysym_to_unicode(event.get_key_symbol());
+        const typing = char > 0x20 &&
             !(state & (Clutter.ModifierType.CONTROL_MASK | Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.MOD4_MASK));
         if (this._entry.visible || !typing)
             return Clutter.EVENT_PROPAGATE;
         this._title.hide();
         this._entry.show();
-        this._entry.clutter_text.grab_key_focus();
-        this._entry.clutter_text.event(event, false);
+        const text = this._entry.clutter_text;
+        text.grab_key_focus();
+        if (text.set_input_interceptor)  // GNOME 51 ignores events that are passed on
+            text.insert_unichar(String.fromCodePoint(char));
+        else
+            text.event(event, false);
         return Clutter.EVENT_STOP;
     }
 

@@ -71,10 +71,22 @@ export default class E2E extends Extension {
             if (!ok)
                 throw new Error(message);
         };
-        const seat = Clutter.get_default_backend().get_default_seat();
+        const seat = global.stage.context.get_backend().get_default_seat();
         this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         this._pointer = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
         await sleep(2500);
+        // Shortcuts don't work before this. Changing the scale earlier can even stop GNOME from getting here.
+        for (let i = 0; Main.actionMode === Shell.ActionMode.NONE; i++) {
+            check(i < 200, 'GNOME has started');
+            await sleep(50);
+        }
+        GLib.file_set_contents(`${GLib.getenv('E2E_OUT')}/started`, '');
+        if (GLib.getenv('E2E_PART') === 'scaled') {
+            for (let i = 0; global.display.get_monitor_scale(0) !== 1.5; i++) {
+                check(i < 200, 'monitor 0 is at 150%');
+                await sleep(50);
+            }
+        }
         Main.overview.hide();
         await sleep(1000);
 
@@ -106,8 +118,6 @@ export default class E2E extends Extension {
         popup._onActivate = (item, plain) => activated.push(`${item.text},${plain}`);
         const primary = Main.layoutManager.primaryMonitor;
         if (part === 'corners' || part === 'scaled') {
-            if (part === 'scaled')
-                check(global.display.get_monitor_scale(0) === 1.5, 'monitor 0 is at 150%');
             for (const monitor of Main.layoutManager.monitors) {
                 const area = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
                 const [r, b] = [monitor.x + monitor.width - 1, monitor.y + monitor.height - 1];

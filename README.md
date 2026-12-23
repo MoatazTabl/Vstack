@@ -1,6 +1,6 @@
 # Vstack
 
-Clipboard history in a compact popup beside the mouse pointer. Built first for GNOME Shell 50 on Wayland.
+Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland.
 
 **Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
 
@@ -18,12 +18,35 @@ Clipboard history in a compact popup beside the mouse pointer. Built first for G
 
 Details are in the [roadmap](ROADMAP.md).
 
+## Install on CachyOS or Arch Linux
+
+You need the GNOME desktop. CachyOS installs KDE Plasma unless you chose GNOME, and Vstack doesn't work there yet. Check with `gnome-shell --version`.
+
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/MoatazTabl/Vstack.git
+cd Vstack/packaging/arch
+makepkg -si
+```
+
+Log out and back in, then turn it on:
+
+```sh
+gnome-extensions enable vstack@moataztabl.github.io
+```
+
+- **Update:** `git pull`, then `makepkg -si` again, and log out and back in.
+- **Remove:** `sudo pacman -R vstack`. Your history stays in `~/.local/share/vstack`, so delete that folder too if you don't want it.
+- **New GNOME version:** CachyOS gets new GNOME versions early. pacman won't update to GNOME 52 while this Vstack is installed, because it hasn't been tested there. Update Vstack first, or remove it.
+- **Shortcut does nothing:** another extension may use Super+Shift+V too. Copyous does.
+
 ## Try it safely
 
 This opens a separate GNOME Shell window with its own settings, so it can't change your session:
 
 ```sh
-sudo apt install mutter-dev-bin   # and Rust, from https://rustup.rs
+sudo pacman -S --needed mutter-devkit rust   # CachyOS, Arch
+sudo apt install mutter-dev-bin              # Ubuntu, and Rust from https://rustup.rs
 dev/devkit.sh
 ```
 
