@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.vstack" path="/org/gnome/shell/extensions/vstack/">
+    <key name="toggle-popup" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;v']</default>
+      <summary>Open or close the clipboard popup</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -1,0 +1,462 @@
+import Atk from 'gi://Atk';
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {placePopup} from './position.js';
+
+const WIDTH = 360;
+const MAX_HEIGHT = 420;
+const POINTER_GAP = 12;
+const POOL_SIZE = 10;
+const PREVIEW_CHARS = 400;
+const PREVIEW_LINES = 3;
+const PARKED_X = -10000;
+const KEYCODE_P = 33;  // evdev KEY_P + 8: the physical key, whatever the layout
+
+const Card = GObject.registerClass(
+class VstackCard extends St.Button {
+    _init(popup) {
+        super._init({style_class: 'vstack-card', can_focus: false, x_expand: true});
+
+        const box = new St.BoxLayout({style_class: 'vstack-card-box', x_expand: true});
+        this._icon = new St.Icon({y_align: Clutter.ActorAlign.CENTER});
+        this._label = new St.Label({
+            style_class: 'vstack-text',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._label.clutter_text.set({
+            line_wrap: true,
+            line_wrap_mode: Pango.WrapMode.WORD_CHAR,
+            ellipsize: Pango.EllipsizeMode.END,
+        });
+
+        this._actions = new St.BoxLayout({
+            style_class: 'vstack-actions',
+            orientation: Clutter.Orientation.VERTICAL,
+        });
+        const action = (iconName, name, run) => {
+            const button = new St.Button({
+                style_class: 'vstack-action',
+                icon_name: iconName,
+                accessible_name: name,
+                can_focus: false,
+            });
+            button.connect('clicked', () => run(this.index));
+            this._actions.add_child(button);
+            return button;
+        };
+        this._pin = action('view-pin-symbolic', 'Pin', i => popup.togglePin(i));
+        this._delete = action('user-trash-symbolic', 'Delete', i => popup.remove(i));
+        this._plain = action('format-text-plaintext-symbolic', 'Paste as plain text',
+            i => popup.activate(i, true));
+
+        box.add_child(this._icon);
+        box.add_child(this._label);
+        box.add_child(this._actions);
+        this.set_child(box);
+        this._box = box;
+
+        this.connect('notify::hover', () => this._syncActions());
+        this.connect('clicked', () => {
+            const shift = Clutter.get_current_event()?.get_state() & Clutter.ModifierType.SHIFT_MASK;
+            popup.activate(this.index, !!shift);
+        });
+    }
+
+    /** Show an item and return the card height for the given width. */
+    setItem(item, index, selected, width) {
+        this.index = index;
+        this._item = item;
+        this._selected = selected;
+
+        const text = item.text.slice(0, PREVIEW_CHARS).replace(/^(\s*\n)+/, '');
+        this._label.text = text;
+        if (Pango.find_base_dir(text, -1) === Pango.Direction.RTL)
+            this._label.add_style_class_name('rtl');
+        else
+            this._label.remove_style_class_name('rtl');
+        this.accessible_name = text;
+
+        this._icon.visible = item.kind !== 'text';
+        this._icon.style_class = item.kind === 'image' ? 'vstack-thumbnail' : 'vstack-file-icon';
+        this._icon.icon_name = item.kind === 'image' ? 'image-x-generic-symbolic' : 'text-x-generic-symbolic';
+        this._plain.visible = item.rich;
+
+        if (selected)
+            this.add_style_class_name('selected');
+        else
+            this.remove_style_class_name('selected');
+        if (item.pinned)
+            this._pin.add_style_class_name('pinned');
+        else
+            this._pin.remove_style_class_name('pinned');
+        this._syncActions();
+
+        // Added up by hand: Clutter keeps stale size requests while the popup is hidden.
+        const textHeight = this._textHeight(width);
+        this._label.height = textHeight;
+        const content = Math.max(textHeight, this._actions.get_preferred_height(-1)[1],
+            this._icon.visible ? this._icon.get_preferred_height(-1)[1] : 0);
+        [, this.height] = this.get_theme_node().adjust_preferred_height(content, content);
+        return this.height;
+    }
+
+    /** Height of the first PREVIEW_LINES lines. Fonts differ per script, so CSS can't say. */
+    _textHeight(cardWidth) {
+        let width = this.get_theme_node().adjust_for_width(cardWidth);
+        for (const actor of [this._icon, this._actions]) {
+            if (actor.visible)
+                width -= actor.get_preferred_width(-1)[1] + this._box.get_theme_node().get_length('spacing');
+        }
+        const layout = this._label.clutter_text.get_layout().copy();
+        layout.set_ellipsize(Pango.EllipsizeMode.NONE);
+        layout.set_width(width * Pango.SCALE);
+        const iter = layout.get_iter();
+        for (let line = 1; line < PREVIEW_LINES && iter.next_line(); line++);
+        return Math.ceil(iter.get_line_yrange()[1] / Pango.SCALE);
+    }
+
+    // Opacity, not visibility: hovering must not reflow the card.
+    _syncActions() {
+        const active = this.hover || this._selected;
+        for (const button of [this._delete, this._pin, this._plain]) {
+            const shown = active || (button === this._pin && this._item?.pinned);
+            button.opacity = shown ? 255 : 0;
+            button.reactive = active;
+        }
+    }
+});
+
+export class Popup {
+    constructor() {
+        this._items = [];
+        this._top = 0;
+        this._selected = 0;
+        this._grab = null;
+
+        this.panel = new St.BoxLayout({
+            style_class: 'vstack-panel',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            can_focus: true,
+            x: PARKED_X,
+            accessible_role: Atk.Role.DIALOG,
+            accessible_name: 'Clipboard',
+        });
+
+        this._header = new St.BoxLayout({style_class: 'vstack-header'});
+        this._header.add_child(new St.Label({
+            text: 'Clipboard',
+            style_class: 'vstack-title',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        const clear = new St.Button({label: 'Clear all', style_class: 'vstack-clear', can_focus: false});
+        clear.connect('clicked', () => this.setItems(this._items.filter(item => item.pinned)));
+        this._header.add_child(clear);
+
+        this._empty = new St.Label({text: 'Nothing copied yet', style_class: 'vstack-empty', x_align: Clutter.ActorAlign.CENTER});
+        this._list = new St.BoxLayout({
+            style_class: 'vstack-list',
+            orientation: Clutter.Orientation.VERTICAL,
+            clip_to_allocation: true,
+        });
+        this._cards = Array.from({length: POOL_SIZE}, () => new Card(this));
+        this._cards.forEach(card => this._list.add_child(card));
+
+        this.panel.add_child(this._header);
+        this.panel.add_child(this._empty);
+        this.panel.add_child(this._list);
+        Main.uiGroup.add_child(this.panel);
+
+        this.panel.connect('captured-event', (_actor, event) => this._onCapturedEvent(event));
+        this.panel.connect('key-press-event', (_actor, event) => this._onKeyPress(event));
+        this.panel.connect('scroll-event', (_actor, event) => this._onScroll(event));
+
+        this._stSettings = St.Settings.get();
+        this._stSettings.connectObject(
+            'notify::color-scheme', () => this._syncStyle(),
+            'notify::font-name', () => this._syncStyle(), this.panel);
+        this._themeContext = St.ThemeContext.get_for_stage(global.stage);
+        this._themeContext.connectObject('notify::scale-factor', () => this._layout(), this.panel);
+        this._syncStyle();
+
+        this._warmUpId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+            this._warmUpId = 0;
+            this._warmUp();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /** Paint once, practically invisible, so the first real open finds warm caches. */
+    _warmUp() {
+        if (this._grab)
+            return;
+        this.panel.opacity = 1;
+        this.panel.add_style_pseudo_class('focus');  // opening focuses the panel, which restyles it
+        this.panel.set_position(0, 0);
+        this._warmPaintId = global.stage.connect('after-paint', (_stage, view) => {
+            if (!this.panel.peek_stage_views().includes(view))
+                return;
+            this._cancelWarmUp();
+            if (!this._grab)
+                this.panel.x = PARKED_X;
+        });
+    }
+
+    _cancelWarmUp() {
+        if (this._warmUpId)
+            GLib.source_remove(this._warmUpId);
+        if (this._warmPaintId)
+            global.stage.disconnect(this._warmPaintId);
+        this._warmUpId = this._warmPaintId = 0;
+        this.panel.remove_style_pseudo_class('focus');
+        this.panel.opacity = 255;
+    }
+
+    destroy() {
+        this.close();
+        this._cancelPaintTimer();
+        this._cancelWarmUp();
+        this._stSettings.disconnectObject(this.panel);
+        this._themeContext.disconnectObject(this.panel);
+        this.panel.destroy();
+    }
+
+    setItems(items) {
+        this._items = items;
+        this._top = 0;
+        this._selected = 0;
+        this._layout();
+    }
+
+    get isOpen() {
+        return this._grab !== null;
+    }
+
+    toggle() {
+        if (this.isOpen)
+            this.close();
+        else
+            this.open();
+    }
+
+    open() {
+        const start = GLib.get_monotonic_time();
+
+        this._cancelWarmUp();
+        this._grab = Main.pushModal(this.panel, {actionMode: Shell.ActionMode.POPUP});
+
+        const [x, y] = global.get_pointer();
+        const {index} = Main.layoutManager.currentMonitor;
+        const [width, height] = this.panel.get_size();
+        const position = placePopup({x, y}, {width, height},
+            Main.layoutManager.getWorkAreaForMonitor(index), POINTER_GAP * this._scale);
+        this.panel.set_position(position.x, position.y);
+        this.panel.grab_key_focus();
+
+        this._logFirstPaint(start);
+    }
+
+    close() {
+        if (!this._grab)
+            return;
+        // Parked off-screen, not hidden: showing it again would cost several ms.
+        this.panel.x = PARKED_X;
+        Main.popModal(this._grab);
+        this._grab = null;
+        this.setItems(this._items);  // lay out now, so the next open only has to show
+    }
+
+    /** Milestone 1 only closes; pasting arrives in milestone 2. */
+    activate(_index, _plain) {
+        this.close();
+    }
+
+    remove(index) {
+        this._items.splice(index, 1);
+        this._selected = Math.max(0, Math.min(this._selected, this._items.length - 1));
+        this._top = Math.min(this._top, this._selected);
+        this._layout();
+    }
+
+    togglePin(index) {
+        this._items[index].pinned = !this._items[index].pinned;
+        this._render();
+    }
+
+    get _scale() {
+        return this._themeContext.scale_factor;
+    }
+
+    _syncStyle() {
+        if (this._stSettings.color_scheme === St.SystemColorScheme.PREFER_DARK)
+            this.panel.remove_style_class_name('light');
+        else
+            this.panel.add_style_class_name('light');
+
+        const font = Pango.FontDescription.from_string(this._stSettings.font_name);
+        this.panel.style = `font-family: "${font.get_family()}"; font-size: ${font.get_size() / Pango.SCALE}pt;`;
+        this._layout();
+    }
+
+    /** Size the panel for the current items, then draw the visible cards. */
+    _layout() {
+        const width = WIDTH * this._scale;
+        this._empty.visible = this._items.length === 0;
+        this._list.visible = this._items.length > 0;
+
+        this.panel.set_size(-1, -1);
+        this._list.height = 0;
+        const [, chrome] = this.panel.get_preferred_height(width);
+        this._viewport = MAX_HEIGHT * this._scale - chrome;
+        this._cardWidth = this.panel.get_theme_node().adjust_for_width(width);
+        const listHeight = this._items.length ? Math.min(this._render(), this._viewport) : 0;
+        this._list.height = listHeight;
+        this.panel.set_size(width, chrome + listHeight);
+    }
+
+    /** Draw the cards from this._top down and return their total height. */
+    _render() {
+        let height = this._draw(this._top);
+        // At the end of the list, fill the gap from above and align to the bottom.
+        let first = this._top;
+        const atEnd = this._lastFull >= this._items.length - 1;
+        while (atEnd && height < this._viewport && first > 0)
+            height = this._draw(--first);
+        if (height <= this._viewport)
+            this._top = first;
+        const shift = first < this._top ? this._viewport - height : 0;
+        this._cards.forEach(card => (card.translation_y = shift));
+        if (shift)
+            this._lastFull = this._items.length - 1;
+        return height;
+    }
+
+    _draw(first) {
+        const spacing = this._list.get_theme_node().get_length('spacing');
+        let y = 0;
+        this._lastFull = first;
+        this._cards.forEach((card, i) => {
+            const index = first + i;
+            card.visible = index < this._items.length && (y < this._viewport || first < this._top);
+            if (!card.visible)
+                return;
+            y += card.setItem(this._items[index], index, index === this._selected, this._cardWidth);
+            if (y <= this._viewport)
+                this._lastFull = index;
+            y += spacing;
+        });
+        return Math.max(0, y - spacing);
+    }
+
+    _select(index) {
+        if (index < 0 || index >= this._items.length)
+            return;
+        this._selected = index;
+        this._top = Math.min(this._top, index);
+        this._render();
+        while (this._lastFull < index && this._top < index) {
+            this._top++;
+            this._render();
+        }
+    }
+
+    _scrollBy(step) {
+        if (step < 0 ? this._top === 0 : this._lastFull >= this._items.length - 1)
+            return;
+        this._top += step;
+        this._render();
+    }
+
+    _onCapturedEvent(event) {
+        const type = event.type();
+        if (type !== Clutter.EventType.BUTTON_PRESS && type !== Clutter.EventType.TOUCH_BEGIN)
+            return Clutter.EVENT_PROPAGATE;
+        if (this.panel.contains(global.stage.get_event_actor(event)))
+            return Clutter.EVENT_PROPAGATE;
+        this.close();
+        return Clutter.EVENT_STOP;
+    }
+
+    _onScroll(event) {
+        // A wheel notch arrives twice: as itself and as an emulated copy.
+        if (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED)
+            return Clutter.EVENT_STOP;
+
+        const direction = event.get_scroll_direction();
+        if (direction === Clutter.ScrollDirection.UP) {
+            this._scrollBy(-1);
+        } else if (direction === Clutter.ScrollDirection.DOWN) {
+            this._scrollBy(1);
+        } else if (direction === Clutter.ScrollDirection.SMOOTH) {
+            // Touchpads send fractions of a step.
+            this._scrollRest = (this._scrollRest ?? 0) + event.get_scroll_delta()[1];
+            const step = Math.trunc(this._scrollRest);
+            this._scrollRest -= step;
+            for (let i = 0; i < Math.abs(step); i++)
+                this._scrollBy(Math.sign(step));
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _onKeyPress(event) {
+        const state = event.get_state();
+        if (event.get_key_code() === KEYCODE_P && state & Clutter.ModifierType.CONTROL_MASK) {
+            if (this._items.length)
+                this.togglePin(this._selected);
+            return Clutter.EVENT_STOP;
+        }
+
+        switch (event.get_key_symbol()) {
+        case Clutter.KEY_Escape:
+            this.close();
+            break;
+        case Clutter.KEY_Up:
+            this._select(this._selected - 1);
+            break;
+        case Clutter.KEY_Down:
+            this._select(this._selected + 1);
+            break;
+        case Clutter.KEY_Delete:
+            if (this._items.length)
+                this.remove(this._selected);
+            break;
+        case Clutter.KEY_Return:
+        case Clutter.KEY_KP_Enter:
+            if (this._items.length)
+                this.activate(this._selected, !!(state & Clutter.ModifierType.SHIFT_MASK));
+            break;
+        default:
+            return Clutter.EVENT_PROPAGATE;
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _cancelPaintTimer() {
+        if (this._paintId)
+            global.stage.disconnect(this._paintId);
+        this._paintId = 0;
+    }
+
+    /** Log hotkey handler to first paint, for the monitor that shows the popup. */
+    _logFirstPaint(start) {
+        this._cancelPaintTimer();
+        const ready = GLib.get_monotonic_time();
+        this._paintId = global.stage.connect('after-paint', (_stage, view) => {
+            if (!this.panel.peek_stage_views().includes(view))
+                return;
+            this._cancelPaintTimer();
+            this.lastPaintMs = (GLib.get_monotonic_time() - start) / 1000;
+            console.log(`Vstack: first paint ${this.lastPaintMs.toFixed(2)} ms ` +
+                `(own code ${((ready - start) / 1000).toFixed(2)} ms)`);
+        });
+    }
+}
