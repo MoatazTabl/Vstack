@@ -57,6 +57,26 @@ await daemon.search('x');
 check(daemon._queue.ops.length === 0, 'removing it empties the queue');
 check(damaged.length === 0, 'nothing is damaged yet');
 
+// A pinned copy that is older than all that are listed.
+const pinned = copy('pinned');
+push(pinned);
+daemon.push({type: 'pin', id: pinned.id, pinned: true});
+const fillers = Array.from({length: 205}, (_, n) => copy(`filler${n}`));
+fillers.forEach(push);
+await daemon.search('x');
+daemon.destroy();
+recent = null;
+daemon = start();
+await until(() => recent !== null, 'a long history is loaded');
+check(items.length === 201 && items[200].text === 'pinned', `an old pinned copy is listed: ${items.length}`);
+[pinned, ...fillers].forEach(({id}) => daemon.push({type: 'remove', id}));
+await daemon.search('x');
+daemon.destroy();
+recent = null;
+daemon = start();
+await until(() => recent !== null, 'the short history is loaded');
+check(recent === 'after,before', `only these are left: ${recent}`);
+
 // The file breaks while the daemon is using it.
 const folder = `${GLib.getenv('XDG_DATA_HOME')}/vstack`;
 const file = `${folder}/history.db`;

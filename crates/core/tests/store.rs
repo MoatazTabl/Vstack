@@ -97,6 +97,19 @@ fn recent_pages_by_count_and_bytes() {
 }
 
 #[test]
+fn pinned_items_have_pages_of_their_own() {
+    let mut store = store(&["aaaa", "bbbb", "cccc", "dddd"]);
+    ["aaaa", "bbbb", "dddd"].iter().for_each(|id| store.set_pinned(id, true).unwrap());
+    let page = |offset, limit, bytes| -> Vec<String> {
+        store.pinned(offset, limit, bytes).unwrap().into_iter().map(|item| item.id).collect()
+    };
+    assert_eq!(page(0, 9, 100), ["dddd", "bbbb", "aaaa"]);
+    assert_eq!(page(1, 1, 100), ["bbbb"]);
+    assert_eq!(page(0, 9, 4), ["dddd"]);
+    assert_eq!(page(3, 9, 100), [""; 0]);
+}
+
+#[test]
 fn search_finds_parts_of_words_and_every_term() {
     let mut store =
         store(&["push git later", "JavaScript", "git push origin", "foo.bar(\"x\") AND 100%", "git pull"]);

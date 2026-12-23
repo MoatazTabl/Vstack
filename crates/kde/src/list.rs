@@ -70,7 +70,7 @@ impl List {
     pub fn load(&mut self, items: Vec<Item>) {
         for item in items {
             let known = |old: &Item| old.id == item.id || old.formats == item.formats;
-            if self.items.len() < MAX_ITEMS
+            if (self.items.len() < MAX_ITEMS || item.pinned)
                 && !self.removed.contains(&item.id)
                 && !self.items.iter().any(known)
             {
@@ -136,8 +136,9 @@ impl List {
     fn put_first(&mut self, item: Item) {
         self.items.insert(0, item);
         if self.items.len() > MAX_ITEMS {
+            // Pinned ones are always listed, however many there are.
             let oldest = self.items.iter().rposition(|item| !item.pinned).filter(|&index| index > 0);
-            self.items.remove(oldest.unwrap_or(MAX_ITEMS));
+            oldest.map(|index| self.items.remove(index));
         }
         self.filter();
     }
@@ -200,6 +201,14 @@ mod tests {
         list.add(item("new", "new"));
         assert_eq!(list.len(), MAX_ITEMS);
         assert!(list.position("199").is_some() && list.position("198").is_none());
+        let pinned = |id: &str| Item { pinned: true, ..item(id, id) };
+        list.load(vec![item("late", "late"), pinned("old"), pinned("older")]);
+        assert_eq!(list.len(), MAX_ITEMS + 2, "older pinned ones are listed too");
+        assert!(list.position("late").is_none());
+        for n in 0..2 * MAX_ITEMS {
+            list.add(pinned(&format!("p{n}")));
+        }
+        assert_eq!(list.len(), 2 * MAX_ITEMS + 3, "no pinned one is dropped");
     }
 
     #[test]
