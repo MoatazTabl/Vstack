@@ -27,6 +27,7 @@ const SOURCES = [
 const HELPER_TIMEOUT_MS = 500;
 const ORDER_TIMEOUT_MS = 3000;  // nobody waits for this one with a key pressed
 const RELEASE_TIMEOUT_MS = 1000;
+const HIDING_US = 500 * 1000;
 const HELD_MODIFIERS = Clutter.ModifierType.SHIFT_MASK | Clutter.ModifierType.CONTROL_MASK |
     Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK;
 // Physical keys (evdev), so pasting works in every layout.
@@ -38,12 +39,19 @@ const INSERT_TERMINALS = ['org.gnome.Ptyxis.desktop', 'org.gnome.Terminal.deskto
 // bring back a copy that was deleted before.
 let started = false;
 
+/** What is known about the app that has the focus: the name of its window, and of its desktop file. */
+const appIds = () => {
+    const window = global.display.focus_window;
+    const app = window && Shell.WindowTracker.get_default().get_window_app(window);
+    return `${window?.wm_class ?? ''} ${app?.get_id() ?? ''}`.trim();
+};
+
 const decode = bytes => new TextDecoder().decode(bytes.toArray());
 
 export class Clipboard {
     /**
      * @param {string} helperPath
-     * @param {Function} onCopy called with each new item
+     * @param {Function} onCopy called with each new item, and the ids of the app it most likely comes from
      * @param {Function} onPasted called with the number of an offer() once an app pasted it
      * @param {Function} onReplaced called with its number if something else is on the clipboard now
      */
@@ -59,6 +67,12 @@ export class Clipboard {
             if (type === CLIPBOARD)
                 this._onOwnerChanged(source);
         }, this);
+        this._left = null;  // the app that lost the focus last, and when
+        this._focus = appIds();
+        global.display.connectObject('notify::focus-window', () => {
+            this._left = {ids: this._focus, time: GLib.get_monotonic_time()};
+            this._focus = appIds();
+        }, this);
         this._keyboard = global.stage.context.get_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         if (!started)
@@ -68,6 +82,7 @@ export class Clipboard {
 
     destroy() {
         this._selection.disconnectObject(this);
+        global.display.disconnectObject(this);
         this._cancelCapture();
         this._timeouts.forEach(id => GLib.source_remove(id));
         this._timeouts.clear();
@@ -118,10 +133,14 @@ export class Clipboard {
 
     async _capture() {
         const cancellable = this._cancellable = new Gio.Cancellable();
+        // Some password managers hide first, and copy then.
+        const left = GLib.get_monotonic_time() - (this._left?.time ?? 0) < HIDING_US ? this._left.ids : '';
+        this._focus = appIds();  // its name may have come late
+        const source = `${left} ${this._focus}`.trim();
         try {
             const item = await this._read(cancellable);
             if (item && !cancellable.is_cancelled())
-                this._onCopy(item);
+                this._onCopy(item, source);
         } catch (error) {
             if (!cancellable.is_cancelled())
                 console.warn(`Vstack: could not read a copy: ${error.message}`);

@@ -27,6 +27,23 @@ const GLANCE_CHARS: usize = 10_000;
 /// How long passwords and keys are kept after they were last used, unless they are pinned.
 pub const SECRET_SECONDS: i64 = 60;
 
+/// Why an item is treated as a password or key, or not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    /// It looks like one. It is only hidden.
+    Guess,
+    /// It is one: it is hidden, and deleted soon.
+    Certain,
+    /// The user says that it is one.
+    Yes,
+    /// The user says that it isn't. That stays, whatever else is found out about it.
+    No,
+}
+
+/// Instead of a time in `items.expires`.
+const GUESSED: i64 = -1;
+const REFUSED: i64 = -2;
+
 /// What became of an item that was added.
 #[derive(Debug, PartialEq)]
 pub struct Added {
@@ -116,10 +133,10 @@ CREATE INDEX large_item ON large(item);
 PRAGMA user_version = 4;
 ";
 
-/// Version 5: when a password or key is deleted, or 0 for everything else.
+/// Version 5: when a password or key is deleted, 0 for everything else, or `GUESSED` or `REFUSED`.
 const ADD_SECRETS: &str = "
 ALTER TABLE items ADD COLUMN expires INTEGER NOT NULL DEFAULT 0;
-CREATE INDEX items_expires ON items(expires) WHERE expires > 0;
+CREATE INDEX items_expires ON items(expires) WHERE expires != 0;
 PRAGMA user_version = 5;
 ";
 
@@ -342,27 +359,38 @@ impl Store {
         Ok(())
     }
 
-    /// This is a password or key: hide it, and delete it soon.
-    pub fn set_secret(&mut self, id: &str) -> Result<()> {
-        self.db.execute("UPDATE items SET expires = ? WHERE id = ?", params![now() + SECRET_SECONDS, id])?;
+    /// Hide a password or key, or show it again.
+    pub fn mark(&mut self, id: &str, mark: Mark) -> Result<()> {
+        let soon = now() + SECRET_SECONDS;
+        let (expires, only) = match mark {
+            Mark::Guess => (GUESSED, "expires = 0"),
+            Mark::Certain => (soon, "expires != -2"),
+            Mark::Yes => (soon, "true"),
+            Mark::No => (REFUSED, "true"),
+        };
+        let sql = format!("UPDATE items SET expires = ? WHERE id = ? AND {only}");
+        self.db.execute(&sql, params![expires, id])?;
         Ok(())
     }
 
-    /// The ids of all passwords and keys.
-    pub fn secrets(&self) -> Result<Vec<String>> {
-        let mut query = self.db.prepare_cached("SELECT id FROM kept WHERE expires > 0")?;
-        query.query_map([], |row| row.get(0))?.collect()
+    /// The ids of everything that is hidden: what is deleted soon, and what is only a guess.
+    pub fn secrets(&self) -> Result<(Vec<String>, Vec<String>)> {
+        let ids = |test: &str| -> Result<Vec<String>> {
+            let sql = format!("SELECT id FROM kept WHERE expires != 0 AND {test}");
+            self.db.prepare_cached(&sql)?.query_map([], |row| row.get(0))?.collect()
+        };
+        Ok((ids("expires > 0")?, ids("expires = -1")?))
     }
 
     /// Treat them like everything else from now on.
     pub fn forget_secrets(&mut self) -> Result<()> {
-        self.db.execute("UPDATE items SET expires = 0 WHERE expires > 0", [])?;
+        self.db.execute("UPDATE items SET expires = 0 WHERE expires != 0 AND expires != -2", [])?;
         Ok(())
     }
 
     /// In how many seconds the next one has to be deleted, or none if there are only pinned ones.
     pub fn next_secret(&self, now: i64) -> Result<Option<i64>> {
-        const NEXT: &str = "SELECT min(expires) FROM kept WHERE expires > 0 AND NOT pinned";
+        const NEXT: &str = "SELECT min(expires) FROM kept WHERE expires != 0 AND expires > 0 AND NOT pinned";
         let next: Option<i64> = self.db.query_row(NEXT, [], |row| row.get(0))?;
         // More than that, if the clock was set back.
         Ok(next.map(|time| time - now).map(|left| if left > SECRET_SECONDS { 0 } else { left.max(0) }))
@@ -370,7 +398,8 @@ impl Store {
 
     /// Delete the ones whose time is up, and return their ids.
     pub fn expire_secrets(&mut self, now: i64) -> Result<Vec<String>> {
-        const OVER: &str = "expires > 0 AND NOT pinned AND expires NOT BETWEEN ?1 + 1 AND ?1 + ?2";
+        const OVER: &str =
+            "expires != 0 AND expires > 0 AND NOT pinned AND expires NOT BETWEEN ?1 + 1 AND ?1 + ?2";
         let ids = {
             let mut over = self.db.prepare(&format!("SELECT id FROM kept WHERE {OVER}"))?;
             over.query_map([now, SECRET_SECONDS], |row| row.get(0))?.collect::<Result<Vec<String>>>()?

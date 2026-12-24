@@ -429,7 +429,24 @@ export default class E2E extends Extension {
         await this._shot('secret', monitor);
         await this._press(LEFTCTRL, E);
         await until(() => shown._editor.visible && shown._field.text === 'Summer2024!', 'the editor shows it');
-        await this._press(ESC);
+        check(card._label.text.includes('Looks like'), `it is only a guess: ${card._label.text}`);
+        const mark = async label => {
+            check(shown._mark.label === label, `the button says ${shown._mark.label}`);
+            const [mx, my] = shown._mark.get_transformed_position();
+            await this._move(mx + shown._mark.width / 2, my + shown._mark.height / 2);
+            await this._click();
+            await until(() => !shown._editor.visible, 'back to the list');
+        };
+        await mark('Not a password');
+        check(card._label.text === 'Summer2024!', `it is shown again: ${card._label.text}`);
+        await sleep(300);
+        check(!vstack._history.secrets.has(secret.id), 'the daemon knows that too');
+        await this._press(LEFTCTRL, E);
+        await until(() => shown._editor.visible, 'the editor opens again');
+        await mark('It\'s a password');
+        await until(() => card._label.text.includes('deleted soon'), 'now it is certain');
+        await sleep(300);
+        check(vstack._history.secrets.get(secret.id) === true, 'for the daemon too');
         await this._press(ESC);
         vstack._history.remove(secret);
         await until(idle, 'stored');
@@ -701,6 +718,17 @@ export default class E2E extends Extension {
             check(read_[0] === 'x-kde-passwordManagerHint' && (saved || read_.length === 1), 'a secret itself is never read');
         }
         vstack._clipboard._selection = selection;
+        check(vstack._clipboard._focus.includes('io.github.vstack.TestApp'), `the app of a copy: ${vstack._clipboard._focus}`);
+        check(history.secrets.size === 0, 'nothing is a password so far');
+        // The same app under the name of a password manager
+        await start(['env', 'E2E_APP=org.keepassxc.KeePassXC', 'gjs', '-m', `${this.path}/app.js`], 'password manager opens');
+        await this._press(F7);
+        await until(() => history.items[0].text === 'only & html', 'its copy is noticed');
+        await until(() => history.secrets.get(history.items[0].id), 'and is a password');
+        global.display.focus_window.delete(global.get_current_time());
+        await until(() => global.display.focus_window === app, 'it is closed');
+        history.remove(history.items[0]);
+        await sleep(700);
         history.remove(history.items[0]);
         await this._press(F8);
         await sleep(300);

@@ -5,7 +5,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vstack_ipc::{Item, UNDO};
 
-use crate::bus::{Found, MAX_ITEMS, Origin};
+use crate::bus::{Found, MAX_ITEMS, Origin, Secrets};
+use crate::face::Secret;
 use crate::kind::{Kind, Tab};
 use crate::large::Files;
 use crate::queue::Change;
@@ -34,8 +35,8 @@ pub struct List {
     kinds: HashMap<String, Kind>,
     /// The app that each item was copied from, and when it was last used.
     origins: HashMap<String, (String, i64)>,
-    /// What looks like a password or key, and shouldn't be shown.
-    secrets: HashSet<String>,
+    /// What shouldn't be shown.
+    secrets: Secrets,
     /// Removed here, but the daemon may not know yet.
     removed: HashSet<String>,
     /// The latest removals, which can still be undone.
@@ -125,19 +126,32 @@ impl List {
         }
     }
 
-    pub fn set_secrets(&mut self, secrets: HashSet<String>) {
+    pub fn set_secrets(&mut self, secrets: Secrets) {
         self.secrets = secrets;
     }
 
-    pub fn is_secret(&self, id: &str) -> bool {
-        self.secrets.contains(id)
+    pub fn secret(&self, id: &str) -> Option<Secret> {
+        let (certain, guessed) = &self.secrets;
+        let guessed = guessed.contains(id).then_some(Secret::Guessed);
+        if certain.contains(id) { Some(Secret::Certain) } else { guessed }
     }
 
-    /// The latest copy came from this app.
-    pub fn copied_from(&mut self, app: String) -> Option<Change> {
+    /// The user says whether this is a password or key.
+    pub fn mark(&mut self, id: String, secret: bool) -> Change {
+        self.secrets.1.remove(&id);
+        if secret {
+            self.secrets.0.insert(id.clone());
+        } else {
+            self.secrets.0.remove(&id);
+        }
+        Change::secret(id, secret)
+    }
+
+    /// The latest copy came from the app with this name and id.
+    pub fn copied_from(&mut self, app: String, source: String) -> Option<Change> {
         let id = self.items.first()?.id.clone();
         self.origins.entry(id.clone()).or_default().0 = app.clone();
-        (!app.is_empty()).then_some(Change::App { id, app })
+        (!app.is_empty()).then_some(Change::App { id, app, source })
     }
 
     /// Whether "Clear all" would do anything.
@@ -370,7 +384,7 @@ impl List {
             let (id, app) = (item.id.clone(), self.origin(&item.id).0.to_string());
             [
                 Some(Change::Add(item.clone(), Files::new())),
-                (!app.is_empty()).then_some(Change::App { id, app }),
+                (!app.is_empty()).then_some(Change::App { id, app, source: String::new() }),
             ]
         });
         changes.flatten().collect()
@@ -561,13 +575,15 @@ mod tests {
     fn remembers_the_app_of_a_copy() {
         let mut list = List::default();
         list.add(item("a", "one"), Files::new());
-        assert!(matches!(list.copied_from("Kate".into()), Some(Change::App { id, .. }) if id == "a"));
+        assert!(
+            matches!(list.copied_from("Kate".into(), "org.kde.kate".into()), Some(Change::App { id, .. }) if id == "a")
+        );
         list.learn(vec![("a".into(), "Old".into(), 5), ("b".into(), "Firefox".into(), 7)]);
         assert_eq!(list.origin("a").0, "Kate");
         assert!(list.origin("a").1 > 5);
         assert_eq!(list.origin("b"), ("Firefox", 7));
         assert_eq!(list.refill().len(), 2);
-        assert!(list.copied_from(String::new()).is_none());
+        assert!(list.copied_from(String::new(), String::new()).is_none());
     }
 
     #[test]

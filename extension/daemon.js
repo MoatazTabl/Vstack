@@ -62,7 +62,7 @@ export class Daemon {
      *     with the path where that file is kept
      * @param {Function} onExpired called with the ids of copies that were removed: they were over a limit,
      *     or passwords and keys
-     * @param {Function} onSecrets called with the ids of all copies that look like passwords and keys
+     * @param {Function} onSecrets called with the ids of all passwords and keys, and of what only looks like one
      */
     constructor(onRecent, onPinned, onRejected, onDamaged, onExpired, onSecrets) {
         this._onRecent = onRecent;
@@ -157,7 +157,7 @@ export class Daemon {
     }
 
     async _findSecrets() {
-        this._onSecrets((await this._call('Secrets', [])).deepUnpack()[0]);
+        this._onSecrets(...(await this._call('Secrets', [])).deepUnpack());
     }
 
     async _checkDamage() {
@@ -211,6 +211,12 @@ export class Daemon {
         }
         case 'touch':
             await this._call('Touch', [id]);
+            break;
+        case 'source':
+            await this._call('SetApp', [id, string(''), string(op.source)]);
+            break;
+        case 'secret':
+            await this._call('SetSecret', [id, GLib.Variant.new_boolean(op.secret)]);
             break;
         case 'remove':
             await this._call('Remove', [id]);

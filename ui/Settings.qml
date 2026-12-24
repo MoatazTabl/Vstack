@@ -437,7 +437,7 @@ Item {
 
                 Switch {
                     accent: Theme.code
-                    more: "And delete them after a minute, unless they are pinned"
+                    more: "What is certainly one is deleted after a minute"
                     name: "secrets"
                     on: Ui.settings.secrets ?? true
                     path: "M7.500 5.500a2.750 2.750 0 1 1-5.500 0a2.750 2.750 0 0 1 5.500 0zM6.700 7.450 13.500 14.250M10.500 11.250 12.500 9.250"

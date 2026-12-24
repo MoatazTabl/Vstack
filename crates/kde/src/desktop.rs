@@ -83,8 +83,8 @@ fn run(
     clipboard.watch(&seat, &qh);
     let mut desktop = Desktop { clipboard, paster: Paster::new(&globals, &qh), pause, news };
     events.handle().insert_source(copied, |event, (), desktop| {
-        if let Event::Msg((item, files)) = event {
-            desktop.news.send(News::Copied(item, files, desktop.paster.app_name()));
+        if let Event::Msg((item, files, app)) = event {
+            desktop.news.send(News::Copied(item, files, app));
         }
     })?;
     let (orders, ordered) = channel::channel();

@@ -6,7 +6,7 @@ export const UNDO_MS = 10 * 1000;
 const UNDOES = {restore: 'remove', unclear: 'clear'};
 
 /** Changes that must survive a logout, or removed items would come back. They hold no clipboard contents. */
-export const lasting = op => ['remove', 'restore', 'pin', 'clear', 'unclear'].includes(op.type);
+export const lasting = op => ['remove', 'restore', 'pin', 'secret', 'clear', 'unclear'].includes(op.type);
 
 /** The daemon is running but can't apply this change. Others may still work. */
 export class Rejected extends Error {}
@@ -86,7 +86,7 @@ export class Queue {
         const undone = (op, index) => this.ops.slice(index).some(later =>
             UNDOES[later.type] === op.type && later.id === op.id);
         for (const [index, op] of this.ops.entries()) {
-            if (UNDOES[op.type] || undone(op, index))
+            if (UNDOES[op.type] || ['secret', 'source'].includes(op.type) || undone(op, index))
                 continue;
             const item = op.item ?? items.find(({id}) => id === op.id);
             if (op.type === 'clear')

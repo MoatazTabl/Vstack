@@ -2,6 +2,7 @@
 //! focused, if our desktop file asks for it.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::reexports::client::backend::ObjectId;
@@ -21,10 +22,22 @@ const LEFT_CTRL: u32 = 29;
 const LEFT_SHIFT: u32 = 42;
 const V: u32 = 47;
 const ACTIVE: u32 = 1;
+const HIDING: Duration = Duration::from_millis(500);
+
+/// Where something was copied.
+#[derive(Default)]
+pub struct App {
+    /// Its id if it has no name.
+    pub name: String,
+    /// Also the one that had the focus just before.
+    pub id: String,
+}
 
 pub struct Paster {
     keyboard: Option<OrgKdeKwinFakeInput>,
     windows: HashMap<ObjectId, Window>,
+    /// The app that had the focus before, and when it lost that.
+    before: Option<(String, Instant)>,
     /// The window that had the focus when the popup opened.
     remembered: Option<OrgKdePlasmaWindow>,
 }
@@ -48,7 +61,7 @@ impl Paster {
         }
         // It keeps reporting windows by itself.
         let _: Result<OrgKdePlasmaWindowManagement, _> = globals.bind(qh, 13..=16, Windows);
-        Self { keyboard, windows: HashMap::new(), remembered: None }
+        Self { keyboard, windows: HashMap::new(), before: None, remembered: None }
     }
 
     /// The id of the app that has the focus.
@@ -56,12 +69,15 @@ impl Paster {
         self.windows.values().find(|window| window.active).map(|window| window.app.as_str())
     }
 
-    /// Its name, or its id if it has none. This is where a new copy most likely comes from: Wayland
-    /// doesn't tell.
-    pub fn app_name(&self) -> String {
-        let Some(app) = self.app() else { return String::new() };
-        let entry = apps::entry(app);
-        entry.as_deref().and_then(|entry| apps::value(entry, "Name")).unwrap_or(app).trim().to_string()
+    /// Where a new copy most likely comes from: Wayland doesn't tell.
+    pub fn source(&self) -> App {
+        let id = self.app().unwrap_or_default();
+        let entry = apps::entry(id);
+        let name = entry.as_deref().and_then(|entry| apps::value(entry, "Name")).unwrap_or(id).trim().into();
+        // Some password managers hide first, and copy then.
+        let before = self.before.as_ref().filter(|(_, time)| time.elapsed() < HIDING);
+        let ids: Vec<&str> = before.map(|(id, _)| id.as_str()).into_iter().chain([id]).collect();
+        App { name, id: ids.join(" ") }
     }
 
     pub fn remember(&mut self) {
@@ -128,10 +144,16 @@ impl Dispatch2<OrgKdePlasmaWindow, Desktop> for Details {
             Event::StateChanged { flags } => {
                 let known = windows.entry(window.id()).or_default();
                 known.window = Some(window.clone());
-                known.active = flags & ACTIVE != 0;
+                let active = flags & ACTIVE != 0;
+                if known.active && !active {
+                    desktop.paster.before = Some((known.app.clone(), Instant::now()));
+                }
+                known.active = active;
             }
             Event::Unmapped => {
-                windows.remove(&window.id());
+                if let Some(known) = windows.remove(&window.id()).filter(|known| known.active) {
+                    desktop.paster.before = Some((known.app, Instant::now()));
+                }
                 window.destroy();
             }
             _ => {}

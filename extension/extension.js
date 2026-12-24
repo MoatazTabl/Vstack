@@ -33,8 +33,9 @@ export default class VstackExtension extends Extension {
             (item, text) => this._pasteEdited(item, text).catch(logError));
         this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
             () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'),
-            path => this._onDamaged(path), ids => this._history.expire(ids), ids => this._history.setSecrets(ids));
-        this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item),
+            path => this._onDamaged(path), ids => this._history.expire(ids),
+            (certain, guessed) => this._history.setSecrets(certain, guessed));
+        this._clipboard = new Clipboard(`${this.path}/helper.js`, (item, source) => this._history.add(item, source),
             number => this._onPasted(number), number => {
                 if (this._sequence.isWaiting(number))
                     this._sequence.cancel();
@@ -105,7 +106,10 @@ export default class VstackExtension extends Extension {
         }
         this._sequence.cancel();
         this._history.add(makeItem(text, new Map([[TEXT, new GLib.Bytes(new TextEncoder().encode(text))]])));
-        await this._clipboard.paste(this._history.items[0], true);
+        const [edited] = this._history.items;
+        if (this._history.secrets.get(item.id))
+            this._history.mark(edited, true);  // what became of a password is one too
+        await this._clipboard.paste(edited, true);
     }
 
     // Pasting in order
