@@ -8,6 +8,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {HIDDEN} from './history.js';
 import {placePopup} from './position.js';
 
 const WIDTH = 360;
@@ -20,7 +21,9 @@ const PREVIEW_LINES = 3;
 // Of each recent item. The daemon searches the rest.
 const SEARCH_CHARS = 10000;
 const PARKED_X = -10000;
-// evdev KEY_P and KEY_Z + 8: the physical keys, whatever the layout
+const EDITOR_HEIGHT = 180;
+// evdev KEY_E, KEY_P and KEY_Z + 8: the physical keys, whatever the layout
+const KEYCODE_E = 26;
 const KEYCODE_P = 33;
 const KEYCODE_Z = 52;
 const MARK = '<span background="#3584e4" background_alpha="45%">';
@@ -64,10 +67,14 @@ class VstackCard extends St.Button {
         });
         this._order.connect('clicked', () => popup.toggleOrder(this.index));
         this._order.connect('notify::hover', () => popup.showTip(this._order.hover ? this._order : null));
-        this._actions.add_child(this._order);
-        const column = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
-        this._actions.add_child(column);
-        const action = (iconName, name, run) => {
+        const [left, right] = [0, 1].map(() => new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._actions.add_child(left);
+        this._actions.add_child(right);
+        left.add_child(this._order);
+        const action = (column, iconName, name, run) => {
             const button = new St.Button({
                 style_class: 'vstack-action',
                 icon_name: iconName,
@@ -79,10 +86,11 @@ class VstackCard extends St.Button {
             column.add_child(button);
             return button;
         };
-        this._pin = action('view-pin-symbolic', 'Pin', i => popup.togglePin(i));
-        this._delete = action('user-trash-symbolic', 'Delete', i => popup.remove(i));
-        this._plain = action('format-text-plaintext-symbolic', 'Paste as plain text',
+        this._pin = action(right, 'view-pin-symbolic', 'Pin', i => popup.togglePin(i));
+        this._delete = action(right, 'user-trash-symbolic', 'Delete', i => popup.remove(i));
+        this._plain = action(right, 'format-text-plaintext-symbolic', 'Paste as plain text',
             i => popup.activate(i, true));
+        this._edit = action(left, 'document-edit-symbolic', 'Edit before pasting', i => popup.edit(i).catch(logError));
 
         box.add_child(this._icon);
         box.add_child(this._label);
@@ -100,9 +108,12 @@ class VstackCard extends St.Button {
     /**
      * Show an item and return the card height for the given width.
      * `place` is its place in the paste order, or 0.
+     * `secret` is whether to show that it is a password or key instead of its text.
      * `excerpt` is the part of the text to show and what to mark in it, or missing to show the start.
      */
-    setItem(item, index, selected, width, place, excerpt) {
+    setItem(item, index, selected, width, place, secret, excerpt) {
+        if (secret)
+            excerpt = {text: `${HIDDEN}\nPassword or key${item.pinned ? '' : ', deleted soon'}`, marks: []};
         this.index = index;
         this._item = item;
         this._selected = selected;
@@ -170,7 +181,7 @@ class VstackCard extends St.Button {
     // Opacity, not visibility: hovering must not reflow the card.
     _syncActions() {
         const active = this.hover || this._selected;
-        for (const button of [this._delete, this._pin, this._plain, this._order]) {
+        for (const button of [this._delete, this._pin, this._plain, this._order, this._edit]) {
             const shown = active || (button === this._pin && this._item?.pinned) ||
                 (button === this._order && this._place);
             button.opacity = shown ? 255 : 0;
@@ -185,12 +196,17 @@ export class Popup {
      * @param {Sequence} sequence the paste order
      * @param {Function} onActivate called with the chosen item and whether to paste it as plain text
      * @param {Function} onSearch called with the query, resolves to matches from the full history
+     * @param {Function} onLoad called with an item, resolves to the same with its whole text, or null
+     * @param {Function} onEdited called with that item and what the user made of its text
      */
-    constructor(history, sequence, onActivate, onSearch) {
+    constructor(history, sequence, onActivate, onSearch, onLoad, onEdited) {
         this._history = history;
         this._sequence = sequence;
         this._onActivate = onActivate;
         this._onSearch = onSearch;
+        this._onLoad = onLoad;
+        this._onEdited = onEdited;
+        this._edited = null;  // the item whose text is in the editor
         this._found = [];  // matches from the full history
         this._items = [];  // what is shown: the history, or the search matches
         this._top = 0;
@@ -255,6 +271,7 @@ export class Popup {
         this._footer.add_child(this._start);
         this._footer.add_child(forget);
         this._frame.add_child(this._footer);
+        this._makeEditor();
         Main.uiGroup.add_child(this.panel);
         this._tip = new St.Label({style_class: 'vstack-tip', visible: false});
         Main.uiGroup.add_child(this._tip);
@@ -275,6 +292,44 @@ export class Popup {
             this._warmUp();
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    _makeEditor() {
+        this._editor = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, visible: false, y_expand: true});
+        this._field = new St.Entry({style_class: 'vstack-field', accessible_name: 'Edit', x_expand: true});
+        const text = this._field.clutter_text;
+        text.set({
+            single_line_mode: false,
+            activatable: false,
+            line_wrap: true,
+            line_wrap_mode: Pango.WrapMode.WORD_CHAR,
+        });
+        const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+        box.add_child(this._field);
+        const view = new St.ScrollView({
+            style_class: 'vstack-editor',
+            child: box,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            overlay_scrollbars: true,
+            y_expand: true,
+        });
+        text.connect('cursor-changed', () => {  // it stays in view
+            const {vadjustment} = view;
+            const {origin, size} = text.get_cursor_rect();
+            const top = origin.y;
+            const bottom = top + size.height + this._field.height - text.height;
+            vadjustment.value = Math.max(bottom - vadjustment.page_size, Math.min(vadjustment.value, top));
+        });
+        const buttons = new St.BoxLayout({style_class: 'vstack-footer'});
+        const paste = new St.Button({label: 'Paste', style_class: 'vstack-start', can_focus: false, x_expand: true});
+        paste.connect('clicked', () => this._pasteEdited());
+        const cancel = new St.Button({label: 'Cancel', style_class: 'vstack-forget', can_focus: false});
+        cancel.connect('clicked', () => this._stopEditing());
+        buttons.add_child(paste);
+        buttons.add_child(cancel);
+        this._editor.add_child(view);
+        this._editor.add_child(buttons);
+        this._frame.add_child(this._editor);
     }
 
     /** Paint once, practically invisible, so the first real open finds warm caches. */
@@ -339,6 +394,7 @@ export class Popup {
     }
 
     _reset() {
+        this._stopEditing();
         this._top = 0;
         this._selected = 0;
         this._found = [];
@@ -464,6 +520,36 @@ export class Popup {
         this._history.remove(item);
     }
 
+    /** Change the text of an item before it is pasted. */
+    async edit(index) {
+        const item = await this._onLoad(this._items[index]);
+        if (!item || !this.isOpen || this._edited)
+            return;
+        this._edited = item;
+        this._field.text = item.text;
+        this._layout();
+        this._field.clutter_text.set_selection(0, 0);
+        this._field.grab_key_focus();
+    }
+
+    _stopEditing() {
+        if (!this._edited)
+            return;
+        this._edited = null;
+        this._field.text = '';
+        this._layout();
+        if (this.isOpen)
+            (this._entry.visible ? this._entry : this.panel).grab_key_focus();
+    }
+
+    _pasteEdited() {
+        const [item, text] = [this._edited, this._field.text];
+        if (!text.trim())
+            return;
+        this.close();
+        this._onEdited(item, text);
+    }
+
     _clearAll() {
         this._found = this._found.filter(item => item.pinned);
         this._history.clear();
@@ -507,11 +593,20 @@ export class Popup {
     /** Size the panel for the current items, then draw the visible cards. */
     _layout() {
         const width = WIDTH * this._scale;
-        this._empty.visible = this._items.length === 0;
-        this._list.visible = this._items.length > 0;
-        this._footer.visible = this._sequence.length > 0;
+        const editing = this._edited !== null;
+        this._header.visible = !editing;
+        this._editor.visible = editing;
+        this._empty.visible = !editing && this._items.length === 0;
+        this._list.visible = !editing && this._items.length > 0;
+        this._footer.visible = !editing && this._sequence.length > 0;
         this._start.label = `Paste ${this._sequence.length} in order`;
 
+        if (editing) {
+            const height = this._frame.get_theme_node().adjust_preferred_height(0, 0)[1];
+            this.panel.set_size(width, height + EDITOR_HEIGHT * this._scale);
+            this.showTip(null);
+            return;
+        }
         this._list.height = 0;
         const [, chrome] = this._frame.get_preferred_height(width);
         this._viewport = MAX_HEIGHT * this._scale - chrome;
@@ -557,7 +652,8 @@ export class Popup {
             if (!card.visible)
                 return;
             y += card.setItem(this._items[index], index, index === this._selected, this._cardWidth,
-                this._sequence.place(this._items[index].id), this._excerpts.get(this._items[index].id));
+                this._sequence.place(this._items[index].id), this._history.secrets.has(this._items[index].id),
+                this._excerpts.get(this._items[index].id));
             if (y <= this._viewport)
                 this._lastFull = index;
             y += spacing;
@@ -619,6 +715,13 @@ export class Popup {
 
     _onKeyPress(event) {
         const state = event.get_state();
+        if (this._edited)
+            return this._onEditorKey(event.get_key_symbol(), state);
+        if (event.get_key_code() === KEYCODE_E && state & Clutter.ModifierType.CONTROL_MASK) {
+            if (this._items.length)
+                this.edit(this._selected).catch(logError);
+            return Clutter.EVENT_STOP;
+        }
         if (event.get_key_code() === KEYCODE_P && state & Clutter.ModifierType.CONTROL_MASK) {
             if (this._items.length)
                 this.togglePin(this._selected);
@@ -658,6 +761,22 @@ export class Popup {
             break;
         default:
             return this._startSearch(event, state);
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _onEditorKey(key, state) {
+        const isEnter = key === Clutter.KEY_Return || key === Clutter.KEY_KP_Enter;
+        const text = this._field.clutter_text;
+        if (key === Clutter.KEY_Escape) {
+            this._stopEditing();
+        } else if (isEnter && state & Clutter.ModifierType.SHIFT_MASK) {
+            text.delete_selection();
+            text.insert_unichar('\n');
+        } else if (isEnter) {
+            this._pasteEdited();
+        } else {
+            return Clutter.EVENT_PROPAGATE;
         }
         return Clutter.EVENT_STOP;
     }

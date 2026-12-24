@@ -54,6 +54,7 @@ pub enum Request {
     /// The limits, and how much is used.
     Limits(Showing),
     SetLimits(Limits),
+    HideSecrets(bool),
 }
 
 /// How many items are kept, for how many days (0 is forever), and how many megabytes.
@@ -78,8 +79,11 @@ pub enum News {
     Recent(Vec<Item>, usize),
     /// The items after the one with this id. Of their contents only the types.
     Older(String, Vec<Item>),
-    /// The limits, and how many items and bytes there are. Nothing if the daemon can't tell.
-    Limits(Showing, Option<(Limits, (u32, u64))>),
+    /// The limits, how many items and bytes there are, and whether passwords and keys are hidden. Nothing
+    /// if the daemon can't tell.
+    Limits(Showing, Option<(Limits, (u32, u64), bool)>),
+    /// The ids of all items that look like passwords and keys.
+    Secrets(HashSet<String>),
     /// Something was picked in the menu of the system tray. The token lets a window come to the front.
     Tray(tray::Picked, String),
     /// Matches for the search with this number, without formats.
@@ -94,7 +98,7 @@ pub enum News {
     Damaged(String),
     /// An added item turned out to be pinned already.
     Pinned(String),
-    /// The daemon removed these, because they were over a limit.
+    /// The daemon removed these: they were over a limit, or passwords and keys.
     Expired(Vec<String>),
     /// The shortcut was pressed.
     Open,
@@ -147,6 +151,11 @@ trait History {
     fn set_limits(&self, items: u32, days: u32, megabytes: u32) -> zbus::Result<()>;
     fn usage(&self) -> zbus::Result<(u32, u64)>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
+    fn secrets(&self) -> zbus::Result<HashSet<String>>;
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn hide_secrets(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_hide_secrets(&self, hide: bool) -> zbus::Result<()>;
     #[zbus(signal)]
     fn expired(&self, ids: Vec<String>) -> zbus::Result<()>;
     // Asked for after every change instead: the daemon only finds damage while it does something.
@@ -395,6 +404,14 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
                 }
                 daemon.limits(Showing::Update).await;
             }
+            Ok(Request::HideSecrets(hide)) => {
+                if let Err(error) = daemon.history.set_hide_secrets(hide).await {
+                    eprintln!("vstack-kde: {error}");
+                    notify("The setting could not be saved.");
+                }
+                daemon.secrets().await;
+                daemon.limits(Showing::Update).await;
+            }
             Ok(Request::Change(change)) => {
                 daemon.queue.push(change);
                 daemon.queue.save(); // before it is sent, because that may take until after a logout
@@ -470,6 +487,9 @@ impl Daemon<'_> {
                 Err(error) => return Err(error),
             }
         }
+        if sent || self.stale {
+            self.secrets().await;
+        }
         if self.stale {
             let (items, count) = self.recent().await?;
             self.origins(&items).await;
@@ -521,8 +541,10 @@ impl Daemon<'_> {
     }
 
     async fn limits(&self, showing: Showing) {
-        let limits =
-            async { Ok::<_, zbus::Error>((self.history.limits().await?, self.history.usage().await?)) };
+        let limits = async {
+            let hides = self.history.hide_secrets().await?;
+            Ok::<_, zbus::Error>((self.history.limits().await?, self.history.usage().await?, hides))
+        };
         let limits =
             limits.await.inspect_err(|error| eprintln!("vstack-kde: the limits are not known: {error}"));
         self.news.send(News::Limits(showing, limits.ok()));
@@ -548,6 +570,13 @@ impl Daemon<'_> {
         });
         self.news.send(News::Found(number, found.collect()));
         let _ = self.check_damage().await;
+    }
+
+    async fn secrets(&self) {
+        match self.history.secrets().await {
+            Ok(secrets) => self.news.send(News::Secrets(secrets)),
+            Err(error) => eprintln!("vstack-kde: passwords and keys may be visible: {error}"),
+        }
     }
 
     /// The list also works without them.

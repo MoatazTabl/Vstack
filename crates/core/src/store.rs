@@ -24,6 +24,9 @@ const STEP_BYTES: usize = 200_000;
 /// Of each text in `older`.
 const GLANCE_CHARS: usize = 10_000;
 
+/// How long passwords and keys are kept after they were last used, unless they are pinned.
+pub const SECRET_SECONDS: i64 = 60;
+
 /// What became of an item that was added.
 #[derive(Debug, PartialEq)]
 pub struct Added {
@@ -113,6 +116,13 @@ CREATE INDEX large_item ON large(item);
 PRAGMA user_version = 4;
 ";
 
+/// Version 5: when a password or key is deleted, or 0 for everything else.
+const ADD_SECRETS: &str = "
+ALTER TABLE items ADD COLUMN expires INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX items_expires ON items(expires) WHERE expires > 0;
+PRAGMA user_version = 5;
+";
+
 const DELETE_TRIGGER: &str = "
 CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
     INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
@@ -166,6 +176,11 @@ impl Store {
         if version < 4 {
             let tx = db.transaction()?;
             tx.execute_batch(ADD_LARGE)?;
+            tx.commit()?;
+        }
+        if version < 5 {
+            let tx = db.transaction()?;
+            tx.execute_batch(ADD_SECRETS)?;
             tx.commit()?;
         }
         let mut store = Self { db, vocabulary: None, last_batch: 0, folder };
@@ -317,7 +332,58 @@ impl Store {
 
     pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
         self.db.execute("UPDATE items SET pinned = ? WHERE id = ?", params![pinned, id])?;
+        if !pinned {
+            // It would be gone at once.
+            self.db.execute(
+                "UPDATE items SET expires = ? WHERE id = ? AND expires > 0",
+                params![now() + SECRET_SECONDS, id],
+            )?;
+        }
         Ok(())
+    }
+
+    /// This is a password or key: hide it, and delete it soon.
+    pub fn set_secret(&mut self, id: &str) -> Result<()> {
+        self.db.execute("UPDATE items SET expires = ? WHERE id = ?", params![now() + SECRET_SECONDS, id])?;
+        Ok(())
+    }
+
+    /// The ids of all passwords and keys.
+    pub fn secrets(&self) -> Result<Vec<String>> {
+        let mut query = self.db.prepare_cached("SELECT id FROM kept WHERE expires > 0")?;
+        query.query_map([], |row| row.get(0))?.collect()
+    }
+
+    /// Treat them like everything else from now on.
+    pub fn forget_secrets(&mut self) -> Result<()> {
+        self.db.execute("UPDATE items SET expires = 0 WHERE expires > 0", [])?;
+        Ok(())
+    }
+
+    /// In how many seconds the next one has to be deleted, or none if there are only pinned ones.
+    pub fn next_secret(&self, now: i64) -> Result<Option<i64>> {
+        const NEXT: &str = "SELECT min(expires) FROM kept WHERE expires > 0 AND NOT pinned";
+        let next: Option<i64> = self.db.query_row(NEXT, [], |row| row.get(0))?;
+        // More than that, if the clock was set back.
+        Ok(next.map(|time| time - now).map(|left| if left > SECRET_SECONDS { 0 } else { left.max(0) }))
+    }
+
+    /// Delete the ones whose time is up, and return their ids.
+    pub fn expire_secrets(&mut self, now: i64) -> Result<Vec<String>> {
+        const OVER: &str = "expires > 0 AND NOT pinned AND expires NOT BETWEEN ?1 + 1 AND ?1 + ?2";
+        let ids = {
+            let mut over = self.db.prepare(&format!("SELECT id FROM kept WHERE {OVER}"))?;
+            over.query_map([now, SECRET_SECONDS], |row| row.get(0))?.collect::<Result<Vec<String>>>()?
+        };
+        if !ids.is_empty() {
+            self.vocabulary = None;
+            let tx = self.db.transaction()?;
+            for id in &ids {
+                tx.execute("DELETE FROM items WHERE id = ?", [id])?;
+            }
+            tx.commit()?;
+        }
+        Ok(ids)
     }
 
     /// Remember which app an item was copied from.
@@ -571,10 +637,18 @@ fn file_error(error: io::Error) -> Error {
 }
 
 fn to_top(db: &Connection, id: &str) -> Result<()> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+    let now = now();
     db.execute(
         "UPDATE items SET used_at = ?, seq = (SELECT max(seq) + 1 FROM items) WHERE id = ?",
         params![now, id],
     )?;
+    db.execute(
+        "UPDATE items SET expires = ? WHERE id = ? AND expires > 0",
+        params![now + SECRET_SECONDS, id],
+    )?;
     Ok(())
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }

@@ -5,6 +5,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {HIDDEN} from './history.js';
+
 const DONE_MS = 1200;
 const GAP = 8;  // from the top bar
 const TEXT_CHARS = 100;
@@ -56,8 +58,8 @@ export class Pill {
         this.actor.destroy();
     }
 
-    showNext({item, place, count}) {
-        const text = item.text.slice(0, TEXT_CHARS * 4).trim().replace(/\s+/g, ' ').slice(0, TEXT_CHARS).toWellFormed();
+    showNext({item, place, count}, secret) {
+        const text = secret ? HIDDEN : item.text.slice(0, TEXT_CHARS * 4).trim().replace(/\s+/g, ' ').slice(0, TEXT_CHARS).toWellFormed();
         this._show('Next to paste', text, `${place} of ${count}`);
     }
 

@@ -32,7 +32,7 @@ const start = () => new Daemon(loaded => {
 }, () => {}, () => notices++, path => {
     damaged.push(path);
     items.toReversed().forEach(push);  // like the extension
-});
+}, () => {}, () => {});
 let daemon = start();
 await until(() => recent === '', 'an empty history is loaded');
 

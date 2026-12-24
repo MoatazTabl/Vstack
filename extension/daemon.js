@@ -60,13 +60,16 @@ export class Daemon {
      * @param {Function} onRejected called when the daemon can't save changes, once until all are saved
      * @param {Function} onDamaged called when the history starts empty because its file was damaged,
      *     with the path where that file is kept
-     * @param {Function} onExpired called with the ids of copies that were removed because of a limit
+     * @param {Function} onExpired called with the ids of copies that were removed: they were over a limit,
+     *     or passwords and keys
+     * @param {Function} onSecrets called with the ids of all copies that look like passwords and keys
      */
-    constructor(onRecent, onPinned, onRejected, onDamaged, onExpired) {
+    constructor(onRecent, onPinned, onRejected, onDamaged, onExpired, onSecrets) {
         this._onRecent = onRecent;
         this._onPinned = onPinned;
         this._onRejected = onRejected;
         this._onDamaged = onDamaged;
+        this._onSecrets = onSecrets;
         this._queue = new Queue(waiting);
         this._changes = 0;
         this._cancellable = new Gio.Cancellable();
@@ -80,7 +83,8 @@ export class Daemon {
                 this._load();
             }, null);
         this._signalId = Gio.DBus.session.signal_subscribe(APP_ID, PROPERTIES, 'PropertiesChanged', OBJECT_PATH,
-            INTERFACE, Gio.DBusSignalFlags.NONE, () => this._checkDamage().catch(error => this._warn(error)));
+            INTERFACE, Gio.DBusSignalFlags.NONE,
+            () => Promise.all([this._checkDamage(), this._findSecrets()]).catch(error => this._warn(error)));
     }
 
     destroy() {
@@ -97,7 +101,7 @@ export class Daemon {
         if (['clear', 'restore', 'unclear'].includes(op.type))
             this._load();  // older pinned items move up, or items come back
         else
-            this._flush().catch(() => {});
+            this._flush().then(() => this._findSecrets()).catch(() => {});
     }
 
     async get(id) {
@@ -130,6 +134,7 @@ export class Daemon {
                 items.push(...(await this._list('Pinned', Infinity)).filter(({id}) => !ids.has(id)));
                 await this._checkDamage();  // it may add changes, to fill the new file
             } while (changes !== this._changes);
+            await this._findSecrets();
             this._onRecent(this._queue.apply(items));
         } catch (error) {
             this._warn(error);
@@ -149,6 +154,10 @@ export class Daemon {
                 .filter(({formats}) => !isImage([...formats.keys()])));
         }
         return items;
+    }
+
+    async _findSecrets() {
+        this._onSecrets((await this._call('Secrets', [])).deepUnpack()[0]);
     }
 
     async _checkDamage() {

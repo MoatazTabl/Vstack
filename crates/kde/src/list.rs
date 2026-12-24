@@ -34,6 +34,8 @@ pub struct List {
     kinds: HashMap<String, Kind>,
     /// The app that each item was copied from, and when it was last used.
     origins: HashMap<String, (String, i64)>,
+    /// What looks like a password or key, and shouldn't be shown.
+    secrets: HashSet<String>,
     /// Removed here, but the daemon may not know yet.
     removed: HashSet<String>,
     /// The latest removals, which can still be undone.
@@ -121,6 +123,14 @@ impl List {
             }
             known.1 = known.1.max(used_at);
         }
+    }
+
+    pub fn set_secrets(&mut self, secrets: HashSet<String>) {
+        self.secrets = secrets;
+    }
+
+    pub fn is_secret(&self, id: &str) -> bool {
+        self.secrets.contains(id)
     }
 
     /// The latest copy came from this app.

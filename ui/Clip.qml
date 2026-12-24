@@ -39,7 +39,7 @@ Item {
 
         Icon {
             color: Theme.dark
-            path: ({
+            path: root.copy.secret ? "M7.500 5.500a2.750 2.750 0 1 1-5.500 0a2.750 2.750 0 0 1 5.500 0zM6.700 7.450 13.500 14.250M10.500 11.250 12.500 9.250" : ({
                     code: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
                     image: "M2.5 3.5h11v9h-11zM2.5 10.5 6 7.5l2.5 2.200 2-1.700 3 2.500",
                     file: "M4 2h5l3.500 3.500V14H4zM9 2v3.500h3.500",
@@ -112,7 +112,7 @@ Item {
     }
     Label {
         color: root.ink
-        font.strikeout: root.copy.gone
+        font.strikeout: root.copy.gone === true
         font.family: root.copy.kind === "code" ? Theme.mono : Theme.sans
         height: 16
         // What matched the search has a line under it.
@@ -127,7 +127,7 @@ Item {
         color: !root.chosen ? "#d5dbe3" : root.ink === Theme.dark ? "#30363f" : root.ink
         height: 14
         // On the same side as the title.
-        horizontalAlignment: root.copy.rtl ? Text.AlignRight : Text.AlignLeft
+        horizontalAlignment: root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft
         size: 11
         text: root.copy.details
         width: 202

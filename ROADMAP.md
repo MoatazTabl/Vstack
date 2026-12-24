@@ -27,6 +27,10 @@ Found by trying everyday cases after milestone 3.
 - Needed because Vstack can only skip passwords that the app marks.
 - First step: check how reliably the shell can tell which app a copy came from. The focused window may not be the source.
 
+**Passwords and keys** (done)
+- What looks like one is covered in the list and deleted a minute after its last use, unless it is pinned. It can be turned off.
+- When in doubt it is not one, because deleting something else would be worse.
+
 **One-time codes**
 - Short numeric codes are deleted after a few minutes. Optional and off by default, because it will sometimes guess wrong.
 - Pinned copies are never deleted this way.
@@ -68,7 +72,7 @@ Found by trying everyday cases after milestone 3.
 - Esc goes back to the list. Enter pastes.
 - Opening the popup must not get slower because of it.
 
-**Edit before pasting**
+**Edit before pasting** (done)
 - Text can be edited in the full view. The edit is saved as a new copy, so the original stays exact.
 
 **Filter by type** (done on KDE, as tabs)
@@ -91,7 +95,6 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 **Done on KDE:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
 
 **Still to do, in this order**
-- Hide what looks like a key or password, and delete it after a minute.
 - First start. The settings and the tray menu are done on KDE.
 - Send a copy to a phone with LocalSend.
 - A light version. It isn't designed yet.
@@ -108,7 +111,7 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 ## Milestone 5: ready for daily use
 
-- Settings page for GNOME. On KDE it has the limits and the animations; the shortcut and excluded apps are missing.
+- More settings for GNOME: its page only has the switch for hiding passwords and keys. On KDE the shortcut and excluded apps are missing.
 - Notice when another GNOME extension uses Super+V too, and say so.
 - Top bar icon for GNOME: pause capture, clear history, settings.
 - Start at login.

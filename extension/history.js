@@ -6,6 +6,7 @@ export const TEXT = 'text/plain;charset=utf-8';
 export const HTML = 'text/html';
 export const RTF = 'text/rtf';
 export const MAX_ITEMS = 200;
+export const HIDDEN = '•'.repeat(12);  // instead of a password or key
 
 /** Readable text for a copy that came with HTML only. */
 export function htmlToText(html) {
@@ -48,6 +49,7 @@ const identical = (a, b) => a.formats.size === b.formats.size &&
 export class History {
     constructor(onChange, now = Date.now) {
         this.items = [];
+        this.secrets = new Set();  // the ids of what looks like a password or key, and shouldn't be shown
         this._onChange = onChange;
         this._now = now;
         this._removals = [];
@@ -109,6 +111,14 @@ export class History {
     load(items) {
         const known = new Map(this.items.map(item => [item.id, item]));
         this.items = items.map(item => Object.assign(known.get(item.id) ?? item, {pinned: item.pinned}));
+        this._onChange(null);
+    }
+
+    /** The daemon knows which items these are. */
+    setSecrets(ids) {
+        if (ids.length === this.secrets.size && ids.every(id => this.secrets.has(id)))
+            return;
+        this.secrets = new Set(ids);
         this._onChange(null);
     }
 

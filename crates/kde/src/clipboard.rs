@@ -90,8 +90,8 @@ impl Clipboard {
     }
 
     /// Put an item on the clipboard, in every saved format or as plain text only.
-    pub fn offer(&self, item: &Item, files: &Files, plain: bool, qh: &QueueHandle<Desktop>) {
-        self.offer_as(item, files, plain, None, qh);
+    pub fn offer(&self, item: &Item, files: &Files, plain: bool, secret: bool, qh: &QueueHandle<Desktop>) {
+        self.offer_as(item, files, plain, secret, None, qh);
     }
 
     /// The same, but tell when it was pasted or replaced.
@@ -103,7 +103,7 @@ impl Clipboard {
         news: Mailbox,
         qh: &QueueHandle<Desktop>,
     ) {
-        self.offer_as(item, files, false, Some(Watch { number, start: Instant::now(), news }), qh);
+        self.offer_as(item, files, false, true, Some(Watch { number, start: Instant::now(), news }), qh);
     }
 
     fn offer_as(
@@ -111,6 +111,7 @@ impl Clipboard {
         item: &Item,
         files: &Files,
         plain: bool,
+        secret: bool,
         watch: Option<Watch>,
         qh: &QueueHandle<Desktop>,
     ) {
@@ -127,7 +128,7 @@ impl Clipboard {
         });
         let mut formats = contents(item, &detached.collect(), plain);
         formats.push((MARKER.into(), Contents::Bytes(Arc::default())));
-        if watch.is_some() {
+        if secret {
             // KDE's own clipboard doesn't read these.
             formats.push((HINT.into(), Contents::Bytes(b"secret".as_slice().into())));
         }
@@ -249,6 +250,19 @@ fn read(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<(
         None => "Image".into(),
     };
     item(text, copy.formats, copy.files)
+}
+
+/// A new item that is only this text.
+pub fn text_item(text: &str) -> io::Result<(Item, Files)> {
+    let (mut formats, mut files) = (Vec::new(), Files::new());
+    if text.len() <= LARGE {
+        formats.push((TEXT.into(), text.into()));
+    } else {
+        let mut file = large::unnamed()?;
+        file.write_all(text.as_bytes())?;
+        files.push((TEXT.into(), Arc::new(file)));
+    }
+    item(text.chars().take(MAX_TEXT).collect(), formats, files)?.ok_or_else(|| io::ErrorKind::Other.into())
 }
 
 fn item(text: String, formats: Vec<(String, Vec<u8>)>, files: Files) -> io::Result<Option<(Item, Files)>> {
