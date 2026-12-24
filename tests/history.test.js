@@ -12,10 +12,11 @@ const item = (text, html) => {
 };
 let changes = 0;
 let last;
+let time = 0;
 const history = new History(op => {
     changes++;
     last = op;
-});
+}, () => time);
 const order = () => history.items.map(({text}) => text).join();
 
 ['a', 'b', 'c', 'a'].forEach(text => history.add(item(text)));
@@ -53,6 +54,25 @@ history.add(item('kept'));
 history.togglePin(history.items[0]);
 history.expire([history.items[0].id]);
 check(history.items[0].text === 'kept', 'a pinned copy never expires');
+
+time += 10001;
+history.load(['1', '2', '3', '4'].map(text => item(text)));
+history.togglePin(history.items[1]);
+const [, two, three] = history.items;
+history.remove(two);
+history.remove(three);
+history.add(item('5'));
+check(order() === '5,1,4', order());
+check(history.undo() && order() === '5,1,3,4' && last.type === 'restore' && last.id === three.id, 'undo the last removal');
+check(history.undo() && order() === '5,1,2,3,4' && history.items[2] === two && two.pinned, 'then the one before, with its pin');
+check(!history.undo(), 'nothing left to undo');
+history.clear();
+check(order() === '2', 'cleared');
+time += 10000;
+check(history.undo() && order() === '5,1,2,3,4' && last.type === 'unclear', 'undo "Clear all"');
+history.remove(two);
+time += 10001;
+check(!history.undo() && order() === '5,1,3,4', 'too late');
 
 check(htmlToText('<style>x{}</style><p>a &lt;b&gt;&#39;</p><div>  c<br>d&#x41;</div>') === "a <b>'\n  c\ndA", 'html to text');
 check(htmlToText('&#99999999;') === '&#99999999;', 'bad entity is left alone');
