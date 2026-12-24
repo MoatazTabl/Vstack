@@ -1,10 +1,12 @@
 //! The latest items, and which of them the popup shows. Same rules as `extension/history.js`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use vstack_ipc::Item;
 
-use crate::bus::MAX_ITEMS;
+use crate::bus::{MAX_ITEMS, Origin};
+use crate::kind::{Kind, Tab};
 use crate::queue::Change;
 
 /// Of each recent item. The daemon searches the rest.
@@ -17,7 +19,12 @@ pub struct List {
     /// Matches from the full history that aren't in `items`. Without formats: the daemon has them.
     found: Vec<Item>,
     query: String,
+    tab: Tab,
     rows: Vec<Row>,
+    /// What each item is, once it was asked for.
+    kinds: HashMap<String, Kind>,
+    /// The app that each item was copied from, and when it was last used.
+    origins: HashMap<String, (String, i64)>,
     /// Removed here, but the daemon may not know yet.
     removed: HashSet<String>,
 }
@@ -46,6 +53,47 @@ impl List {
 
     pub fn query(&self) -> &str {
         &self.query
+    }
+
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    pub fn show_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.filter();
+    }
+
+    /// Whether there is nothing at all.
+    pub fn is_unused(&self) -> bool {
+        self.items.is_empty() && self.query.is_empty() && self.tab == Tab::All
+    }
+
+    pub fn kind(&self, item: &Item) -> Kind {
+        self.kinds.get(&item.id).copied().unwrap_or_else(|| Kind::of(&item.text))
+    }
+
+    /// The app that an item was copied from and when it was last used, as far as that is known.
+    pub fn origin(&self, id: &str) -> (&str, i64) {
+        self.origins.get(id).map_or(("", 0), |(app, used_at)| (app, *used_at))
+    }
+
+    pub fn learn(&mut self, origins: Vec<Origin>) {
+        for (id, app, used_at) in origins {
+            let known = self.origins.entry(id).or_default();
+            // What was copied since then is newer.
+            if known.0.is_empty() {
+                known.0 = app;
+            }
+            known.1 = known.1.max(used_at);
+        }
+    }
+
+    /// The latest copy came from this app.
+    pub fn copied_from(&mut self, app: String) -> Option<Change> {
+        let id = self.items.first()?.id.clone();
+        self.origins.entry(id.clone()).or_default().0 = app.clone();
+        (!app.is_empty()).then_some(Change::App { id, app })
     }
 
     /// Whether "Clear all" would do anything.
@@ -125,6 +173,9 @@ impl List {
     pub fn set_pinned(&mut self, id: &str, pinned: bool) {
         let both = self.items.iter_mut().chain(&mut self.found);
         both.filter(|item| item.id == id).for_each(|item| item.pinned = pinned);
+        if self.tab == Tab::Pinned {
+            self.filter();
+        }
     }
 
     /// Remove everything that isn't pinned.
@@ -139,10 +190,16 @@ impl List {
 
     /// Everything again, oldest first, for a new and empty history file.
     pub fn refill(&self) -> Vec<Change> {
-        self.items.iter().rev().cloned().map(Change::Add).collect()
+        let changes = self.items.iter().rev().flat_map(|item| {
+            let (id, app) = (item.id.clone(), self.origin(&item.id).0.to_string());
+            [Some(Change::Add(item.clone())), (!app.is_empty()).then_some(Change::App { id, app })]
+        });
+        changes.flatten().collect()
     }
 
     fn put_first(&mut self, item: Item) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+        self.origins.entry(item.id.clone()).or_default().1 = now;
         self.items.insert(0, item);
         if self.items.len() > MAX_ITEMS {
             // Pinned ones are always listed, however many there are.
@@ -170,7 +227,27 @@ impl List {
             }
         });
         let more: Vec<Row> = if terms.is_empty() { Vec::new() } else { more.collect() };
-        self.rows = recent.into_iter().map(Row::Recent).chain(more).collect();
+        let rows = recent.into_iter().map(Row::Recent).chain(more);
+        for item in self.items.iter().chain(&self.found) {
+            if !self.kinds.contains_key(&item.id) {
+                self.kinds.insert(item.id.clone(), Kind::of(&item.text));
+            }
+        }
+        // Those of items that are gone.
+        if self.kinds.len() > 4 * MAX_ITEMS + 2 * (self.items.len() + self.found.len()) {
+            let ids: HashSet<&String> = self.items.iter().chain(&self.found).map(|item| &item.id).collect();
+            self.kinds.retain(|id, _| ids.contains(id));
+            self.origins.retain(|id, _| ids.contains(id));
+        }
+        self.rows = rows
+            .filter(|row| {
+                let item = match *row {
+                    Row::Recent(index) => &self.items[index],
+                    Row::Found(index) => &self.found[index],
+                };
+                self.tab.shows(self.kind(item), item.pinned)
+            })
+            .collect();
     }
 }
 
@@ -235,6 +312,34 @@ mod tests {
         assert!(list.get(1).unwrap().pinned);
         list.search(String::new());
         assert_eq!(shown(&list), "a b c");
+    }
+
+    #[test]
+    fn tabs_show_one_kind() {
+        let mut list = List::default();
+        list.load(vec![item("a", "hello"), item("b", "https://example.com"), item("c", "cargo build")]);
+        list.show_tab(Tab::Links);
+        assert_eq!(shown(&list), "b");
+        list.show_tab(Tab::Pinned);
+        assert_eq!((shown(&list).as_str(), list.is_unused()), ("", false));
+        list.set_pinned("a", true);
+        list.show_tab(Tab::Pinned);
+        assert_eq!(shown(&list), "a");
+        list.toggle_pin(0);
+        assert_eq!(shown(&list), "", "an unpinned item leaves this tab");
+    }
+
+    #[test]
+    fn remembers_the_app_of_a_copy() {
+        let mut list = List::default();
+        list.add(item("a", "one"));
+        assert!(matches!(list.copied_from("Kate".into()), Some(Change::App { id, .. }) if id == "a"));
+        list.learn(vec![("a".into(), "Old".into(), 5), ("b".into(), "Firefox".into(), 7)]);
+        assert_eq!(list.origin("a").0, "Kate");
+        assert!(list.origin("a").1 > 5);
+        assert_eq!(list.origin("b"), ("Firefox", 7));
+        assert_eq!(list.refill().len(), 2);
+        assert!(list.copied_from(String::new()).is_none());
     }
 
     #[test]

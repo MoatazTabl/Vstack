@@ -31,7 +31,10 @@ makepkg -si
 
 Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can change both shortcuts in System Settings.
 
-- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, light and dark, Arabic and English keyboards.
+- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The look is dark only, whatever KDE uses. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
+- **Tabs:** text (with colors), code, links and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
+- **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it.
+- **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
 - **Differences from GNOME:** copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
@@ -80,6 +83,9 @@ Press Super+V inside that window.
 | Enter or click | Paste with formatting |
 | Shift+Enter or Shift+click | Paste as plain text |
 | Any letter | Search |
+| Right, Left | Open or close the preview, while the search is empty (KDE only) |
+| Tab | Actions, such as pasting code on one line (KDE only) |
+| Ctrl+Tab | Next tab (KDE only) |
 | Ctrl+P | Pin |
 | Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
 | Delete | Remove |

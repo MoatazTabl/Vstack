@@ -48,9 +48,24 @@ impl Paster {
         Self { keyboard, windows: HashMap::new() }
     }
 
+    /// The id of the app that has the focus.
+    fn app(&self) -> Option<&str> {
+        self.windows.values().find(|window| window.active).map(|window| window.app.as_str())
+    }
+
+    /// Its name, or its id if it has none. This is where a new copy most likely comes from: Wayland
+    /// doesn't tell.
+    pub fn app_name(&self) -> String {
+        let Some(app) = self.app() else { return String::new() };
+        let entry = desktop_entry(app);
+        let name =
+            entry.as_deref().and_then(|entry| entry.lines().find_map(|line| line.strip_prefix("Name=")));
+        name.unwrap_or(app).trim().to_string()
+    }
+
     pub fn paste(&self) {
         let Some(keyboard) = &self.keyboard else { return };
-        let app = self.windows.values().find(|window| window.active).map(|window| window.app.as_str());
+        let app = self.app();
         let keys: &[u32] =
             if app.is_some_and(is_terminal) { &[LEFT_CTRL, LEFT_SHIFT, V] } else { &[LEFT_CTRL, V] };
         keys.iter().for_each(|&key| keyboard.keyboard_key(key, 1));
@@ -58,17 +73,20 @@ impl Paster {
     }
 }
 
-fn is_terminal(app: &str) -> bool {
+fn desktop_entry(app: &str) -> Option<String> {
     let data = env::var("XDG_DATA_DIRS").ok().filter(|folders| !folders.is_empty());
     let data = data.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     let own = env::home_dir().map(|home| home.join(".local/share"));
     own.into_iter()
         .chain(data.split(':').map(PathBuf::from))
         .find_map(|folder| fs::read_to_string(folder.join(format!("applications/{app}.desktop"))).ok())
-        .is_some_and(|entry| {
-            let categories = entry.lines().find_map(|line| line.strip_prefix("Categories="));
-            categories.is_some_and(|list| list.split(';').any(|name| name == "TerminalEmulator"))
-        })
+}
+
+fn is_terminal(app: &str) -> bool {
+    desktop_entry(app).is_some_and(|entry| {
+        let categories = entry.lines().find_map(|line| line.strip_prefix("Categories="));
+        categories.is_some_and(|list| list.split(';').any(|name| name == "TerminalEmulator"))
+    })
 }
 
 struct Windows;

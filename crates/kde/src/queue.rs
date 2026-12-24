@@ -20,6 +20,11 @@ pub const RETRY_REFUSED: Duration = Duration::from_secs(60);
 pub enum Change {
     Add(Item),
     Touch(String),
+    /// Tell the name of the app that an item was copied from.
+    App {
+        id: String,
+        app: String,
+    },
     Lasting(Lasting),
 }
 
@@ -46,7 +51,9 @@ impl Change {
     fn id(&self) -> Option<&str> {
         match self {
             Self::Add(item) => Some(&item.id),
-            Self::Touch(id) | Self::Lasting(Lasting::Remove { id } | Lasting::Pin { id, .. }) => Some(id),
+            Self::Touch(id)
+            | Self::App { id, .. }
+            | Self::Lasting(Lasting::Remove { id } | Lasting::Pin { id, .. }) => Some(id),
             Self::Lasting(Lasting::Clear) => None,
         }
     }
@@ -162,6 +169,7 @@ impl Queue {
                     known.map(|index| items.remove(index));
                     items.insert(0, item.clone());
                 }
+                Change::App { .. } => {}
                 Change::Touch(_) => {
                     if let Some(index) = known {
                         items[..=index].rotate_right(1);
@@ -215,6 +223,7 @@ mod tests {
         let kind = match change {
             Change::Add(_) => "add",
             Change::Touch(_) => "touch",
+            Change::App { .. } => "app",
             Change::Lasting(Lasting::Remove { .. }) => "remove",
             Change::Lasting(Lasting::Pin { .. }) => "pin",
             Change::Lasting(Lasting::Clear) => "clear",

@@ -16,6 +16,14 @@ const ALWAYS_KEPT: u32 = 200;
 const STEP_ITEMS: u32 = 20;
 const STEP_BYTES: usize = 200_000;
 
+pub struct Origin {
+    pub id: String,
+    /// The name of the app, or empty if it isn't known.
+    pub app: String,
+    /// In seconds since 1970.
+    pub used_at: i64,
+}
+
 /// How much history to keep. Pinned items count, but are never removed.
 pub struct Limits {
     pub items: u32,
@@ -60,6 +68,12 @@ END;
 PRAGMA user_version = 1;
 ";
 
+/// Version 2: the name of the app that each item was copied from, or empty.
+const ADD_APP: &str = "
+ALTER TABLE items ADD COLUMN app TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 2;
+";
+
 const DELETE_TRIGGER: &str = "
 CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
     INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
@@ -94,6 +108,11 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(SCHEMA)?;
             tx.execute_batch(DELETE_TRIGGER)?;
+            tx.commit()?;
+        }
+        if version < 2 {
+            let tx = db.transaction()?;
+            tx.execute_batch(ADD_APP)?;
             tx.commit()?;
         }
         Ok(Self { db, vocabulary: None })
@@ -147,6 +166,24 @@ impl Store {
     pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
         self.db.execute("UPDATE items SET pinned = ? WHERE id = ?", params![pinned, id])?;
         Ok(())
+    }
+
+    /// Remember which app an item was copied from.
+    pub fn set_app(&mut self, id: &str, app: &str) -> Result<()> {
+        self.db.execute("UPDATE items SET app = ? WHERE id = ?", [app, id])?;
+        Ok(())
+    }
+
+    /// Where these items were copied from, and when they were last used. Unknown ids are left out.
+    pub fn origins(&self, ids: &[String]) -> Result<Vec<Origin>> {
+        let mut query = self.db.prepare_cached("SELECT app, used_at FROM items WHERE id = ?")?;
+        let mut origins = Vec::new();
+        for id in ids {
+            let origin = query
+                .query_row([id], |row| Ok(Origin { id: id.clone(), app: row.get(0)?, used_at: row.get(1)? }));
+            origins.extend(origin.optional()?);
+        }
+        Ok(origins)
     }
 
     /// Remove everything that isn't pinned, and give the space back.

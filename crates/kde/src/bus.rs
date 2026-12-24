@@ -47,12 +47,14 @@ pub enum Request {
 }
 
 pub enum News {
+    /// Where items were copied from, and when they were last used. Sent before the items themselves.
+    Origins(Vec<Origin>),
     /// The latest items, newest first. Sent at the start and after a clear, when older ones move up.
     Recent(Vec<Item>),
     /// Matches for the search with this number, without formats.
     Found(u64, Vec<Item>),
-    /// The requested item, if it could be loaded.
-    Loaded(Option<Item>),
+    /// The item with this id, if it could be loaded.
+    Loaded(String, Option<Item>),
     /// The history starts empty, because its file was damaged. That file is kept here.
     Damaged(String),
     /// An added item turned out to be pinned already.
@@ -65,12 +67,17 @@ pub enum News {
     KlipperGone,
 }
 
+/// The id, the name of the app, and seconds since 1970.
+pub type Origin = (String, String, i64);
+
 #[proxy(interface = "io.github.MoatazTabl.Vstack1")]
 trait History {
     fn add(&self, id: &str, text: &str, pinned: bool, formats: &[(String, Vec<u8>)]) -> zbus::Result<bool>;
     fn touch(&self, id: &str) -> zbus::Result<()>;
     fn remove(&self, id: &str) -> zbus::Result<()>;
     fn set_pinned(&self, id: &str, pinned: bool) -> zbus::Result<()>;
+    fn set_app(&self, id: &str, app: &str) -> zbus::Result<()>;
+    fn origins(&self, ids: &[&str]) -> zbus::Result<Vec<Origin>>;
     fn clear(&self) -> zbus::Result<()>;
     fn recent(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn pinned(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
@@ -266,7 +273,7 @@ async fn sync(
             }
             Ok(Request::Get(id)) => {
                 let item = daemon.history.get(&id).await.ok().and_then(|items| items.into_iter().next());
-                let _ = news.send(News::Loaded(item));
+                let _ = news.send(News::Loaded(id, item));
             }
             Ok(Request::Change(change)) => {
                 daemon.queue.push(change);
@@ -343,6 +350,7 @@ impl Daemon<'_> {
         }
         if self.stale {
             let items = self.recent().await?;
+            self.origins(&items).await;
             let _ = self.news.send(News::Recent(self.queue.apply(items)));
             self.stale = false;
             sent = true;
@@ -386,11 +394,21 @@ impl Daemon<'_> {
             formats: Vec::new(),
         });
         let found: Vec<Item> = found.collect();
+        self.origins(&found).await;
         let ids: Vec<String> = found.iter().map(|item| item.id.clone()).collect();
         let mut found = self.queue.apply(found);
         found.retain(|item| ids.contains(&item.id)); // not the copies that only wait here
         let _ = self.news.send(News::Found(number, found));
         let _ = self.check_damage().await;
+    }
+
+    /// The list also works without them.
+    async fn origins(&self, items: &[Item]) {
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        match self.history.origins(&ids).await {
+            Ok(origins) => drop(self.news.send(News::Origins(origins))),
+            Err(error) => eprintln!("vstack-kde: apps and times are missing: {error}"),
+        }
     }
 
     async fn check_damage(&mut self) -> zbus::Result<()> {
@@ -425,6 +443,7 @@ async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<bool
     match change {
         Change::Add(item) => return history.add(&item.id, &item.text, item.pinned, &item.formats).await,
         Change::Touch(id) => history.touch(id).await?,
+        Change::App { id, app } => history.set_app(id, app).await?,
         Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,
         Change::Lasting(Lasting::Pin { id, pinned }) => history.set_pinned(id, *pinned).await?,
         Change::Lasting(Lasting::Clear) => history.clear().await?,
