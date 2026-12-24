@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use limits::Picked;
-use vstack_core::{Store, is_damage, is_secret, set_aside};
+use vstack_core::{Mark, Store, is_damage, is_key, is_like_password, is_password_app, set_aside};
 use vstack_ipc::{APP_ID, Item, MAX_BYTES, Match, OBJECT_PATH, UNDO};
 use zbus::OwnedFd;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
@@ -157,15 +157,19 @@ impl History {
         let item = vstack_core::Item { id, text, pinned, formats, large: Vec::new() };
         let is_text =
             item.formats.iter().all(|(mime, _)| mime.starts_with("text/") && mime != "text/uri-list");
-        let secret = is_text && is_secret(&item.text) && self.hide_secrets();
+        let mark = match &item.text {
+            _ if !is_text || !self.hide_secrets() => None,
+            text if is_key(text) => Some(Mark::Certain),
+            text => is_like_password(text).then_some(Mark::Guess),
+        };
         let pinned = self.run(|store| {
             let pinned = store.add(&item)?;
-            if secret {
-                store.set_secret(&item.id)?;
+            if let Some(mark) = mark {
+                store.mark(&item.id, mark)?;
             }
             Ok(pinned)
         })?;
-        if secret {
+        if mark == Some(Mark::Certain) {
             self.look_for_secrets();
         }
         let _ = self.on_add.send(()); // nobody listens while quitting
@@ -234,9 +238,27 @@ impl History {
         Ok(())
     }
 
-    /// Remember the name of the app that an item was copied from.
-    fn set_app(&self, id: &str, app: &str) -> fdo::Result<()> {
-        self.run(|store| store.set_app(id, app))
+    /// Remember the name of the app that an item was copied from, unless it is empty. `source` is its id, or
+    /// several. What comes from a password manager is a password.
+    fn set_app(&self, id: &str, app: &str, source: &str) -> fdo::Result<()> {
+        let secret = is_password_app(source) && self.hide_secrets();
+        self.run(|store| {
+            if !app.is_empty() {
+                store.set_app(id, app)?;
+            }
+            if secret { store.mark(id, Mark::Certain) } else { Ok(()) }
+        })?;
+        if secret {
+            self.look_for_secrets();
+        }
+        Ok(())
+    }
+
+    /// The user says whether this is a password or key.
+    fn set_secret(&self, id: &str, secret: bool) -> fdo::Result<()> {
+        self.run(|store| store.mark(id, if secret { Mark::Yes } else { Mark::No }))?;
+        self.look_for_secrets();
+        Ok(())
     }
 
     /// The id, the app, and when it was last used in seconds since 1970. Unknown ids are left out.
@@ -310,9 +332,9 @@ impl History {
         self.run(|store| Ok((store.count()?, store.used_bytes()? as u64)))
     }
 
-    /// The ids of what looks like a password or key. It shouldn't be shown, and is deleted a minute after
-    /// its last use unless it is pinned.
-    fn secrets(&self) -> fdo::Result<Vec<String>> {
+    /// The ids of what shouldn't be shown: passwords and keys, which are deleted a minute after their last use
+    /// unless they are pinned, and what only looks like one, which is kept.
+    fn secrets(&self) -> fdo::Result<(Vec<String>, Vec<String>)> {
         self.run(|store| store.secrets())
     }
 

@@ -296,9 +296,15 @@ Item {
         } else {
             const id = current.id;
             panel.acting = false;
-            tell(action, {
-                id: id
-            });
+            if (action === "hide" || action === "show")
+                tell("mark", {
+                    id: id,
+                    secret: action === "hide"
+                });
+            else
+                tell(action, {
+                    id: id
+                });
         }
     }
     // Each paste gives the next clip of the order from now on.

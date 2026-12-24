@@ -108,12 +108,14 @@ class VstackCard extends St.Button {
     /**
      * Show an item and return the card height for the given width.
      * `place` is its place in the paste order, or 0.
-     * `secret` is whether to show that it is a password or key instead of its text.
+     * `secret` is missing if its text can be shown, or whether it is certain that it is a password or key.
      * `excerpt` is the part of the text to show and what to mark in it, or missing to show the start.
      */
     setItem(item, index, selected, width, place, secret, excerpt) {
-        if (secret)
-            excerpt = {text: `${HIDDEN}\nPassword or key${item.pinned ? '' : ', deleted soon'}`, marks: []};
+        if (secret !== undefined) {
+            const about = item.pinned ? 'Password or key' : secret ? 'Password or key, deleted soon' : 'Looks like a password';
+            excerpt = {text: `${HIDDEN}\n${about}`, marks: []};
+        }
         this.index = index;
         this._item = item;
         this._selected = selected;
@@ -325,7 +327,14 @@ export class Popup {
         paste.connect('clicked', () => this._pasteEdited());
         const cancel = new St.Button({label: 'Cancel', style_class: 'vstack-forget', can_focus: false});
         cancel.connect('clicked', () => this._stopEditing());
+        this._mark = new St.Button({style_class: 'vstack-forget', can_focus: false});
+        this._mark.connect('clicked', () => {
+            const item = this._edited;
+            this._stopEditing();
+            this._history.mark(item, !this._history.secrets.has(item.id));
+        });
         buttons.add_child(paste);
+        buttons.add_child(this._mark);
         buttons.add_child(cancel);
         this._editor.add_child(view);
         this._editor.add_child(buttons);
@@ -527,6 +536,7 @@ export class Popup {
             return;
         this._edited = item;
         this._field.text = item.text;
+        this._mark.label = this._history.secrets.has(item.id) ? 'Not a password' : 'It\'s a password';
         this._layout();
         this._field.clutter_text.set_selection(0, 0);
         this._field.grab_key_focus();
@@ -652,7 +662,7 @@ export class Popup {
             if (!card.visible)
                 return;
             y += card.setItem(this._items[index], index, index === this._selected, this._cardWidth,
-                this._sequence.place(this._items[index].id), this._history.secrets.has(this._items[index].id),
+                this._sequence.place(this._items[index].id), this._history.secrets.get(this._items[index].id),
                 this._excerpts.get(this._items[index].id));
             if (y <= this._viewport)
                 this._lastFull = index;

@@ -331,7 +331,7 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     lineHeight: 1.3
                     size: 12
-                    text: "Hidden, and deleted a minute after its last use.\nPin it to keep it."
+                    text: box.kind === "secret" ? preview.shown.text : ""
                     visible: box.kind === "secret"
                     width: 300
                 }

@@ -16,6 +16,7 @@ use zbus::{Fd, OwnedFd};
 
 use crate::files::Known;
 use crate::large::{self, Files};
+use crate::paste::App;
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
 use crate::{Mailbox, state, tray};
 
@@ -71,7 +72,7 @@ pub enum Showing {
 
 pub enum News {
     /// Something was copied, probably in this app.
-    Copied(Item, Files, String),
+    Copied(Item, Files, App),
     /// Where items were copied from, and when they were last used. Sent before the items themselves.
     Origins(Vec<Origin>),
     /// The latest items, newest first, and after this many of them the other pinned ones. Sent at the start
@@ -83,7 +84,7 @@ pub enum News {
     /// if the daemon can't tell.
     Limits(Showing, Option<(Limits, (u32, u64), bool)>),
     /// The ids of all items that look like passwords and keys.
-    Secrets(HashSet<String>),
+    Secrets(Secrets),
     /// Something was picked in the menu of the system tray. The token lets a window come to the front.
     Tray(tray::Picked, String),
     /// Matches for the search with this number, without formats.
@@ -120,6 +121,9 @@ pub struct Found {
     pub mimes: Vec<String>,
 }
 
+/// The ids of what is a password or key and deleted soon, and of what only looks like one.
+pub type Secrets = (HashSet<String>, HashSet<String>);
+
 /// The id, the name of the app, and seconds since 1970.
 pub type Origin = (String, String, i64);
 
@@ -139,7 +143,8 @@ trait History {
     fn remove(&self, id: &str) -> zbus::Result<()>;
     fn restore(&self, id: &str) -> zbus::Result<()>;
     fn set_pinned(&self, id: &str, pinned: bool) -> zbus::Result<()>;
-    fn set_app(&self, id: &str, app: &str) -> zbus::Result<()>;
+    fn set_app(&self, id: &str, app: &str, source: &str) -> zbus::Result<()>;
+    fn set_secret(&self, id: &str, secret: bool) -> zbus::Result<()>;
     fn origins(&self, ids: &[&str]) -> zbus::Result<Vec<Origin>>;
     fn clear(&self) -> zbus::Result<()>;
     fn restore_cleared(&self) -> zbus::Result<()>;
@@ -151,7 +156,7 @@ trait History {
     fn set_limits(&self, items: u32, days: u32, megabytes: u32) -> zbus::Result<()>;
     fn usage(&self) -> zbus::Result<(u32, u64)>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
-    fn secrets(&self) -> zbus::Result<HashSet<String>>;
+    fn secrets(&self) -> zbus::Result<Secrets>;
     #[zbus(property(emits_changed_signal = "false"))]
     fn hide_secrets(&self) -> zbus::Result<bool>;
     #[zbus(property)]
@@ -628,7 +633,8 @@ async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<(boo
             return history.add_large(&item.id, &item.text, item.pinned, &item.formats, &files).await;
         }
         Change::Touch(id) => history.touch(id).await?,
-        Change::App { id, app } => history.set_app(id, app).await?,
+        Change::App { id, app, source } => history.set_app(id, app, source).await?,
+        Change::Lasting(Lasting::Secret { id, secret }) => history.set_secret(id, *secret).await?,
         Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,
         Change::Lasting(Lasting::Pin { id, pinned }) => history.set_pinned(id, *pinned).await?,
         Change::Lasting(Lasting::Clear) => history.clear().await?,

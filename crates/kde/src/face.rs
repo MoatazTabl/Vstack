@@ -30,19 +30,38 @@ pub struct Around<'a> {
     pub icon: &'a str,
     pub used_at: i64,
     pub files: &'a Known,
-    /// Whether it looks like a password or key.
-    pub secret: bool,
+    /// Set if it shouldn't be shown.
+    pub secret: Option<Secret>,
+}
+
+/// How sure it is that something is a password or key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Secret {
+    /// It is deleted soon.
+    Certain,
+    /// It is kept.
+    Guessed,
+}
+
+impl Secret {
+    fn about(self, pinned: bool) -> &'static str {
+        match self {
+            _ if pinned => "Pinned, password or key",
+            Self::Certain => "Password or key, deleted soon",
+            Self::Guessed => "Looks like a password",
+        }
+    }
 }
 
 /// In the list. `excerpt` is what to show instead of the start of the text, and `place` is the one in the
 /// paste order, or 0.
 pub fn face(item: &Item, kind: Kind, around: Around, excerpt: Option<&Excerpt>, place: usize) -> Value {
-    if around.secret {
+    if let Some(secret) = around.secret {
         return json!({
             "id": item.id,
             "title": "•".repeat(12),
             "place": place,
-            "details": if item.pinned { "Pinned, password or key" } else { "Password or key, deleted soon" },
+            "details": secret.about(item.pinned),
             "icon": around.icon,
             "kind": "text",
             "secret": true,
@@ -140,11 +159,16 @@ fn file_icon(path: &str, known: &Known) -> String {
 }
 
 /// In the window beside the list, instead of a password or key.
-pub fn covered(item: &Item, around: Around) -> Value {
+pub fn covered(item: &Item, secret: Secret, around: Around) -> Value {
     json!({
         "id": item.id,
         "kind": "secret",
         "title": "Password or key",
+        "text": match secret {
+            _ if item.pinned => "Hidden, but kept because it is pinned.",
+            Secret::Certain => "Hidden, and deleted a minute after its last use.\nPin it to keep it.",
+            Secret::Guessed => "Hidden, because it looks like a password.\nThat is only a guess, so it is kept.",
+        },
         "details": details(item.pinned, around.app, around.used_at),
     })
 }
@@ -309,7 +333,7 @@ mod tests {
     }
 
     fn around<'a>(app: &'a str, files: &'a Known) -> Around<'a> {
-        Around { app, icon: "", used_at: 0, files, secret: false }
+        Around { app, icon: "", used_at: 0, files, secret: None }
     }
 
     #[test]

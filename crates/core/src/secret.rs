@@ -1,4 +1,30 @@
-//! Tells what looks like a password or key. It is deleted soon after, so when in doubt it isn't one.
+//! Tells what is a password or key. Only what is certain is deleted. The rest is a guess: text alone can't
+//! tell whether `sunshine` is a password.
+
+/// Parts of the ids of apps that passwords are copied from, only letters and digits.
+const PASSWORD_APPS: [&str; 21] = [
+    "1password",
+    "onepassword",
+    "authenticator",
+    "bitwarden",
+    "buttercup",
+    "dashlane",
+    "enpass",
+    "goldwarden",
+    "keepass",
+    "keeperpassword",
+    "kwalletmanager",
+    "lastpass",
+    "nordpass",
+    "orggnomeworldsecrets",
+    "passwordmanager",
+    "passwordsafe",
+    "protonpass",
+    "qtpass",
+    "roboform",
+    "seahorse",
+    "vaultwarden",
+];
 
 /// How the keys of well-known services start.
 const KEYS: [&str; 26] = [
@@ -29,7 +55,8 @@ const KEYS: [&str; 26] = [
     "shpat_",
     "AGE-SECRET-KEY-",
 ];
-const KEY_LENGTH: usize = 20;
+/// Of the random part, without a sign in between.
+const KEY_LENGTH: usize = 16;
 const PASSWORD_LENGTH: std::ops::RangeInclusive<usize> = 8..=64;
 /// Of something that is only letters, digits and usual signs, but in a random order.
 const RANDOM_LENGTH: std::ops::RangeInclusive<usize> = 16..=256;
@@ -38,28 +65,44 @@ const PASSWORD_SIGNS: &str = "!@#$%^&*+?~|";
 /// Of code.
 const OPERATORS: [&str; 9] = ["&&", "||", "->", "=>", "==", "!=", "+=", "::", "/"];
 
-pub fn is_secret(text: &str) -> bool {
-    let text = text.trim();
-    if text.starts_with("-----BEGIN ") && text.contains("PRIVATE KEY") {
-        return true;
-    }
-    // Only if it was copied alone: nobody wants to lose a whole text because of a key in it.
-    if !text.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return false;
-    }
-    is_key(text) || is_token(text) || (!is_address(text) && (is_password(text) || is_random(text)))
+/// Whether copies from this app are passwords. It may be several ids of the same app.
+pub fn is_password_app(id: &str) -> bool {
+    let id: String = id.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase();
+    PASSWORD_APPS.iter().any(|app| id.contains(app))
 }
 
-fn is_key(text: &str) -> bool {
-    text.len() >= KEY_LENGTH
-        && KEYS.iter().any(|start| text.starts_with(start))
-        && text.contains(|c: char| c.is_ascii_digit())
-        && text.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+/// Whether this is certainly a key: it has the form that a service or program gives only to those.
+pub fn is_key(text: &str) -> bool {
+    let text = text.trim();
+    if text.starts_with("-----BEGIN ") && text.ends_with("-----") {
+        return text.lines().next().is_some_and(|line| line.contains("PRIVATE KEY"));
+    }
+    is_token(text)
+        || KEYS.iter().filter_map(|start| text.strip_prefix(start)).any(|rest| {
+            let is_random = |part: &str| {
+                let has = |test: fn(&u8) -> bool| part.as_bytes().iter().any(test);
+                part.len() >= KEY_LENGTH && has(u8::is_ascii_digit) && has(u8::is_ascii_alphabetic)
+            };
+            rest.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                && rest.split(['-', '_', '.']).any(is_random)
+        })
+}
+
+/// Whether this may be a password.
+pub fn is_like_password(text: &str) -> bool {
+    let text = text.trim();
+    // Only if it was copied alone: nobody wants to hide a whole text because of a password in it.
+    text.bytes().all(|byte| byte.is_ascii_graphic())
+        && !is_address(text)
+        && (is_password(text) || is_random(text))
 }
 
 /// A JSON web token.
 fn is_token(text: &str) -> bool {
-    text.starts_with("eyJ") && text.len() > 40 && text.split('.').count() == 3
+    let is_part = |part: &str| {
+        part.len() >= KEY_LENGTH && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+    };
+    text.starts_with("eyJ") && text.split('.').count() == 3 && text.split('.').all(is_part)
 }
 
 /// Of a page, a file or a person.
@@ -111,21 +154,63 @@ mod tests {
 
     // Made up, and in two parts: tools that look for leaked keys would report them.
     #[test]
-    fn passwords_and_keys_are_found() {
+    fn keys_are_certain() {
+        for (start, rest) in [
+            ("sk-", "proj-Ab12Cd34Ef56Gh78Ij90"),
+            ("ghp", "_16C7e42F292c6912E7710c838347Ae178B4a"),
+            (" AKIA", "IOSFODNN7EXAMPLE\n"),
+            ("dop_v1", "_0123456789abcdef0123456789abcdef"),
+            ("eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N"),
+            ("-----BEGIN OPENSSH PRIVATE", " KEY-----\nb3BlbnNzaC1r\n-----END OPENSSH PRIVATE KEY-----\n"),
+        ] {
+            assert!(is_key(&format!("{start}{rest}")), "{start}");
+        }
+        for text in [
+            "",
+            "Summer2024!",
+            "sk-fading-circle-delay-number-12",
+            "npm_config_cache_directory_2",
+            "hf_model_name_with_version_2024",
+            "AKIA",
+            "eyJ.a.b",
+            "-----BEGIN PUBLIC KEY-----\nab\n-----END PUBLIC KEY-----",
+            "-----BEGIN OPENSSH PRIVATE KEY----- is how such a file starts",
+            "let Key1 = \"sk-proj-Ab12Cd34Ef56Gh78Ij90\";",
+        ] {
+            assert!(!is_key(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn password_managers_are_known() {
+        for id in [
+            "org.keepassxc.KeePassXC",
+            "1Password",
+            "com.onepassword.OnePassword",
+            "Bitwarden bitwarden.desktop",
+            "me.proton.Pass proton-pass",
+            "org.gnome.World.Secrets",
+            "org.kde.kwalletmanager",
+        ] {
+            assert!(is_password_app(id), "{id}");
+        }
+        for id in ["", "org.kde.kwrite", "firefox", "org.gnome.Nautilus", "io.github.vstack.TestApp", "code"]
+        {
+            assert!(!is_password_app(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn passwords_are_guessed() {
         for (start, rest) in [
             ("Summer", "2024!"),
             ("Tr0ub4dor", "&3"),
             ("xK9#mP2$", "vL5"),
             ("  P@ssw0rd", "123\n"),
-            ("sk-", "proj-Ab12Cd34Ef56Gh78Ij90"),
-            ("ghp", "_16C7e42F292c6912E7710c838347Ae178B4a"),
-            ("AKIA", "IOSFODNN7EXAMPLE"),
-            ("eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N"),
             ("wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY1a2B3c4D5e6F"),
             ("aB3xK9mP2vL5", "qR8t"),
-            ("-----BEGIN OPENSSH PRIVATE", " KEY-----\nb3BlbnNzaC1r\n-----END"),
         ] {
-            assert!(is_secret(&format!("{start}{rest}")), "{start}");
+            assert!(is_like_password(&format!("{start}{rest}")), "{start}");
         }
     }
 
@@ -163,7 +248,7 @@ mod tests {
             "let Key1 = \"sk-proj-Ab12Cd34Ef56Gh78Ij90\";",
             "sk-learn-is-a-python-library",
         ] {
-            assert!(!is_secret(text), "{text}");
+            assert!(!is_like_password(text) && !is_key(text), "{text}");
         }
     }
 }

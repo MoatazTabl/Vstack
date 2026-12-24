@@ -28,8 +28,9 @@ Found by trying everyday cases after milestone 3.
 - First step: check how reliably the shell can tell which app a copy came from. The focused window may not be the source.
 
 **Passwords and keys** (done)
-- What looks like one is covered in the list and deleted a minute after its last use, unless it is pinned. It can be turned off.
-- When in doubt it is not one, because deleting something else would be worse.
+- What is certainly one is covered in the list and deleted a minute after its last use, unless it is pinned: copies from password managers, keys with a known form, and what the user says is one.
+- What only looks like one is covered, but never deleted. The user can say that it isn't one.
+- It can be turned off.
 
 **One-time codes**
 - Short numeric codes are deleted after a few minutes. Optional and off by default, because it will sometimes guess wrong.

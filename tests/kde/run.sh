@@ -167,20 +167,38 @@ if [ "${PART:-}" = edit ]; then
     check 'a search in the wrong keyboard layout finds it' مرحبا
     press $clean $open wait 400 key 28 wait 600 key 29+30 wait 100
 
-    hidden() { vstack Secrets | cut -d' ' -f2; }
+    # How many are deleted soon, and how many are only hidden
+    hidden() { vstack Secrets | sed -E 's/"[^"]*"//g; s/[a-z]//g' | xargs; }
     printf 'Summer2024!' | wl-copy; sleep 0.6
-    expect 'a password is noticed' 1 "$(hidden)"
+    expect 'what looks like a password is hidden, but kept' '0 1' "$(hidden)"
     press $clean $open wait 500 key 106 wait 900 key 28 wait 600
     check 'and can be pasted' 'Summer2024!'
     expect "without ending up in KDE's own history" '*x-kde-passwordManagerHint*' "$(wl-paste --list-types)"
     press $clean $open wait 400 key 29+18 wait 600 key 107 key 14 wait 100 key 28 wait 600
     check 'and changed' Summer2024
+    press $clean $open wait 400 key 108 wait 100 key 15 wait 300 key 108 key 108 wait 100 key 28 wait 400 key 1 wait 200
+    expect 'the menu says that it is none' '0 0' "$(hidden)"
+    printf 'Summer2024!' | wl-copy; sleep 0.6
+    expect 'also if it is copied again' '0 0' "$(hidden)"
+    printf sunshine | wl-copy; sleep 0.6
+    press $open wait 400 key 15 wait 300 key 108 key 108 key 108 wait 100 key 28 wait 400 key 1 wait 200
+    expect 'and that a simple word is one' '1 0' "$(hidden)"
+    echo moonlight > ~/vault.txt
+    kwrite --desktopfile org.keepassxc.KeePassXC ~/vault.txt > ~/vault.log 2>&1 &
+    vault=$!
+    sleep 2.5
+    press key 29+30 wait 100 key 29+46 wait 500
+    expect 'a copy from a password manager is one' '2 0' "$(hidden)"
+    kill $vault; sleep 0.5
+    press move 640,360 click wait 200
+    printf 'Winter2022!' | wl-copy; sleep 0.6
+    expect 'and a copy after that is not' '2 1' "$(hidden)"
     busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
     sleep 0.6
     press $(printf 'key 42+15 %.0s' {1..3}) key 57 wait 600 key 1 wait 300 # back over the other two switches
-    expect 'the settings turn that off' 0 "$(hidden)"
+    expect 'the settings turn that off' '0 0' "$(hidden)"
     printf 'Winter2023!' | wl-copy; sleep 0.6
-    expect 'for new copies too' 0 "$(hidden)"
+    expect 'for new copies too' '0 0' "$(hidden)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi

@@ -31,7 +31,7 @@ use std::thread;
 use apps::Icons;
 use bus::{Limits, News, Request, Showing};
 use desktop::Order;
-use face::Around;
+use face::{Around, Secret};
 use files::Known;
 use kind::{Kind, Tab, color_values};
 use large::Files;
@@ -162,6 +162,11 @@ enum Call {
     Pin {
         id: String,
     },
+    /// The user says whether it is a password or key.
+    Mark {
+        id: String,
+        secret: bool,
+    },
     Delete {
         id: String,
     },
@@ -263,7 +268,7 @@ impl App {
                 large::remember(&item.id, &files);
                 let change = self.list.add(item, files);
                 self.change(Some(change));
-                let origin = self.list.copied_from(app);
+                let origin = self.list.copied_from(app.name, app.id);
                 self.change(origin);
                 let _ = self.pointer.send(());
             }
@@ -364,13 +369,7 @@ impl App {
 
     fn around<'a>(&'a self, id: &str) -> Around<'a> {
         let (app, used_at) = self.list.origin(id);
-        Around {
-            app,
-            icon: self.icons.get(app),
-            used_at,
-            files: &self.known,
-            secret: self.list.is_secret(id),
-        }
+        Around { app, icon: self.icons.get(app), used_at, files: &self.known, secret: self.list.secret(id) }
     }
 
     /// Pass a change on to the daemon.
@@ -462,6 +461,11 @@ impl App {
             Call::Pin { id } => {
                 let change = self.list.position(&id).and_then(|index| self.list.toggle_pin(index));
                 self.change(change);
+                self.show(false);
+            }
+            Call::Mark { id, secret } => {
+                let change = self.list.mark(id, secret);
+                self.change(Some(change));
                 self.show(false);
             }
             Call::Delete { id } => {
@@ -650,8 +654,8 @@ impl App {
     /// If only the start of the item is known, ask for the rest.
     fn preview(&mut self, id: &str, show: bool) -> Value {
         let Some(item) = self.item(id) else { return Value::Null };
-        if self.list.is_secret(id) && !show {
-            return face::covered(item, self.around(id));
+        if let Some(secret) = self.list.secret(id).filter(|_| !show) {
+            return face::covered(item, secret, self.around(id));
         }
         let full = self.full.as_ref().filter(|full| full.id == id);
         // Nothing is missing of an image: Qt asks for the picture by itself.
@@ -691,13 +695,19 @@ impl App {
                 return self.messages.push(json!({"close": true}));
             }
         };
-        let (app, secret) = (self.list.origin(id).0.to_string(), self.list.is_secret(id));
-        let _ = self.orders.send(Order::Offer(item.clone(), files.clone(), true, secret));
+        let (app, secret) = (self.list.origin(id).0.to_string(), self.list.secret(id));
+        let _ = self.orders.send(Order::Offer(item.clone(), files.clone(), true, secret.is_some()));
         large::remember(&item.id, &files);
         let change = self.list.add(item, files);
         self.change(Some(change));
-        let origin = self.list.copied_from(app);
+        let origin = self.list.copied_from(app, String::new());
         self.change(origin);
+        if secret == Some(Secret::Certain)
+            && let Some(id) = self.list.get(0).map(|item| item.id.clone())
+        {
+            let change = self.list.mark(id, true); // what became of a password is one too
+            self.change(Some(change));
+        }
         self.messages.push(json!({"offered": true}));
     }
 
@@ -734,7 +744,7 @@ impl App {
                 Err(error) => eprintln!("vstack-kde: a long copy can't be read: {error}"),
             }
         }
-        let secret = self.list.is_secret(&item.id);
+        let secret = self.list.secret(&item.id).is_some();
         let order = match changed(&whole, kind, how) {
             Some(text) => {
                 let only = Item { text, formats: Vec::new(), large: Vec::new(), ..whole };

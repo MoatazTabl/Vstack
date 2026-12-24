@@ -17,7 +17,7 @@ const COPIES = {
     [Gdk.KEY_F8]: {[TEXT]: 'x'.repeat(100 * 1024 + 1)},
 };
 
-const app = new Gtk.Application({application_id: 'io.github.vstack.TestApp'});
+const app = new Gtk.Application({application_id: GLib.getenv('E2E_APP') ?? 'io.github.vstack.TestApp'});
 app.connect('activate', () => {
     const view = new Gtk.TextView();
     const window = new Gtk.ApplicationWindow({application: app, child: view, default_width: 400, default_height: 300});

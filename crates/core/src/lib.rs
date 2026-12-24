@@ -10,8 +10,8 @@ mod store;
 
 pub use damage::{is_damage, set_aside};
 pub use rusqlite::Error;
-pub use secret::is_secret;
-pub use store::{Added, Limits, Origin, SECRET_SECONDS, Store};
+pub use secret::{is_key, is_like_password, is_password_app};
+pub use store::{Added, Limits, Mark, Origin, SECRET_SECONDS, Store};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

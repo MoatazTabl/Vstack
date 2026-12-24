@@ -26,6 +26,7 @@ use crate::bus::News;
 use crate::desktop::{Desktop, Quiet};
 use crate::files::{self, GNOME_FILES, URI_LIST};
 use crate::large::{self, Files, is_image};
+use crate::paste::App;
 use crate::{Mailbox, bus, lock};
 
 /// Of a long text. The rest can be pasted, but not found.
@@ -62,7 +63,7 @@ const IMAGES: [&str; 6] =
 pub struct Clipboard {
     manager: ExtDataControlManagerV1,
     device: Option<ExtDataControlDeviceV1>,
-    copies: Sender<(Item, Files)>,
+    copies: Sender<(Item, Files, App)>,
     /// Counts the copies, so one that was replaced while it was read can be dropped.
     latest: Arc<AtomicU64>,
     /// Until when the first copy may be one that was put back at login.
@@ -73,7 +74,7 @@ impl Clipboard {
     pub fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Desktop>,
-        copies: Sender<(Item, Files)>,
+        copies: Sender<(Item, Files, App)>,
     ) -> Result<Self, BindError> {
         let manager = globals.bind(qh, 1..=1, Quiet)?;
         Ok(Self {
@@ -143,7 +144,7 @@ impl Clipboard {
         self.login = Some(Instant::now() + LOGIN);
     }
 
-    fn capture(&mut self, offer: ExtDataControlOfferV1, paused: bool, conn: &Connection) {
+    fn capture(&mut self, offer: ExtDataControlOfferV1, app: App, paused: bool, conn: &Connection) {
         let now = Instant::now();
         if mimes(&offer).iter().any(|mime| mime == PUT_BACK) {
             self.login = self.login.map(|end| end.min(now + LOGIN_REST));
@@ -157,8 +158,8 @@ impl Clipboard {
         // A thread, because the other app decides how long this takes.
         thread::spawn(move || {
             match read(&offer, &conn) {
-                Ok(Some(item)) if latest.load(Ordering::Relaxed) == number => {
-                    let _ = copies.send(item);
+                Ok(Some((item, files))) if latest.load(Ordering::Relaxed) == number => {
+                    let _ = copies.send((item, files, app));
                 }
                 Ok(_) => {}
                 Err(error) => eprintln!("vstack-kde: could not read a copy: {error}"),
@@ -393,7 +394,8 @@ impl Dispatch2<ExtDataControlDeviceV1, Desktop> for Device {
         match event {
             Event::Selection { id: Some(offer) } => {
                 let paused = lock(&desktop.pause).left().is_some();
-                desktop.clipboard.capture(offer, paused, conn);
+                // Now, because some apps hide right after copying.
+                desktop.clipboard.capture(offer, desktop.paster.source(), paused, conn);
             }
             Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
             _ => {}

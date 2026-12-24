@@ -116,8 +116,11 @@ Search looks for each word you type, also inside longer words, in the full histo
 
 - The history is in `~/.local/share/vstack/history.db`. Only your user can read it, but it is **not encrypted**.
 - Passwords are skipped if the app marks them (`x-kde-passwordManagerHint`).
-- Other copies that look like a password or key are saved, but the popup shows dots instead. They are deleted for good a minute after you last copied or pasted them. Pin one to keep it.
-- That is a guess, and it only looks at copies without spaces. It misses simple passwords, such as `sunshine`, and sometimes takes something else for one. To turn it off, use the settings on KDE, or `gnome-extensions prefs vstack@moataztabl.github.io` on GNOME.
+- Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`), keys in a form that only keys have, such as those of GitHub, and whatever you call a password.
+- Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess.
+- **You decide:** "It's a password" and "Not a password" are in the actions (Tab) on KDE, and in the editor (Ctrl+E) on GNOME. "Not a password" stays, also if you copy the same thing again.
+- **What Vstack can't know:** a simple password, such as `sunshine`, that you copy from a browser, its password extension or a note, unless the browser marks it. Say that it's a password, or pause Vstack first.
+- To turn all this off, use the settings on KDE, or `gnome-extensions prefs vstack@moataztabl.github.io` on GNOME.
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.

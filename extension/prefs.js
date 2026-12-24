@@ -17,7 +17,7 @@ export default class VstackPreferences extends ExtensionPreferences {
     async fillPreferencesWindow(window) {
         const row = new Adw.SwitchRow({
             title: 'Hide passwords and keys',
-            subtitle: 'And delete them after a minute, unless they are pinned',
+            subtitle: 'What is certainly one is deleted after a minute',
             sensitive: false,
         });
         const group = new Adw.PreferencesGroup();

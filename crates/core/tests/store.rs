@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vstack_core::{Added, Item, Limits, Store, is_damage, set_aside};
+use vstack_core::{Added, Item, Limits, Mark, Store, is_damage, set_aside};
 
 const TEXT: &str = "text/plain;charset=utf-8";
 
@@ -406,10 +406,10 @@ fn secrets_are_deleted_a_minute_after_their_last_use() {
     };
     assert_eq!(left(&mut store, 1000), (vec![], None), "only what is one");
     for id in ["a", "b", "c"] {
-        store.set_secret(id).unwrap();
+        store.mark(id, Mark::Certain).unwrap();
     }
     store.set_pinned("b", true).unwrap();
-    assert_eq!(store.secrets().unwrap().len(), 3);
+    assert_eq!(store.secrets().unwrap().0.len(), 3);
     let (ids, next) = left(&mut store, 50);
     assert!(ids.is_empty() && next.is_some_and(|next| (58..=60).contains(&next)), "{ids:?} {next:?}");
     assert_eq!(left(&mut store, 62), (vec!["a".into(), "c".into()], None));
@@ -420,13 +420,40 @@ fn secrets_are_deleted_a_minute_after_their_last_use() {
     store.set_pinned("b", false).unwrap();
     assert!(store.next_secret(now()).unwrap() > Some(50), "a new minute without the pin");
     let batch = store.remove("b").unwrap();
-    assert_eq!((store.next_secret(now()).unwrap(), store.secrets().unwrap()), (None, vec![]));
+    assert_eq!((store.next_secret(now()).unwrap(), store.secrets().unwrap()), (None, (vec![], vec![])));
     store.restore("b").unwrap();
     store.wipe(batch).unwrap();
     assert_eq!(store.next_secret(now() - 1000).unwrap(), Some(0), "the clock was set back");
     store.forget_secrets().unwrap();
     assert_eq!(left(&mut store, 1000), (vec![], None));
     assert_eq!(order(&store), ["d", "b"]);
+}
+
+#[test]
+fn a_guess_is_never_deleted_and_the_user_knows_best() {
+    let mut store = store(&["a", "b", "c"]);
+    let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+    store.mark("a", Mark::Guess).unwrap();
+    store.mark("b", Mark::Certain).unwrap();
+    store.mark("b", Mark::Guess).unwrap();
+    assert_eq!(store.secrets().unwrap(), (ids(&["b"]), ids(&["a"])));
+    store.mark("b", Mark::No).unwrap();
+    store.touch("a").unwrap();
+    store.set_pinned("a", false).unwrap();
+    assert_eq!(store.next_secret(now()).unwrap(), None);
+    assert_eq!(store.expire_secrets(now() + 1_000_000).unwrap(), [""; 0]);
+    assert_eq!(store.secrets().unwrap(), (vec![], ids(&["a"])));
+
+    // It is copied again, and still isn't one. It has another id now.
+    store.add(&item("b2", "b")).unwrap();
+    store.mark("b2", Mark::Certain).unwrap();
+    store.mark("b2", Mark::Guess).unwrap();
+    store.forget_secrets().unwrap();
+    store.mark("b2", Mark::Guess).unwrap();
+    assert_eq!(store.secrets().unwrap(), (vec![], vec![]));
+    store.mark("b2", Mark::Yes).unwrap();
+    assert_eq!(store.expire_secrets(now() + 1000).unwrap(), ["b2"]);
+    assert_eq!(order(&store), ["a", "c"]);
 }
 
 #[test]
