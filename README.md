@@ -34,6 +34,10 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The look is dark only, whatever KDE uses. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
 - **Images and files:** images are saved and pasted byte for byte. Of copied files, Vstack only keeps where they are, and tells you if one was moved or deleted. Pasting them always copies, also if they were cut.
 - **Tabs:** text (with colors), code, links, images, files and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
+- **Older copies:** scroll down to go back through the whole history. Each day before today has a heading.
+- **Links:** open one in your browser from its actions, or paste it without the tracking codes that Vstack knows, such as `utm_source`. The saved copy stays as it was.
+- **Tray icon:** a click opens Vstack. Its menu can pause or resume saving, clear the history, and open the settings.
+- **Settings:** how much history to keep, animations, and the drop beside the pointer.
 - **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it. Images can be shown in their real size.
 - **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
@@ -85,6 +89,8 @@ Press Super+V inside that window.
 | Shift+Enter or Shift+click | Paste as plain text |
 | Any letter | Search. On KDE you can also move the cursor, select and correct what you typed |
 | Right, Left | Open or close the preview, while the search is empty (KDE only) |
+| Ctrl+Down, Ctrl+Up | Go to the next or previous day (KDE only) |
+| Ctrl+O | Open the selected link in the browser (KDE only) |
 | Tab | Actions, such as pasting code on one line (KDE only) |
 | Ctrl+Tab | Next tab (KDE only) |
 | Ctrl+P | Pin |
@@ -111,12 +117,13 @@ Search looks for each word you type, also inside longer words, in the full histo
 - Passwords are skipped only if the app marks them (`x-kde-passwordManagerHint`). Others are saved like any text.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
-- Nothing uses the network, and logs never contain what you copied.
+- Vstack itself never uses the network. Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
 
 ## Known limits
 
-- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk with the search index. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. The limits can't be changed yet.
-- The popup lists the latest 200 copies and every pinned one; search finds the rest.
+- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk with the search index. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. On KDE you can change the limits in the settings; lowering one deletes older copies after a minute. The choice is in `~/.local/share/vstack/limits`.
+- On GNOME, the popup lists the latest 200 copies and every pinned one; search finds the rest.
+- The heading of a day, and its place in the list, come from when a copy was last copied or pasted.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.

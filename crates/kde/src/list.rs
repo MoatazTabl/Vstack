@@ -15,8 +15,14 @@ const SEARCH_CHARS: usize = 10_000;
 
 #[derive(Default)]
 pub struct List {
-    /// Newest first.
+    /// Newest first. The latest ones, more after `load_older`, and every pinned one.
     items: Vec<Item>,
+    /// Those of them that may not directly follow the one before. They are pinned, and at the end.
+    apart: HashSet<String>,
+    /// How many are kept besides `apart`, or 0 for the usual.
+    extended: usize,
+    /// Whether the daemon has no other ones.
+    complete: bool,
     /// Matches from the full history that aren't in `items`. Without formats: the daemon has them.
     found: Vec<Item>,
     /// Where the daemon found the query, in recent items too.
@@ -151,18 +157,95 @@ impl List {
         self.filter();
     }
 
-    /// Items from the daemon. They are older than what is here.
-    pub fn load(&mut self, items: Vec<Item>) {
-        for item in items {
+    /// The latest items from the daemon, and after `count` of them those that are only here because they are
+    /// pinned. They are older than what is here already.
+    pub fn load(&mut self, items: Vec<Item>, count: usize) {
+        for (index, item) in items.into_iter().enumerate() {
+            if index < count {
+                self.apart.remove(&item.id);
+            }
             let known = |old: &Item| old.id == item.id || same(old, &item);
-            if (self.items.len() < MAX_ITEMS || item.pinned)
+            if (self.items.len() < self.limit() || item.pinned)
                 && !self.removed.contains(&item.id)
                 && !self.items.iter().any(known)
             {
+                if index >= count {
+                    self.apart.insert(item.id.clone());
+                }
                 self.items.push(item);
             }
         }
+        self.complete |= count < MAX_ITEMS;
         self.filter();
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    fn limit(&self) -> usize {
+        MAX_ITEMS.max(self.extended)
+    }
+
+    /// The item to load older ones after.
+    pub fn oldest(&self) -> Option<&str> {
+        self.items.iter().map(|item| item.id.as_str()).rfind(|id| !self.apart.contains(*id))
+    }
+
+    /// The items that directly follow `oldest`.
+    pub fn load_older(&mut self, mut items: Vec<Item>) {
+        items.retain(|item| {
+            let known = self.items.iter().any(|old| old.id == item.id);
+            !self.removed.contains(&item.id) && (!known || self.apart.contains(&item.id))
+        });
+        for item in &mut items {
+            self.kinds.entry(item.id.clone()).or_insert_with(|| Kind::of_item(item));
+            // The daemon left the contents out.
+            item.formats.clear();
+        }
+        let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+        // A pinned one that is here already moves to its place, with its contents.
+        for item in &mut items {
+            if let Some(index) = self.items.iter().position(|old| old.id == item.id) {
+                *item = self.items.remove(index);
+            }
+        }
+        let end = |ids: &mut dyn DoubleEndedIterator<Item = &String>, count: usize| {
+            count - ids.rev().take_while(|id| self.apart.contains(*id)).count()
+        };
+        let place = end(&mut self.items.iter().map(|item| &item.id), self.items.len());
+        self.items.splice(place..place, items);
+        for removal in &mut self.removals {
+            // So that undoing it still finds the right place.
+            removal.before.retain(|id| !ids.contains(id));
+            let place = end(&mut removal.before.iter(), removal.before.len());
+            removal.before.splice(place..place, ids.iter().cloned());
+        }
+        self.extended = self.limit() + ids.len();
+        self.apart.retain(|id| !ids.contains(id));
+        self.complete = ids.is_empty();
+        self.filter();
+    }
+
+    /// Forget what `load_older` brought.
+    pub fn trim(&mut self) {
+        self.extended = 0;
+        self.drop_oldest();
+        self.apart.retain(|id| self.items.iter().any(|item| item.id == *id));
+        self.filter();
+    }
+
+    /// Only keep as many as are wanted, but every pinned one.
+    fn drop_oldest(&mut self) {
+        let limit = self.limit();
+        let Some(first) = self.items.iter().skip(limit).position(|item| !item.pinned) else { return };
+        self.complete = false;
+        let rest = self.items.split_off(limit + first).into_iter().filter(|item| item.pinned);
+        for item in rest {
+            // What was before it may be gone.
+            self.apart.insert(item.id.clone());
+            self.items.push(item);
+        }
     }
 
     pub fn add(&mut self, mut item: Item, files: Files) -> Change {
@@ -265,10 +348,13 @@ impl List {
         Change::CLEAR
     }
 
-    /// Everything again, oldest first, for a new and empty history file. Except for large contents: those
-    /// were with the old one.
+    /// Everything again, oldest first, for a new and empty history file. Except for what isn't here: large
+    /// contents, and those of older items, were with the old one.
     pub fn refill(&mut self) -> Vec<Change> {
-        self.items.retain(|item| item.large.is_empty());
+        self.items.retain(|item| item.large.is_empty() && !item.formats.is_empty());
+        self.apart.clear();
+        self.extended = 0;
+        self.complete = true;
         self.filter();
         let changes = self.items.iter().rev().flat_map(|item| {
             let (id, app) = (item.id.clone(), self.origin(&item.id).0.to_string());
@@ -283,12 +369,9 @@ impl List {
     fn put_first(&mut self, item: Item) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
         self.origins.entry(item.id.clone()).or_default().1 = now;
+        self.apart.remove(&item.id);
         self.items.insert(0, item);
-        if self.items.len() > MAX_ITEMS {
-            // Pinned ones are always listed, however many there are.
-            let oldest = self.items.iter().rposition(|item| !item.pinned).filter(|&index| index > 0);
-            oldest.map(|index| self.items.remove(index));
-        }
+        self.drop_oldest();
         self.filter();
     }
 
@@ -336,7 +419,7 @@ impl List {
 
 /// Whether two items have the same contents. Only the daemon can tell that of large ones.
 fn same(one: &Item, other: &Item) -> bool {
-    one.formats == other.formats && one.large.is_empty() && other.large.is_empty()
+    !one.formats.is_empty() && one.formats == other.formats && one.large.is_empty() && other.large.is_empty()
 }
 
 #[cfg(test)]
@@ -362,6 +445,12 @@ mod tests {
         }
     }
 
+    /// All of them are the latest ones.
+    fn load(list: &mut List, items: Vec<Item>) {
+        let count = items.len();
+        list.load(items, count);
+    }
+
     fn shown(list: &List) -> String {
         (0..list.len()).map(|index| list.get(index).unwrap().id.as_str()).collect::<Vec<_>>().join(" ")
     }
@@ -370,7 +459,7 @@ mod tests {
     fn new_copies_and_used_ones_go_to_the_top() {
         let mut list = List::default();
         list.add(item("a", "one"), Files::new());
-        list.load(vec![item("old", "one"), item("b", "two"), item("c", "three")]);
+        load(&mut list, vec![item("old", "one"), item("b", "two"), item("c", "three")]);
         assert_eq!(shown(&list), "a b c", "a copy made before the history arrived stays first, and once");
         let Change::Add(sent, _) = list.add(item("x", "three"), Files::new()) else { panic!() };
         assert_eq!((sent.id.as_str(), shown(&list).as_str()), ("c", "c a b"));
@@ -381,14 +470,16 @@ mod tests {
     #[test]
     fn the_limit_drops_the_oldest_unpinned_item() {
         let mut list = List::default();
-        list.load((0..MAX_ITEMS).map(|n| item(&n.to_string(), &n.to_string())).collect());
+        load(&mut list, (0..MAX_ITEMS).map(|n| item(&n.to_string(), &n.to_string())).collect());
         list.toggle_pin(MAX_ITEMS - 1);
         list.add(item("new", "new"), Files::new());
-        assert_eq!(list.len(), MAX_ITEMS);
+        assert_eq!(list.len(), MAX_ITEMS + 1, "a pinned one stays besides the latest");
+        assert!(list.position("199").is_some() && list.position("198").is_some());
+        list.add(item("newer", "newer"), Files::new());
         assert!(list.position("199").is_some() && list.position("198").is_none());
         let pinned = |id: &str| Item { pinned: true, ..item(id, id) };
-        list.load(vec![item("late", "late"), pinned("old"), pinned("older")]);
-        assert_eq!(list.len(), MAX_ITEMS + 2, "older pinned ones are listed too");
+        load(&mut list, vec![item("late", "late"), pinned("old"), pinned("older")]);
+        assert_eq!(list.len(), MAX_ITEMS + 3, "older pinned ones are listed too");
         assert!(list.position("late").is_none());
         for n in 0..2 * MAX_ITEMS {
             list.add(pinned(&format!("p{n}")), Files::new());
@@ -399,7 +490,7 @@ mod tests {
     #[test]
     fn search_adds_matches_from_the_full_history() {
         let mut list = List::default();
-        list.load(vec![item("a", "Red apple"), item("b", "أحمد"), item("c", "green")]);
+        load(&mut list, vec![item("a", "Red apple"), item("b", "أحمد"), item("c", "green")]);
         list.search("APP red".into());
         assert_eq!(shown(&list), "a");
         list.search("احمد".into());
@@ -417,7 +508,7 @@ mod tests {
     #[test]
     fn tabs_show_one_kind() {
         let mut list = List::default();
-        list.load(vec![item("a", "hello"), item("b", "https://example.com"), item("c", "cargo build")]);
+        load(&mut list, vec![item("a", "hello"), item("b", "https://example.com"), item("c", "cargo build")]);
         list.show_tab(Tab::Links);
         assert_eq!(shown(&list), "b");
         list.show_tab(Tab::Pinned);
@@ -438,7 +529,7 @@ mod tests {
         };
         let mut list = List::default();
         let files = vec![("text/uri-list".into(), b"file:///tmp/a".to_vec())];
-        list.load(vec![item("a", "text"), Item { formats: files, ..item("b", "/tmp/a") }, image("c")]);
+        load(&mut list, vec![item("a", "text"), Item { formats: files, ..item("b", "/tmp/a") }, image("c")]);
         list.toggle_pin(2);
         list.add(image("new"), Files::new());
         list.found(vec![Found { mimes: vec!["image/png".into()], ..match_of("old", "Image") }]);
@@ -472,7 +563,7 @@ mod tests {
     #[test]
     fn expired_items_leave_the_list() {
         let mut list = List::default();
-        list.load(vec![item("a", "one"), item("b", "two"), item("c", "three")]);
+        load(&mut list, vec![item("a", "one"), item("b", "two"), item("c", "three")]);
         list.toggle_pin(1);
         list.expire(&["b".into(), "c".into(), "unknown".into()]);
         assert_eq!(shown(&list), "a b");
@@ -481,7 +572,7 @@ mod tests {
     #[test]
     fn removed_items_do_not_come_back() {
         let mut list = List::default();
-        list.load(vec![item("a", "one"), item("b", "two"), item("c", "three")]);
+        load(&mut list, vec![item("a", "one"), item("b", "two"), item("c", "three")]);
         assert!(list.remove(0).is_some());
         assert!(list.remove(5).is_none());
         list.toggle_pin(1);
@@ -489,14 +580,17 @@ mod tests {
         list.clear();
         assert_eq!((shown(&list).as_str(), list.clearable()), ("c", false));
         // What the daemon had before it heard of all this.
-        list.load(vec![item("a", "one"), item("b", "two"), item("c", "three"), item("d", "older, pinned")]);
+        load(
+            &mut list,
+            vec![item("a", "one"), item("b", "two"), item("c", "three"), item("d", "older, pinned")],
+        );
         assert_eq!(shown(&list), "c d");
     }
 
     #[test]
     fn removals_can_be_undone() {
         let mut list = List::default();
-        list.load(["a", "b", "c", "d"].map(|id| item(id, id)).into());
+        load(&mut list, ["a", "b", "c", "d"].map(|id| item(id, id)).into());
         list.toggle_pin(1);
         list.remove(1);
         list.remove(1);
@@ -512,10 +606,54 @@ mod tests {
         assert_eq!(shown(&list), "b");
         assert!(matches!(list.undo(), Some(Change::Lasting(Lasting::Unclear))));
         assert_eq!(shown(&list), "new a b c d");
-        list.load(vec![item("e", "older")]);
+        load(&mut list, vec![item("e", "older")]);
         assert_eq!(shown(&list), "new a b c d e");
         list.remove(5);
         list.removals[0].time -= UNDO * 2;
         assert!(list.undoable().is_none() && list.undo().is_none(), "too late");
+    }
+
+    #[test]
+    fn older_items_follow_in_order() {
+        let pinned = |id: &str| Item { pinned: true, ..item(id, id) };
+        let light = |ids: &str| {
+            ids.split(' ')
+                .map(|id| Item { formats: vec![("t".into(), vec![])], ..item(id, id) })
+                .collect::<Vec<_>>()
+        };
+        let mut list = List::default();
+        list.load(vec![item("a", "a"), item("b", "b"), pinned("p"), pinned("q")], 2);
+        assert_eq!((list.oldest(), shown(&list).as_str()), (Some("b"), "a b p q"));
+        list.remove(1);
+        assert_eq!(list.oldest(), Some("a"));
+        list.load_older(light("c p d"));
+        assert_eq!((list.oldest(), shown(&list).as_str()), (Some("d"), "a c p d q"));
+        assert!(list.get(1).unwrap().formats.is_empty() && !list.get(2).unwrap().formats.is_empty());
+        list.undo();
+        assert_eq!(shown(&list), "a b c p d q", "back in its place, before what came since");
+        list.load_older(light("e q"));
+        assert!(!list.is_complete());
+        list.load_older(light("d p"));
+        assert!(list.is_complete(), "nothing new");
+        assert_eq!((list.oldest(), shown(&list).as_str()), (Some("q"), "a b c p d e q"));
+        assert_eq!(list.refill().len(), 4, "only what has contents");
+    }
+
+    #[test]
+    fn older_items_are_forgotten_again() {
+        let mut list = List::default();
+        load(&mut list, (0..MAX_ITEMS).map(|n| item(&n.to_string(), &n.to_string())).collect());
+        let mut older: Vec<Item> = (0..5).map(|n| item(&format!("o{n}"), &format!("o{n}"))).collect();
+        older[3].pinned = true;
+        list.load_older(older);
+        list.add(item("new", "new"), Files::new());
+        assert_eq!((list.len(), list.oldest()), (MAX_ITEMS + 5, Some("o3")), "only the oldest had to go");
+        assert!(!list.is_complete());
+        list.trim();
+        assert_eq!((list.len(), list.oldest()), (MAX_ITEMS + 1, Some("198")));
+        assert_eq!(list.get(MAX_ITEMS).unwrap().id, "o3");
+        // The one that was dropped can be loaded again.
+        list.load_older(vec![item("199", "199"), item("o0", "o0")]);
+        assert_eq!(list.position("o3"), Some(MAX_ITEMS + 2));
     }
 }

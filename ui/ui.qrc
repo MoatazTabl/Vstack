@@ -13,6 +13,7 @@
     <file>Shadow.qml</file>
     <file>Drop.qml</file>
     <file>Next.qml</file>
+    <file>Settings.qml</file>
     <file>Label.qml</file>
     <file>Icon.qml</file>
     <file>Pill.qml</file>
