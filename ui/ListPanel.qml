@@ -114,14 +114,14 @@ Glass {
             focus: true
             font.family: Theme.sans
             font.pixelSize: 16
-            height: 22
+            height: 40 // Arabic letters need more than Latin ones
             selectByMouse: true
             selectedTextColor: Theme.dark
             selectionColor: Theme.link
             verticalAlignment: TextInput.AlignVCenter
             width: Theme.panelWidth - 67
             x: 47
-            y: 16
+            y: 7
 
             cursorDelegate: Item {
                 visible: input.cursorVisible
@@ -131,7 +131,7 @@ Glass {
                     color: Theme.main
                     height: 18
                     width: 1.5
-                    y: 2
+                    y: (input.cursorRectangle.height - height) / 2
                 }
             }
 
@@ -328,7 +328,7 @@ Glass {
                         id: fan
 
                         PauseAnimation {
-                            duration: 12 * row.index
+                            duration: 12 * Math.max(0, row.index) // below 0 once it is removed
                         }
                         NumberAnimation {
                             duration: 320

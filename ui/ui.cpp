@@ -135,11 +135,11 @@ public:
             if (m_shown && !m_moving && m_view->isActive())
                 m_active = true;
             else if (m_shown && !m_moving && m_active)
-                emit dismissed();
+                emit interrupted();
         });
         connect(view, &QWindow::visibleChanged, this, [this](bool visible) {
             if (m_shown && !m_moving && !visible)
-                emit dismissed(); // the screen was unplugged
+                emit interrupted(); // the screen was unplugged
         });
     }
 
@@ -286,6 +286,8 @@ signals:
     /// The list is about to change.
     void rowsComing();
     void received(const QVariantMap &message);
+    void interrupted();
+    /// The user clicked on another screen.
     void dismissed();
     /// The mouse is at this point of another screen, or not any more if there is no name.
     void elsewhere(const QString &screen, QPointF point);

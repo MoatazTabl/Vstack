@@ -24,12 +24,18 @@ use crate::clipboard::Clipboard;
 use crate::paste::Paster;
 use crate::pause::Pause;
 
+/// The popup is gone by then, for KDE too.
+const CLOSE_DELAY: Duration = Duration::from_millis(10);
 /// Qt apps ignore shortcuts that arrive together with the focus.
 const FOCUS_DELAY: Duration = Duration::from_millis(50);
 
 pub enum Order {
     /// Put this on the clipboard, or only its text.
     Offer(Item, bool),
+    /// Remember which window has the focus, before the popup takes it.
+    Remember,
+    /// Give it back.
+    Restore,
     /// Press the paste keys in the app that gets the focus now.
     Paste,
     /// KDE's own clipboard went away.
@@ -95,6 +101,13 @@ impl Desktop {
         match order {
             Order::Offer(item, plain) => self.clipboard.offer(&item, plain, qh),
             Order::ExpectPutBack => self.clipboard.expect_put_back(),
+            Order::Remember => self.paster.remember(),
+            Order::Restore => {
+                let _ = events.insert_source(Timer::from_duration(CLOSE_DELAY), |_, (), desktop| {
+                    desktop.paster.restore();
+                    TimeoutAction::Drop
+                });
+            }
             Order::Paste => {
                 let _ = events.insert_source(Timer::from_duration(FOCUS_DELAY), |_, (), desktop| {
                     desktop.paster.paste();
