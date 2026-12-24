@@ -21,7 +21,7 @@ Glass {
     readonly property alias query: input.text
     readonly property int count: Ui.rows.count
     readonly property var current: Ui.rows.revision >= 0 && selected < count ? Ui.rows.get(selected) : null
-    readonly property int fullHeight: acting ? 298 : info.empty ? 410 : Theme.clipsY + Math.max(1, Math.min(count, Theme.visibleClips)) * Theme.pitch + 54
+    readonly property int fullHeight: acting ? 254 : info.empty ? 340 : Theme.clipsY + Math.max(1, Math.min(count, Theme.visibleClips)) * Theme.pitch + Theme.footerHeight
     readonly property var tabs: ["All", "Text", "Code", "Links", "Pinned"]
 
     signal searched(string text)
@@ -91,17 +91,17 @@ Glass {
             color: Theme.hint
             path: "M12.2 7.4a4.8 4.8 0 1 1-9.6 0a4.8 4.8 0 0 1 9.6 0zM11.2 11.2 14.9 14.9"
             stroke: 1.7
-            x: 18
-            y: 19
+            x: 16
+            y: 15
         }
         Label {
             color: Theme.hint
             height: 22
-            size: 16
+            size: 15
             text: "Search clipboard"
             visible: !input.text && !input.preeditText
-            x: 47
-            y: 16
+            x: 42
+            y: 12
         }
         TextInput {
             id: input
@@ -113,15 +113,15 @@ Glass {
             color: Theme.main
             focus: true
             font.family: Theme.sans
-            font.pixelSize: 16
+            font.pixelSize: 15
             height: 40 // Arabic letters need more than Latin ones
             selectByMouse: true
             selectedTextColor: Theme.dark
             selectionColor: Theme.link
             verticalAlignment: TextInput.AlignVCenter
-            width: Theme.panelWidth - 67
-            x: 47
-            y: 7
+            width: Theme.panelWidth - 58
+            x: 42
+            y: 3
 
             cursorDelegate: Item {
                 visible: input.cursorVisible
@@ -142,18 +142,18 @@ Glass {
             cursorShape: Qt.IBeamCursor
             height: 40
             width: input.width
-            x: 47
-            y: 7
+            x: 42
+            y: 3
         }
 
         // Tabs
         Rectangle {
             color: ["#ffffff", "#ffffff", Theme.code, Theme.link, "#ffffff"][panel.info.tab]
-            height: 30
-            radius: 15
-            width: 51
-            x: 11 + 51 * panel.info.tab
-            y: 54
+            height: 26
+            radius: 13
+            width: 44
+            x: 8 + 44 * panel.info.tab
+            y: 46
 
             Behavior on color {
                 enabled: panel.live
@@ -180,12 +180,13 @@ Glass {
 
                 Accessible.role: Accessible.PageTab
                 backHover: "transparent"
-                height: 30
+                height: 26
                 ink: panel.info.tab === index ? Theme.dark : ["#ffffff", "#ffffff", Theme.code, Theme.link, "#ffffff"][index]
+                size: 11
                 text: modelData
-                width: 51
-                x: 11 + 51 * index
-                y: 54
+                width: 44
+                x: 8 + 44 * index
+                y: 46
 
                 onClicked: panel.tabPicked(index)
             }
@@ -193,11 +194,11 @@ Glass {
         Pill {
             Accessible.name: "Pause for 10 minutes"
             backHover: Theme.quiet
-            height: 30
+            height: 26
             visible: panel.pause < 0
-            width: 30
-            x: 270
-            y: 54
+            width: 26
+            x: 229
+            y: 46
 
             onClicked: panel.pauseClicked()
 
@@ -210,13 +211,14 @@ Glass {
         }
         Pill {
             backHover: Theme.quiet
-            height: 30
+            height: 26
             ink: Theme.second
+            size: 11
             text: "Clear all"
             visible: panel.info.clearable
-            width: 67
-            x: 302
-            y: 54
+            width: 62
+            x: 257
+            y: 46
 
             onClicked: panel.clearClicked()
         }
@@ -228,8 +230,8 @@ Glass {
             property real scroll: panel.first * Theme.pitch
 
             clip: true
-            height: Math.max(0, panel.height - Theme.clipsY - 54)
-            width: 364
+            height: Math.max(0, panel.height - Theme.clipsY - Theme.footerHeight)
+            width: Theme.clipWidth
             x: 8
             y: Theme.clipsY
 
@@ -246,10 +248,10 @@ Glass {
                 id: highlight
 
                 color: Theme.solid(panel.current)
-                height: 46
-                radius: 14
+                height: Theme.clipHeight
+                radius: 12
                 visible: panel.count > 0
-                width: 364
+                width: Theme.clipWidth
                 y: place - clips.scroll
 
                 property real place: panel.selected * Theme.pitch
@@ -345,10 +347,10 @@ Glass {
 
                 function spot(y: real): int {
                     const index = Math.floor(y / Theme.pitch);
-                    return y % Theme.pitch < 46 && index + panel.first < panel.count ? panel.first + index : -1;
+                    return y % Theme.pitch < Theme.clipHeight && index + panel.first < panel.count ? panel.first + index : -1;
                 }
                 function part(x: real): string {
-                    return x < 286 ? "clip" : x < 326 ? "preview" : "actions";
+                    return x < 250 ? "clip" : x < 282 ? "preview" : "actions";
                 }
                 property int pressedIndex: -1
                 property string pressedPart
@@ -378,9 +380,9 @@ Glass {
             horizontalAlignment: Text.AlignHCenter
             text: "Nothing matches. Try another word or tab."
             visible: panel.count === 0 && !panel.info.empty
-            width: 364
+            width: Theme.clipWidth
             x: 8
-            y: Theme.clipsY + 15
+            y: Theme.clipsY + 12
         }
         Item {
             visible: panel.info.empty
@@ -393,31 +395,31 @@ Glass {
                     required property var modelData
 
                     color: Theme.fade(modelData[0], modelData[1])
-                    height: 40
-                    radius: 14
-                    width: Theme.panelWidth - 48
-                    x: 24
-                    y: Theme.clipsY + 6 + 46 * index
+                    height: 34
+                    radius: 12
+                    width: Theme.panelWidth - 40
+                    x: 20
+                    y: Theme.clipsY + 4 + 39 * index
                 }
             }
             Label {
                 height: 26
-                size: 20
+                size: 18
                 text: "Nothing copied yet"
                 weight: 600
-                x: 24
-                y: 298
+                x: 20
+                y: 250
             }
             Label {
                 color: Theme.second
-                lineHeight: 22
+                lineHeight: 20
                 lineHeightMode: Text.FixedHeight
-                size: 14
+                size: 13
                 text: "Copy some text or a link and it will appear here."
-                width: 300
+                width: 270
                 wrapMode: Text.Wrap
-                x: 24
-                y: 330
+                x: 20
+                y: 278
             }
         }
         Footer {

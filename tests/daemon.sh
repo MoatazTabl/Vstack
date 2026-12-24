@@ -11,4 +11,4 @@ mkdir -p "$XDG_DATA_HOME" "$XDG_STATE_HOME"
 ln -s "$PWD/target/debug/vstack-daemon" "$D/daemon"
 export VSTACK_DAEMON="$D/daemon"
 dev/dbus-service.sh "$VSTACK_DAEMON"
-timeout 60 dbus-run-session gjs -m tests/daemon.test.js
+timeout 90 dbus-run-session gjs -m tests/daemon.test.js

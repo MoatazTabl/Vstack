@@ -25,52 +25,52 @@ Item {
     }
     Rectangle {
         color: Theme.hover
-        height: 44
-        radius: 22
+        height: 36
+        radius: 18
         visible: backMouse.containsMouse
-        width: 44
+        width: 36
         x: 8
-        y: 5
+        y: 4
     }
     Icon {
         path: "M10 3 5 8l5 5"
         stroke: 1.7
-        x: 22
-        y: 19
+        x: 18
+        y: 14
     }
     MouseArea {
         id: backMouse
 
         Accessible.name: "Back"
         Accessible.role: Accessible.Button
-        height: 44
+        height: 36
         hoverEnabled: true
-        width: 44
+        width: 36
         x: 8
-        y: 5
+        y: 4
 
         onClicked: actions.back()
     }
     Label {
         height: 18
-        size: 15
+        size: 14
         text: "Actions"
         weight: 600
-        x: 52
-        y: 18
+        x: 46
+        y: 13
     }
     Rectangle {
         color: Theme.white(0.09)
-        height: 46
-        radius: 16
-        width: Theme.panelWidth - 28
-        x: 14
-        y: 56
+        height: 38
+        radius: 13
+        width: Theme.panelWidth - 24
+        x: 12
+        y: 46
 
         Label {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
             font.family: actions.copy?.kind === "code" ? Theme.mono : Theme.sans
             text: actions.copy?.title ?? ""
             weight: 500
@@ -78,14 +78,14 @@ Item {
     }
     Item {
         x: 8
-        y: 112
+        y: 92
 
         Rectangle {
             color: actions.accent
-            height: 44
-            radius: 14
-            width: 364
-            y: actions.current * 44
+            height: 38
+            radius: 12
+            width: Theme.clipWidth
+            y: actions.current * 38
 
             Behavior on y {
                 enabled: actions.visible
@@ -108,15 +108,15 @@ Item {
 
                 Accessible.name: actions.labels[index]
                 Accessible.role: Accessible.Button
-                height: 44
-                width: 364
-                y: index * 44
+                height: 38
+                width: Theme.clipWidth
+                y: index * 38
 
                 Label {
                     anchors.fill: parent
                     anchors.leftMargin: 14
                     color: action.ink
-                    size: 14
+                    size: 13
                     text: actions.labels[action.index]
                 }
                 Label {
@@ -124,7 +124,7 @@ Item {
                     anchors.rightMargin: 14
                     color: action.chosen ? action.ink : Theme.hint
                     horizontalAlignment: Text.AlignRight
-                    size: 12
+                    size: 11
                     text: ["Enter", "Shift+Enter", "P", "Del"][action.index]
                 }
                 MouseArea {

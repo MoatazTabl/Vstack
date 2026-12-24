@@ -45,7 +45,7 @@ jobs:
       image: archlinux:base-devel
       options: --cap-add SYS_NICE  # KWin does not start without it
     steps:
-      - run: pacman -Syu --noconfirm --needed git rust kwin kwindowsystem kwrite layer-shell-qt qt6-declarative ttf-dejavu wl-clipboard
+      - run: pacman -Syu --noconfirm --needed git rust kwin kwindowsystem kwrite layer-shell-qt qt6-declarative qt6-svg ttf-dejavu wl-clipboard
       - uses: actions/checkout@v4
       - name: Build, test and install the package
         run: |
