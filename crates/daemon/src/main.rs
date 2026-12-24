@@ -5,22 +5,36 @@ use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use vstack_core::{Store, is_damage, set_aside};
+use vstack_core::{Limits, Store, is_damage, set_aside};
 use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
+use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::{connection, fdo, interface};
 
 /// Per reply, so the client never has to unpack much at once.
 const PAGE_BYTES: usize = 1 << 20;
+
+/// How much history is kept.
+const LIMITS: Limits = Limits { items: 5000, seconds: 15 * 24 * 60 * 60, bytes: 500_000_000 };
+/// Old copies aren't removed at once after the start: the clock may still be wrong, and pins that
+/// waited for the daemon arrive first.
+const EXPIRE_DELAY: Duration = Duration::from_secs(60);
+/// They are also removed after each new copy.
+const EXPIRE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// Between two steps, so requests don't have to wait until everything is removed.
+const EXPIRE_PAUSE: Duration = Duration::from_millis(20);
 
 struct History {
     path: PathBuf,
     state: Mutex<State>,
     /// Hears about each damaged file that was set aside.
     on_damage: Sender<()>,
+    /// Hears about each new copy.
+    on_add: Sender<()>,
 }
 
 #[derive(Default)]
@@ -46,8 +60,8 @@ impl State {
 }
 
 impl History {
-    fn new(path: PathBuf, on_damage: Sender<()>) -> Self {
-        Self { path, state: Mutex::default(), on_damage }
+    fn new(path: PathBuf, on_damage: Sender<()>, on_add: Sender<()>) -> Self {
+        Self { path, state: Mutex::default(), on_damage, on_add }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -103,7 +117,9 @@ impl History {
             return Err(fdo::Error::InvalidArgs("an item needs an id and a format".into()));
         }
         let item = vstack_core::Item { id, text, pinned, formats };
-        self.run(|store| store.add(&item))
+        let pinned = self.run(|store| store.add(&item))?;
+        let _ = self.on_add.send(()); // nobody listens while quitting
+        Ok(pinned)
     }
 
     fn touch(&self, id: &str) -> fdo::Result<()> {
@@ -147,10 +163,34 @@ impl History {
             .collect())
     }
 
+    /// These items were over a limit and are gone.
+    #[zbus(signal)]
+    async fn expired(emitter: &SignalEmitter<'_>, ids: Vec<String>) -> zbus::Result<()>;
+
     /// Where the last damaged history file is kept, or empty if none was found since the start.
     #[zbus(property)]
     fn damaged_file(&self) -> String {
         self.state().damaged.as_ref().map_or_else(String::new, |path| path.display().to_string())
+    }
+}
+
+/// Remove what is over the limits, now and then.
+fn keep_limits(history: &InterfaceRef<History>, added: &Receiver<()>) {
+    thread::sleep(EXPIRE_DELAY);
+    loop {
+        while added.try_recv().is_ok() {}
+        loop {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+            let ids = zbus::block_on(history.get()).run(|store| store.expire(&LIMITS, now));
+            let Some(ids) = ids.ok().filter(|ids| !ids.is_empty()) else { break };
+            if let Err(error) = zbus::block_on(History::expired(history.signal_emitter(), ids)) {
+                eprintln!("the popup was not told about removed copies: {error}");
+            }
+            thread::sleep(EXPIRE_PAUSE);
+        }
+        if added.recv_timeout(EXPIRE_EVERY) == Err(RecvTimeoutError::Disconnected) {
+            return;
+        }
     }
 }
 
@@ -177,12 +217,15 @@ fn database() -> Result<PathBuf, Box<dyn Error>> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let (on_damage, damage) = channel();
-    let history = History::new(database()?, on_damage);
+    let (on_add, added) = channel();
+    let history = History::new(database()?, on_damage, on_add);
     history.run(|_| Ok(()))?;
     zbus::block_on(async {
         let connection =
             connection::Builder::session().name(APP_ID).serve_at(OBJECT_PATH, history).build().await?;
         let history = connection.object_server().interface::<_, History>(OBJECT_PATH).await?;
+        let limited = history.clone();
+        thread::spawn(move || keep_limits(&limited, &added));
         thread::spawn(move || {
             for () in damage {
                 let _ = zbus::block_on(async {

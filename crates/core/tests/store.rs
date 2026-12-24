@@ -1,4 +1,6 @@
-use vstack_core::{Item, Store, is_damage, set_aside};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use vstack_core::{Item, Limits, Store, is_damage, set_aside};
 
 const TEXT: &str = "text/plain;charset=utf-8";
 
@@ -239,4 +241,59 @@ fn clear_shrinks_the_file_and_keeps_the_index_right() {
 
     drop(store);
     std::fs::remove_file(&path).unwrap();
+}
+
+const NO_LIMITS: Limits = Limits { items: u32::MAX, seconds: i64::MAX, bytes: i64::MAX };
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+/// Returns how many items were removed.
+fn expire(store: &mut Store, limits: &Limits, now: i64) -> usize {
+    std::iter::from_fn(|| Some(store.expire(limits, now).unwrap().len()).filter(|&removed| removed > 0)).sum()
+}
+
+#[test]
+fn old_items_expire_but_pinned_ones_never_do() {
+    let mut store = store(&["a", "b", "c"]);
+    store.set_pinned("b", true).unwrap();
+    let limits = Limits { seconds: 1000, ..NO_LIMITS };
+    assert_eq!(expire(&mut store, &limits, now() + 900), 0);
+    assert_eq!(expire(&mut store, &limits, now() + 1100), 2);
+    assert_eq!(order(&store), ["b"]);
+    assert_eq!(found(&mut store, "a"), [""; 0], "not in the search index either");
+    assert_eq!(found(&mut store, "b"), ["b"]);
+    // Only a small part is too old: nothing else is touched.
+    store.set_pinned("b", false).unwrap();
+    store.add(&item("long", &"new ".repeat(100))).unwrap();
+    assert_eq!(expire(&mut store, &limits, now() + 900), 0);
+    assert_eq!(expire(&mut store, &NO_LIMITS, now()), 0);
+}
+
+#[test]
+fn the_oldest_items_go_when_there_are_too_many() {
+    let texts: Vec<String> = (0..300).map(|n| format!("copy {n}")).collect();
+    let mut store = store(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    store.set_pinned("copy 0", true).unwrap();
+    store.touch("copy 1").unwrap();
+    assert_eq!(expire(&mut store, &Limits { items: 250, ..NO_LIMITS }, now()), 50);
+    let left = order(&store);
+    assert_eq!((left.len(), left[0].as_str(), left[249].as_str()), (250, "copy 1", "copy 0"));
+    assert!(store.get("copy 51").unwrap().is_none() && store.get("copy 52").unwrap().is_some());
+    // The latest 200 stay, and the pinned one.
+    assert_eq!(expire(&mut store, &Limits { items: 0, ..NO_LIMITS }, now()), 49);
+    assert_eq!(store.recent(0, 1000, usize::MAX).unwrap().len(), 201);
+}
+
+#[test]
+fn the_oldest_items_go_when_they_use_too_much_space() {
+    let texts: Vec<String> = (0..260).map(|n| format!("{n} ").repeat(1000)).collect();
+    let mut store = store(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    let full = store.used_bytes().unwrap();
+    let limit = full * 95 / 100;
+    let removed = expire(&mut store, &Limits { bytes: limit, ..NO_LIMITS }, now());
+    assert!((1..60).contains(&removed), "{removed}");
+    assert!(store.used_bytes().unwrap() <= limit);
+    assert!(store.get(&texts[0]).unwrap().is_none() && store.get(&texts[259]).unwrap().is_some());
 }

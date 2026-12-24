@@ -57,6 +57,8 @@ pub enum News {
     Damaged(String),
     /// An added item turned out to be pinned already.
     Pinned(String),
+    /// The daemon removed these, because they were over a limit.
+    Expired(Vec<String>),
     /// The shortcut was pressed.
     Open,
     /// KDE's own clipboard went away. When it is back, it puts its latest copy back.
@@ -74,6 +76,8 @@ trait History {
     fn pinned(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn get(&self, id: &str) -> zbus::Result<Vec<Item>>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
+    #[zbus(signal)]
+    fn expired(&self, ids: Vec<String>) -> zbus::Result<()>;
     // Asked for after every change instead: the daemon only finds damage while it does something.
     #[zbus(property(emits_changed_signal = "false"))]
     fn damaged_file(&self) -> zbus::Result<String>;
@@ -109,10 +113,15 @@ trait Component {
 }
 
 pub fn start(requests: Receiver<Request>, latest_search: Arc<AtomicU64>, news: Sender<News>) {
-    let (shortcut, klipper) = (news.clone(), news.clone());
+    let (shortcut, klipper, expired) = (news.clone(), news.clone(), news.clone());
     thread::spawn(move || {
         if let Err(error) = zbus::block_on(watch_shortcut(shortcut)) {
             eprintln!("vstack-kde: no shortcut: {error}");
+        }
+    });
+    thread::spawn(move || {
+        if let Err(error) = zbus::block_on(watch_expired(expired)) {
+            eprintln!("vstack-kde: removed copies stay in the list until the next login: {error}");
         }
     });
     thread::spawn(move || {
@@ -142,6 +151,18 @@ pub fn notify(text: impl Into<String>) {
             eprintln!("vstack-kde: {text}");
         }
     });
+}
+
+async fn watch_expired(news: Sender<News>) -> zbus::Result<()> {
+    let bus = Connection::session().await?;
+    let history = HistoryProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build().await?;
+    let mut signals = history.receive_expired().await?;
+    while let Some(signal) = signals.next().await {
+        if signal.args().is_ok_and(|args| news.send(News::Expired(args.ids)).is_err()) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 async fn watch_klipper(news: Sender<News>) -> zbus::Result<()> {

@@ -22,7 +22,7 @@ export default class VstackExtension extends Extension {
             query => this._daemon.search(query));
         this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
             () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'),
-            path => this._onDamaged(path));
+            path => this._onDamaged(path), ids => this._history.expire(ids));
         this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item));
 
         this._takeShortcuts();
