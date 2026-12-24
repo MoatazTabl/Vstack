@@ -19,6 +19,8 @@ Glass {
     property int selected: 0
     property int first: 0
     property bool acting: false
+    // A key is held. The list jumps then: an animation that starts again each time falls behind.
+    property bool held: false
     property alias action: actions.current
     readonly property alias query: input.text
     readonly property int count: Ui.rows.count
@@ -240,12 +242,13 @@ Glass {
             x: 8
             y: Theme.clipsY
 
+            // Moves just like the highlight, so that stays on its clip.
             Behavior on scroll {
-                enabled: panel.live
+                enabled: panel.live && !panel.held
 
                 NumberAnimation {
-                    duration: Theme.time(320)
-                    easing.bezierCurve: Theme.clipCurve
+                    duration: Theme.time(240)
+                    easing.bezierCurve: Theme.highlightCurve
                 }
             }
 
@@ -257,19 +260,20 @@ Glass {
                 radius: 12
                 visible: panel.count > 0
                 width: Theme.clipWidth
-                y: place - clips.scroll
+                // Never outside the list, not even on a long way.
+                y: Math.max(0, Math.min(place - clips.scroll, clips.height - height))
 
                 property real place: panel.selected * Theme.pitch
 
                 Behavior on color {
-                    enabled: panel.live && highlight.visible
+                    enabled: panel.live && highlight.visible && !panel.held
 
                     ColorAnimation {
                         duration: Theme.time(200)
                     }
                 }
                 Behavior on place {
-                    enabled: panel.live && highlight.visible
+                    enabled: panel.live && highlight.visible && !panel.held
 
                     NumberAnimation {
                         duration: Theme.time(240)
