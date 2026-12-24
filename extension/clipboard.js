@@ -15,6 +15,10 @@ Gio._promisify(Gio.OutputStream.prototype, 'write_all_async');
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
 const MAX_BYTES = 100 * 1024;  // per item, all formats together
 const HINT = 'x-kde-passwordManagerHint';
+// Chromium tells which page or extension a copy comes from.
+const PAGE = 'chromium/x-source-url';
+const EXTENSION = 'chrome-extension://';
+const EXTENSION_ID = 32;
 const MARKER = 'application/x-vstack';  // recognises our own helper
 // Handled in milestone 4. Such copies often carry text too, which must not be saved as a text item.
 const NOT_TEXT = /^(image\/|text\/uri-list$|x-special\/gnome-copied-files$)/;
@@ -136,15 +140,24 @@ export class Clipboard {
         // Some password managers hide first, and copy then.
         const left = GLib.get_monotonic_time() - (this._left?.time ?? 0) < HIDING_US ? this._left.ids : '';
         this._focus = appIds();  // its name may have come late
-        const source = `${left} ${this._focus}`.trim();
+        const apps = `${left} ${this._focus}`.trim();
         try {
             const item = await this._read(cancellable);
+            const source = `${apps} ${item ? await this._extension(cancellable) : ''}`.trim();
             if (item && !cancellable.is_cancelled())
                 this._onCopy(item, source);
         } catch (error) {
             if (!cancellable.is_cancelled())
                 console.warn(`Vstack: could not read a copy: ${error.message}`);
         }
+    }
+
+    /** The browser extension that this was copied from. Not the page: that is nobody's business. */
+    async _extension(cancellable) {
+        if (!this._selection.get_mimetypes(CLIPBOARD).includes(PAGE))
+            return '';
+        const address = decode(await this._transfer(PAGE, EXTENSION.length + EXTENSION_ID, cancellable));
+        return address.startsWith(EXTENSION) ? address : '';
     }
 
     async _read(cancellable) {

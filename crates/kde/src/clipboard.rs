@@ -36,6 +36,10 @@ const MAX_LIST: u64 = 1_000_000;
 pub const TEXT: &str = "text/plain;charset=utf-8";
 const HTML: &str = "text/html";
 const HINT: &str = "x-kde-passwordManagerHint";
+/// Chromium tells which page or extension a copy comes from.
+const PAGE: &str = "chromium/x-source-url";
+const EXTENSION: &str = "chrome-extension://";
+const EXTENSION_ID: usize = 32;
 const MARKER: &str = "application/x-vstack"; // recognises our own copies
 /// KDE's own clipboard puts its latest copy back when the app that offered it closes. Saving that
 /// would bring back copies that were removed here.
@@ -144,7 +148,7 @@ impl Clipboard {
         self.login = Some(Instant::now() + LOGIN);
     }
 
-    fn capture(&mut self, offer: ExtDataControlOfferV1, app: App, paused: bool, conn: &Connection) {
+    fn capture(&mut self, offer: ExtDataControlOfferV1, mut app: App, paused: bool, conn: &Connection) {
         let now = Instant::now();
         if mimes(&offer).iter().any(|mime| mime == PUT_BACK) {
             self.login = self.login.map(|end| end.min(now + LOGIN_REST));
@@ -159,6 +163,9 @@ impl Clipboard {
         thread::spawn(move || {
             match read(&offer, &conn) {
                 Ok(Some((item, files))) if latest.load(Ordering::Relaxed) == number => {
+                    if let Some(extension) = extension(&offer, &conn) {
+                        app.id = format!("{} {extension}", app.id);
+                    }
                     let _ = copies.send((item, files, app));
                 }
                 Ok(_) => {}
@@ -168,6 +175,15 @@ impl Clipboard {
             let _ = conn.flush();
         });
     }
+}
+
+/// The browser extension that this was copied from. Not the page: that is nobody's business.
+fn extension(offer: &ExtDataControlOfferV1, conn: &Connection) -> Option<String> {
+    if !mimes(offer).iter().any(|mime| mime == PAGE) {
+        return None;
+    }
+    let address = transfer(offer, PAGE, (EXTENSION.len() + EXTENSION_ID) as u64, conn).ok()?;
+    String::from_utf8(address).ok().filter(|address| address.starts_with(EXTENSION))
 }
 
 /// What to offer for an item: every saved format, or only its text.
