@@ -635,6 +635,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "futures-util",
+ "rustix",
  "serde",
  "serde_json",
  "smithay-client-toolkit",

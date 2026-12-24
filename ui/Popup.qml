@@ -177,6 +177,7 @@ Item {
         });
         if (isNew) {
             preview.lines = [];
+            preview.zoomed = false;
             preview.scrollToStart();
         }
     }
@@ -502,9 +503,9 @@ Item {
             return empty && event.text.length > 0 && !event.text.trim();
         }
         function handleAction(event: var, enter: bool, shift: int): bool {
-            const count = 4;
+            const count = panel.actions.length;
             if (enter)
-                root.pick(shift ? "plain" : ["special", "plain", "pin", "delete"][panel.action]);
+                root.pick(shift && panel.actions.includes("plain") ? "plain" : panel.actions[panel.action]);
             else if (event.nativeScanCode === physicalP && !event.isAutoRepeat)
                 root.pick("pin");
             else

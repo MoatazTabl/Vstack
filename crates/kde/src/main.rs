@@ -6,7 +6,9 @@ mod bus;
 mod clipboard;
 mod desktop;
 mod face;
+mod files;
 mod kind;
+mod large;
 mod list;
 mod paste;
 mod pause;
@@ -16,14 +18,19 @@ mod sequence;
 mod state;
 mod ui;
 
+use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread;
 
 use apps::Icons;
 use bus::{News, Request};
 use desktop::Order;
+use face::Around;
+use files::Known;
 use kind::{Kind, Tab, color_values};
+use large::Files;
 use list::List;
 use pause::{Left, Pause};
 use queue::Change;
@@ -31,7 +38,7 @@ use sequence::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use smithay_client_toolkit::reexports::calloop::channel;
-use vstack_ipc::Item;
+use vstack_ipc::{Item, MAX_BYTES};
 
 /// Brings news from other threads to the one of the interface.
 #[derive(Clone)]
@@ -63,6 +70,12 @@ pub struct App {
     icons: Icons,
     /// What to paste one after another.
     sequence: Sequence,
+    /// The large contents of the items in there, by id.
+    ordered: HashMap<String, Files>,
+    /// What was found at the paths of copied files.
+    known: Known,
+    /// Brings news from threads that are started here.
+    mailbox: Mailbox,
     /// The item in the preview, if the list only has its start.
     full: Option<Item>,
     /// The chosen item still has to be loaded, to be pasted like this.
@@ -157,7 +170,7 @@ fn main() -> ExitCode {
     let (requests, requested) = mpsc::channel();
     let searches = Arc::new(AtomicU64::new(0));
     let pointer = pointer::start(news.clone());
-    bus::start(requested, searches.clone(), news);
+    bus::start(requested, searches.clone(), news.clone());
     if lock(&pause).left() == Some(Left::UntilResumed) {
         bus::notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
     }
@@ -171,6 +184,9 @@ fn main() -> ExitCode {
         list: List::default(),
         icons: Icons::default(),
         sequence: Sequence::default(),
+        ordered: HashMap::new(),
+        known: Known::new(),
+        mailbox: news,
         full: None,
         loading: None,
         messages: Vec::new(),
@@ -193,8 +209,9 @@ impl App {
     /// Returns whether the list is different now.
     fn hear(&mut self, news: News) -> bool {
         match news {
-            News::Copied(item, app) => {
-                let change = self.list.add(item);
+            News::Copied(item, files, app) => {
+                large::remember(&item.id, &files);
+                let change = self.list.add(item, files);
                 self.change(Some(change));
                 let origin = self.list.copied_from(app);
                 self.change(origin);
@@ -215,6 +232,13 @@ impl App {
             }
             News::Origins(origins) => self.list.learn(origins),
             News::Expired(ids) => self.list.expire(&ids),
+            News::Replaces(id, before) => self.list.replace(&id, &before),
+            News::Looked(known) => {
+                if known == self.known {
+                    return false;
+                }
+                self.known = known;
+            }
             News::Pinned(id) => self.list.set_pinned(&id, true),
             News::Damaged(path) => {
                 bus::notify(format!(
@@ -229,6 +253,7 @@ impl App {
                 return false;
             }
             News::Open => {
+                self.look();
                 self.show(false); // the times have changed
                 self.messages.push(json!({"toggle": true, "calm": state::is_calm()}));
                 return false;
@@ -245,6 +270,7 @@ impl App {
                 self.change(Some(change));
                 if !self.offer_next() {
                     self.sequence.cancel();
+                    self.ordered.clear();
                     self.messages.push(json!({"next": {"done": count}}));
                 }
             }
@@ -256,6 +282,19 @@ impl App {
             }
         }
         true
+    }
+
+    /// Whether the copied files are still there. In a thread, because a disk may have to wake up first.
+    fn look(&self) {
+        let (paths, news) = (self.list.paths(), self.mailbox.clone());
+        if !paths.is_empty() {
+            thread::spawn(move || news.send(News::Looked(files::look(paths))));
+        }
+    }
+
+    fn around<'a>(&'a self, id: &str) -> Around<'a> {
+        let (app, used_at) = self.list.origin(id);
+        Around { app, icon: self.icons.get(app), used_at, files: &self.known }
     }
 
     /// Pass a change on to the daemon.
@@ -271,9 +310,8 @@ impl App {
         let items = || (0..self.list.len()).filter_map(|index| self.list.get(index));
         self.icons.learn(items().map(|item| self.list.origin(&item.id).0));
         let rows = items().map(|item| {
-            let (app, used_at) = self.list.origin(&item.id);
             let (excerpt, place) = (self.list.excerpt(&item.id), self.sequence.place(&item.id));
-            face::face(item, self.list.kind(item), app, self.icons.get(app), used_at, excerpt, place)
+            face::face(item, self.list.kind(item), self.around(&item.id), excerpt, place)
         });
         let message = json!({
             "rows": rows.collect::<Vec<_>>(),
@@ -315,6 +353,7 @@ impl App {
                 self.loading = None;
                 if !self.sequence.is_running() {
                     self.sequence.cancel();
+                    self.ordered.clear();
                 }
                 self.list.show_tab(Tab::All);
                 self.search(String::new());
@@ -356,8 +395,7 @@ impl App {
             }
             Call::Order { id } => {
                 if let Some(item) = self.item(&id).cloned() {
-                    if item.formats.is_empty() {
-                        // Found in the full history: its contents are still in the daemon.
+                    if !is_complete(&item) {
                         let _ = self.requests.send(Request::Get(id));
                     }
                     self.sequence.toggle(item);
@@ -369,7 +407,8 @@ impl App {
                 self.show(false);
             }
             Call::Start => {
-                self.sequence.keep(|item| !item.formats.is_empty());
+                let ordered = &self.ordered;
+                self.sequence.keep(|item| is_complete(item) || ordered.contains_key(&item.id));
                 if !self.offer_next() {
                     bus::notify("Those copies could not be loaded.");
                 }
@@ -407,7 +446,8 @@ impl App {
     /// Put the next item of the paste order on the clipboard. Returns false if none is left.
     fn offer_next(&mut self) -> bool {
         let Some((number, item)) = self.sequence.offer() else { return false };
-        let _ = self.orders.send(Order::OfferNext(item, number));
+        let files = self.ordered.get(&item.id).cloned().unwrap_or_default();
+        let _ = self.orders.send(Order::OfferNext(item, files, number));
         self.show_next();
         true
     }
@@ -416,7 +456,7 @@ impl App {
     fn show_next(&mut self) {
         let next = self.sequence.next().filter(|_| self.sequence.is_running());
         let next = next.map_or(Value::Null, |(item, place, count)| {
-            let mut next = face::face(item, self.list.kind(item), "", "", 0, None, place);
+            let mut next = face::face(item, self.list.kind(item), self.around(&item.id), None, place);
             next["count"] = count.into();
             next
         });
@@ -425,6 +465,7 @@ impl App {
 
     fn unorder(&mut self) {
         self.sequence.cancel();
+        self.ordered.clear();
         self.show_next();
     }
 
@@ -447,14 +488,14 @@ impl App {
     fn preview(&mut self, id: &str) -> Value {
         let Some(item) = self.item(id) else { return Value::Null };
         let full = self.full.as_ref().filter(|full| full.id == id);
-        let partial = full.is_none() && item.formats.is_empty();
+        // Nothing is missing of an image: Qt asks for the picture by itself.
+        let partial = full.is_none() && item.formats.is_empty() && item.large.is_empty();
         if partial {
             let _ = self.requests.send(Request::Get(id.to_string()));
         }
-        let (app, used_at) = self.list.origin(id);
-        let text = full.map_or(&item.text, |full| &full.text).clone();
-        let shown = Item { id: id.into(), text, pinned: item.pinned, formats: Vec::new() };
-        face::preview(&shown, self.list.kind(item), app, used_at, partial)
+        let Item { text, large, .. } = full.unwrap_or(item).clone();
+        let shown = Item { id: id.into(), text, pinned: item.pinned, formats: Vec::new(), large };
+        face::preview(&shown, self.list.kind(item), self.around(id), partial)
     }
 
     fn choose(&mut self, id: &str, how: Paste) {
@@ -462,20 +503,33 @@ impl App {
         let Some(item) = self.item(id).cloned() else {
             return self.messages.push(json!({"close": true}));
         };
-        if item.formats.is_empty() {
-            // Found in the full history: its contents are still in the daemon.
+        if is_complete(&item) {
+            self.offer(item, Files::new(), &how);
+        } else {
             let _ = self.requests.send(Request::Get(id.to_string()));
             self.loading = Some((id.to_string(), how));
-        } else {
-            self.offer(item, &how);
         }
     }
 
     /// Put an item on the clipboard, and at the top of the list.
-    fn offer(&mut self, item: Item, how: &Paste) {
-        let order = match changed(&item, self.list.kind(&item), how) {
-            Some(text) => Order::Offer(Item { text, formats: Vec::new(), ..item.clone() }, true),
-            None => Order::Offer(item.clone(), *how == Paste::Plain),
+    fn offer(&mut self, item: Item, files: Files, how: &Paste) {
+        let kind = self.list.kind(&item);
+        let mut whole = item.clone();
+        // The item only has the start of a very long text.
+        if let Some((_, file)) = files.iter().find(|(mime, _)| mime == clipboard::TEXT)
+            && matches!(how, Paste::Special | Paste::Lines { .. })
+        {
+            match large::text(file, MAX_BYTES) {
+                Ok(text) => whole.text = text,
+                Err(error) => eprintln!("vstack-kde: a long copy can't be read: {error}"),
+            }
+        }
+        let order = match changed(&whole, kind, how) {
+            Some(text) => {
+                let only = Item { text, formats: Vec::new(), large: Vec::new(), ..whole };
+                Order::Offer(only, Files::new(), true)
+            }
+            None => Order::Offer(whole, files, *how == Paste::Plain),
         };
         let _ = self.orders.send(order);
         let change = self.list.touch(item);
@@ -484,29 +538,39 @@ impl App {
     }
 
     /// An item arrived from the full history, or it couldn't be loaded.
-    fn loaded(&mut self, id: &str, item: Option<Item>) {
-        if let Some(item) = &item {
+    fn loaded(&mut self, id: &str, item: Option<(Item, Files)>) {
+        if let Some((item, files)) = &item {
             self.list.recognise(item);
             self.sequence.complete(item);
+            if self.sequence.place(id) > 0 {
+                self.ordered.insert(id.into(), files.clone());
+            }
         }
         if let Some((_, how)) = self.loading.take_if(|(waiting, _)| waiting == id) {
-            if let Some(item) = item {
-                self.offer(item, &how);
+            if let Some((item, files)) = item {
+                self.offer(item, files, &how);
             } else {
                 bus::notify("That copy could not be loaded.");
                 self.messages.push(json!({"close": true}));
             }
-        } else if item.is_some() {
-            self.full = item;
+        } else if let Some((item, _)) = item {
+            self.full = Some(item);
             self.messages.push(json!({"loaded": id}));
         }
     }
+}
+
+/// Whether everything of an item is here. Large contents, and what was found in the full history, are
+/// still in the daemon.
+fn is_complete(item: &Item) -> bool {
+    !item.formats.is_empty() && item.large.is_empty()
 }
 
 /// The text to paste instead of the item.
 fn changed(item: &Item, kind: Kind, how: &Paste) -> Option<String> {
     let text = &item.text;
     match how {
+        _ if kind == Kind::Image => None,
         Paste::Rich | Paste::Plain => None,
         Paste::Text { text } => Some(text.clone()),
         Paste::Lines { lines } => {
@@ -522,6 +586,8 @@ fn changed(item: &Item, kind: Kind, how: &Paste) -> Option<String> {
                 link.strip_prefix("https://").or(link.strip_prefix("http://")).unwrap_or(link).to_string()
             }
             Kind::Color(color) => color_values(color)[1].clone(),
+            Kind::Image => return None,
+            Kind::Files => text.lines().map(|path| files::split(path).0).collect::<Vec<_>>().join("\n"),
         }),
     }
 }
@@ -531,7 +597,13 @@ mod tests {
     use super::*;
 
     fn paste(text: &str, how: &Paste) -> Option<String> {
-        let item = Item { id: String::new(), text: text.into(), pinned: false, formats: Vec::new() };
+        let item = Item {
+            id: String::new(),
+            text: text.into(),
+            pinned: false,
+            formats: Vec::new(),
+            large: Vec::new(),
+        };
         changed(&item, Kind::of(text), how)
     }
 

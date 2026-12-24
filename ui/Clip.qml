@@ -41,14 +41,39 @@ Item {
             color: Theme.dark
             path: ({
                     code: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
+                    image: "M2.5 3.5h11v9h-11zM2.5 10.5 6 7.5l2.5 2.200 2-1.700 3 2.500",
+                    file: "M4 2h5l3.500 3.500V14H4zM9 2v3.500h3.500",
                     link: "M6.5 9.5l3-3M7 4.5 8.5 3a3.18 3.18 0 0 1 4.5 4.5L11.5 9M9 11.5 7.5 13A3.18 3.18 0 0 1 3 8.5L4.5 7",
                     text: "M3 4h10M3 8h10M3 12h6"
                 })[root.copy.kind] ?? ""
-            visible: !root.isColor
+            visible: !root.isColor && !fileIcon.visible
             // Out of the way of the app.
             x: badge.visible ? 3.5 : 6
             y: badge.visible ? 3 : 6
         }
+        // The icon of this kind of file.
+        Image {
+            id: fileIcon
+
+            height: 20
+            source: root.copy.file ? "image://app/" + encodeURIComponent(root.copy.file) : ""
+            sourceSize: Qt.size(Math.ceil(20 * Screen.devicePixelRatio), Math.ceil(20 * Screen.devicePixelRatio))
+            visible: status === Image.Ready && implicitWidth > 1
+            width: 20
+            x: badge.visible ? 1.5 : 4
+            y: badge.visible ? 1.5 : 4
+        }
+    }
+    // The picture itself, once it is read. It has round corners already.
+    Image {
+        asynchronous: true
+        height: 28
+        source: root.copy.picture ? "image://picture/" + encodeURIComponent("thumb/" + root.copy.picture) : ""
+        sourceSize: Qt.size(Math.ceil(28 * Screen.devicePixelRatio), Math.ceil(28 * Screen.devicePixelRatio))
+        visible: status === Image.Ready
+        width: 28
+        x: 6
+        y: 6
     }
     // Where it was copied.
     Image {
@@ -87,6 +112,7 @@ Item {
     }
     Label {
         color: root.ink
+        font.strikeout: root.copy.gone
         font.family: root.copy.kind === "code" ? Theme.mono : Theme.sans
         height: 16
         // What matched the search has a line under it.

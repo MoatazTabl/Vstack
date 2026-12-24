@@ -1,8 +1,8 @@
 #!/bin/bash
 # Tries the installed KDE version in a hidden KWin on Wayland, with its own settings and history:
 #     cargo build -p vstack-kde --example press && tests/kde/run.sh target/debug/examples/press
-# With SCREENS=2 it only tries what is different with two screens, and with PART=order only undo and
-# pasting in order.
+# With SCREENS=2 it only tries what is different with two screens, with PART=order only undo and
+# pasting in order, and with PART=images only images, files and long text.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
 set -u
 if [ -z "${VSTACK_TEST_HOME:-}" ]; then
@@ -126,6 +126,59 @@ if [ "${PART:-}" = order ]; then
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi
+if [ "${PART:-}" = images ]; then
+    # The list is: three two one filler205 ...
+    saved() { find ~/.local/share/vstack/history.files -type f 2> /dev/null | wc -l; }
+    same() { # name, type, file
+        if wl-paste --no-newline --type "$2" | cmp - "$3"; then echo "PASS $1"; else echo "FAIL $1"; failed=1; fi
+    }
+    # An image of 2 by 3. What comes after its end is ignored, but has to stay.
+    base64 -d > ~/image.png <<< iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGM44OBwwMGBAYUCAFHVB4GMNBGmAAAAAElFTkSuQmCC
+    cp ~/image.png ~/large.png
+    head -c 3000000 /dev/urandom >> ~/large.png
+    head -c 2000000 /dev/urandom | base64 > ~/long.txt
+    wl-copy --type image/png < ~/image.png; sleep 0.5
+    wl-copy --type image/png < ~/large.png; sleep 0.8
+    expect 'images are saved as files' 2 "$(saved)"
+    expect 'and found by their name' 'a(ssa(uu)bas) 2 * "Image 2 *' "$(vstack Search su image 9)"
+    printf between | wl-copy; sleep 0.4
+    press move 640,360 click wait 300 $open wait 500 key 108 wait 100 key 28 wait 700
+    same 'a large image is pasted byte for byte' image/png ~/large.png
+    [[ "$(wl-paste --list-types)" != *text* ]]; expect 'and not as text' 0 $?
+    press $open wait 400 key 108 key 108 wait 100 key 28 wait 700
+    same 'a small one too' image/png ~/image.png
+    wl-copy --type image/png < ~/large.png; sleep 0.8
+    expect 'the same image is saved once' 2 "$(saved)"
+    # The list is now: large image between three ...
+    kill $kde; wait $kde; vstack-kde 2>> ~/vstack.log &
+    kde=$!; sleep 1.5
+    press $open wait 500 key 108 wait 100 key 28 wait 700
+    same 'an image is still there after a restart' image/png ~/image.png
+    wl-copy --type text/plain < ~/long.txt; sleep 0.8
+    printf between | wl-copy; sleep 0.4
+    press $open wait 500 key 108 wait 100 key 28 wait 900
+    same 'a long text is pasted whole' text/plain ~/long.txt
+    press key 29+30 key 28 wait 300 # empty the editor
+    touch "$HOME/a b.txt"
+    printf '#cut\r\nfile://%s/a%%20b.txt\r\nfile:///nowhere/c\r\n' "$HOME" > ~/list
+    wl-copy --type text/uri-list < ~/list; sleep 0.5
+    printf between | wl-copy; sleep 0.4
+    press $open wait 500 key 108 wait 100 key 28 wait 700
+    same 'files are pasted as files' text/uri-list ~/list
+    printf 'copy\nfile://%s/a%%20b.txt\nfile:///nowhere/c' "$HOME" > ~/copied
+    same 'and never moved' x-special/gnome-copied-files ~/copied
+    check 'an editor gets the text that came with them' "$(tr -d '\r' < ~/list)"
+    head -c 50000001 /dev/zero > ~/huge
+    wl-copy --type image/bmp < ~/huge; sleep 1.5
+    expect 'nothing over 50 MB is saved' 3 "$(saved)" # two images and the long text
+    # Both images in the paste order, then their tab: only they are in it, and "Clear all" ends that.
+    press $open wait 400 key 29+15 key 29+15 key 29+15 key 29+15 wait 300 key 29+28 key 108 key 29+28 wait 300 key 28 wait 600
+    same 'images can be pasted in order' image/png ~/image.png
+    press $open wait 400 key 29+42+111 wait 300 key 1 wait 12500
+    expect 'their files are deleted with them' 0 "$(saved)"
+    [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    exit $failed
+fi
 printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
 press move 640,360 click wait 300 $open wait 500 key 28 wait 500
 check 'Enter pastes the latest copy, not a password' three
@@ -172,7 +225,7 @@ check 'a removed copy is not found again' onezebraone
 press $open wait 400 key 107 wait 200 key 28 wait 500
 check 'a pinned copy older than the latest 200 is listed' 'onezebraoneold pin'
 # The popup is at 648,288 and the button "Clear all" is at the right of the tabs.
-press $open wait 400 key 108 key 108 key 108 wait 100 key 29+25 wait 200 move 936,347 wait 100 click wait 700 key 28 wait 500
+press $open wait 400 key 108 key 108 key 108 wait 100 key 29+25 wait 200 move 936,311 wait 100 click wait 700 key 28 wait 500
 check 'Clear all keeps the pinned copy' 'onezebraoneold pinthree'
 count=$(busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
     Search su e 50 | cut -d' ' -f2)
@@ -190,7 +243,7 @@ printf '#2F6FB0' | wl-copy; sleep 0.4
 press $open wait 400 key 15 wait 400 key 28 wait 500
 check 'an action pastes a colour as RGB' '    c = brgb(47, 111, 176)'
 # With five copies the popup is at 648,368.
-press $open wait 400 move 810,427 wait 100 click wait 400 move 640,360 wait 100 key 28 wait 500
+press $open wait 400 move 790,427 wait 100 click wait 400 move 640,360 wait 100 key 28 wait 500
 check 'a tab only shows links' '    c = brgb(47, 111, 176)https://example.com/a'
 
 drops() { grep -c 'drop at' ~/vstack.log; }
@@ -255,7 +308,7 @@ rm -f "$history-wal" "$history-shm"
 kill -9 "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.3
 printf after | wl-copy; sleep 1.5
 expect 'a damaged file is kept' "$history" "$(ls ~/.local/share/vstack/history-damaged-1.db | sed 's/-damaged-1//')"
-expect 'the new file has the older copies too' 'a(ssba(say)) *after*before*three*true*' "$(vstack Recent uu 0 20)"
+expect 'the new file has the older copies too' 'a(ssba(say)a(st)) *after*before*three*true*' "$(vstack Recent uu 0 20)"
 
 if [ $failed = 1 ]; then tail -n 30 ~/vstack.log ~/kwin.log ~/kwrite.log | grep -v XKB-; fi
 exit $failed

@@ -54,13 +54,13 @@ Found by trying everyday cases after milestone 3.
 
 ## Milestone 4, part B: images, files and full view
 
-**Images**
+**Images** (done on KDE)
 - Saved and pasted byte for byte, never resized or recompressed.
-- The daemon makes the thumbnails. The full image is loaded only when pasting or viewing.
+- Each is a file beside the database. The full image is loaded only when pasting or viewing.
 
-**Files**
+**Files** (done on KDE)
 - Pasted with their exact name, type and path. Vstack stores where the file is, not its contents.
-- A file that was moved or deleted shows as unavailable.
+- A file that was moved or deleted is marked.
 - A cut file is pasted from history as a copy, never moved.
 
 **View the full copy**
@@ -71,14 +71,14 @@ Found by trying everyday cases after milestone 3.
 **Edit before pasting**
 - Text can be edited in the full view. The edit is saved as a new copy, so the original stays exact.
 
-**Filter by type**
+**Filter by type** (done on KDE, as tabs)
 - One key switches between all, text, links, images and files. It works together with search.
 
 **Small actions**
 - Open a link, show a color next to its code, and remove tracking codes from a web address.
 - All of it works offline. Only opening a link starts another app.
 
-**Size limit**
+**Size limit** (done on KDE)
 - 50 MB per copy, instead of 100 KB.
 
 **Less memory**
@@ -88,10 +88,9 @@ Found by trying everyday cases after milestone 3.
 
 Tinted glass, one color per kind of copy, and a preview that drips out of the list like honey. KDE comes first; GNOME keeps its current look until then.
 
-**Done on KDE:** the list with its tabs, search, actions, and the preview for text, code, links and colors.
+**Done on KDE:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
 
 **Still to do, in this order**
-- Images and files: their tabs, cards and previews. Needs milestone 4, part B.
 - Hide what looks like a key or password, and delete it after a minute.
 - Settings, tray menu and first start.
 - Send a copy to a phone with LocalSend.

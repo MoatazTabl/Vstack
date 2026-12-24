@@ -174,8 +174,10 @@ impl Store {
             "SELECT id, substr(text, 1, {EXCERPT_CHARS}), pinned, n FROM kept
              WHERE true{filters} ORDER BY {order} seq DESC LIMIT ?"
         );
-        let mut mimes =
-            self.db.prepare_cached("SELECT mime FROM formats WHERE item = ? ORDER BY position")?;
+        let mut mimes = self.db.prepare_cached(
+            "SELECT mime FROM (SELECT mime, position FROM formats WHERE item = ?1
+                 UNION ALL SELECT mime, 1000 FROM large WHERE item = ?1) ORDER BY position",
+        )?;
         let mut whole = self.db.prepare_cached("SELECT text, folded FROM items WHERE n = ?")?;
         let to_match = |row: &Row| {
             let n: i64 = row.get(3)?;
