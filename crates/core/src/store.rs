@@ -1,10 +1,13 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::search::fold;
-use crate::{Item, Result, is_damage};
+use crate::{Error, Item, Result, is_damage, large};
 
 /// shortcut: only the start of a very long text is searchable, raise it if someone misses a match
 const SEARCHABLE_CHARS: usize = 100_000;
@@ -12,9 +15,19 @@ const SEARCHABLE_CHARS: usize = 100_000;
 /// The latest items only expire because of their age. What was just copied has to stay, even if the
 /// pinned items alone are over the other limits.
 const ALWAYS_KEPT: u32 = 200;
+/// The same for those with large contents.
+const ALWAYS_KEPT_LARGE: u32 = 20;
 /// Per step of `expire`: taking an item out of the search indexes is slow, and others are waiting.
 const STEP_ITEMS: u32 = 20;
 const STEP_BYTES: usize = 200_000;
+
+/// What became of an item that was added.
+#[derive(Debug, PartialEq)]
+pub struct Added {
+    pub pinned: bool,
+    /// The id that the same contents had until now.
+    pub before: Option<String>,
+}
 
 pub struct Origin {
     pub id: String,
@@ -29,7 +42,7 @@ pub struct Limits {
     pub items: u32,
     /// Since the item was last copied or pasted.
     pub seconds: i64,
-    /// Of the database, with its search indexes.
+    /// Of the database with its search indexes, and of large contents.
     pub bytes: i64,
 }
 
@@ -85,6 +98,18 @@ CREATE VIEW kept AS SELECT * FROM items WHERE n NOT IN (SELECT n FROM removed);
 PRAGMA user_version = 3;
 ";
 
+/// Version 4: contents that are too large for `formats`. `file` is also the name of the file.
+const ADD_LARGE: &str = "
+CREATE TABLE large (
+    file INTEGER PRIMARY KEY AUTOINCREMENT,
+    item INTEGER NOT NULL REFERENCES items(n) ON DELETE CASCADE,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL
+);
+CREATE INDEX large_item ON large(item);
+PRAGMA user_version = 4;
+";
+
 const DELETE_TRIGGER: &str = "
 CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
     INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
@@ -97,18 +122,21 @@ pub struct Store {
     /// Every distinct word, one per line. Read on the first typo search after a change.
     pub(crate) vocabulary: Option<String>,
     last_batch: i64,
+    /// Where large contents are.
+    folder: PathBuf,
 }
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::new(Connection::open(path)?)
+        Self::new(Connection::open(path)?, large::folder(path))
     }
 
+    /// Without large contents.
     pub fn open_in_memory() -> Result<Self> {
-        Self::new(Connection::open_in_memory()?)
+        Self::new(Connection::open_in_memory()?, PathBuf::new())
     }
 
-    fn new(mut db: Connection) -> Result<Self> {
+    fn new(mut db: Connection, folder: PathBuf) -> Result<Self> {
         // Not WAL: it would keep deleted copies around in a second file. Temporary data stays in
         // memory, so copies don't end up in files elsewhere.
         db.execute_batch(
@@ -132,26 +160,46 @@ impl Store {
             tx.execute_batch(ADD_REMOVED)?;
             tx.commit()?;
         }
-        let mut store = Self { db, vocabulary: None, last_batch: 0 };
+        if version < 4 {
+            let tx = db.transaction()?;
+            tx.execute_batch(ADD_LARGE)?;
+            tx.commit()?;
+        }
+        let mut store = Self { db, vocabulary: None, last_batch: 0, folder };
         // Nobody can undo what was removed before the last stop.
         store.wipe(None)?;
+        let _ = store.sweep(); // what a crash left behind. It is tried again
         Ok(store)
     }
 
     /// Save a copy as the newest item. An identical one is moved to the top instead, takes over
     /// the new id and keeps its pin. Returns whether the item is pinned. Safe to repeat.
     pub fn add(&mut self, item: &Item) -> Result<bool> {
+        self.add_large(item, &[]).map(|added| added.pinned)
+    }
+
+    /// The same for an item with large contents, which are in these files.
+    pub fn add_large(&mut self, item: &Item, files: &[&File]) -> Result<Added> {
+        let added = self.insert(item, files);
+        if added.is_err() && !files.is_empty() {
+            let _ = self.sweep(); // it tells the first error
+        }
+        added
+    }
+
+    fn insert(&mut self, item: &Item, files: &[&File]) -> Result<Added> {
         self.vocabulary = None;
         let size: usize = item.formats.iter().map(|(_, data)| data.len()).sum();
         let tx = self.db.transaction()?;
-        let pinned = match find_identical(&tx, item, size)? {
-            Some((n, pinned)) => {
-                tx.execute("DELETE FROM items WHERE id = ? AND n != ?", params![item.id, n])?;
+        let replaced;
+        let added = match find_identical(&tx, item, size, files, &self.folder)? {
+            Some((n, id, pinned)) => {
+                replaced = tx.execute("DELETE FROM items WHERE id = ? AND n != ?", params![item.id, n])?;
                 tx.execute("UPDATE items SET id = ? WHERE n = ?", params![item.id, n])?;
-                pinned
+                Added { pinned, before: Some(id).filter(|id| *id != item.id) }
             }
             None => {
-                tx.execute("DELETE FROM items WHERE id = ?", [&item.id])?;
+                replaced = tx.execute("DELETE FROM items WHERE id = ?", [&item.id])?;
                 let folded = fold(item.text.chars().take(SEARCHABLE_CHARS));
                 tx.execute(
                     "INSERT INTO items (id, seq, used_at, pinned, size, text, folded)
@@ -165,12 +213,50 @@ impl Store {
                         params![n, position as i64, mime, data],
                     )?;
                 }
-                item.pinned
+                if !files.is_empty() {
+                    fs::create_dir_all(&self.folder).map_err(file_error)?;
+                }
+                for ((mime, size), file) in item.large.iter().zip(files) {
+                    tx.execute(
+                        "INSERT INTO large (item, mime, size) VALUES (?, ?, ?)",
+                        params![n, mime, *size as i64],
+                    )?;
+                    let name = tx.last_insert_rowid().to_string();
+                    large::save(file, *size, &self.folder.join(name)).map_err(file_error)?;
+                }
+                Added { pinned: item.pinned, before: None }
             }
         };
         to_top(&tx, &item.id)?;
         tx.commit()?;
-        Ok(pinned)
+        if replaced > 0 {
+            self.sweep()?;
+        }
+        Ok(added)
+    }
+
+    /// The large contents of an item, opened for reading.
+    pub fn open_large(&self, id: &str) -> Result<Vec<(String, File)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT mime, file FROM large WHERE item = (SELECT n FROM kept WHERE id = ?) ORDER BY file",
+        )?;
+        let mut rows = query.query([id])?;
+        let mut files = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path = self.folder.join(row.get::<_, i64>(1)?.to_string());
+            files.push((row.get(0)?, File::open(path).map_err(file_error)?));
+        }
+        Ok(files)
+    }
+
+    /// Delete the files of items that are gone.
+    fn sweep(&self) -> Result<()> {
+        let used = self
+            .db
+            .prepare("SELECT file FROM large")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<HashSet<_>>>()?;
+        large::sweep(&self.folder, &used).map_err(file_error)
     }
 
     pub fn touch(&mut self, id: &str) -> Result<()> {
@@ -223,7 +309,7 @@ impl Store {
         }
         self.vocabulary = None;
         self.db.execute(&format!("DELETE FROM items WHERE {WIPED}"), [batch])?;
-        Ok(())
+        self.sweep()
     }
 
     pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
@@ -263,6 +349,7 @@ impl Store {
         )?;
         tx.execute_batch(DELETE_TRIGGER)?;
         tx.commit()?;
+        self.sweep()?;
         // The copies are gone by now. A file that can't shrink, on a full disk for example, is no
         // reason to report that clearing failed.
         match self.db.execute_batch("VACUUM") {
@@ -288,10 +375,15 @@ impl Store {
         if items.is_empty() {
             let count: u32 = self.db.query_row("SELECT count(*) FROM kept", [], |row| row.get(0))?;
             let over = count.saturating_sub(limits.items);
-            let step = if self.used_bytes()? > limits.bytes { STEP_ITEMS } else { over.min(STEP_ITEMS) };
+            let too_large = self.used_bytes()? > limits.bytes;
+            let step = if too_large { STEP_ITEMS } else { over.min(STEP_ITEMS) };
+            let older = "seq <= (SELECT seq FROM kept ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
             if step > 0 {
-                let older = "seq <= (SELECT seq FROM kept ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
                 items = self.oldest(older, ALWAYS_KEPT.into(), step)?;
+            }
+            if items.is_empty() && too_large {
+                let large = format!("{older} AND n IN (SELECT item FROM large)");
+                items = self.oldest(&large, ALWAYS_KEPT_LARGE.into(), 1)?;
             }
         }
         if !items.is_empty() {
@@ -301,6 +393,7 @@ impl Store {
                 tx.execute("DELETE FROM items WHERE id = ?", [id])?;
             }
             tx.commit()?;
+            self.sweep()?;
         }
         Ok(items)
     }
@@ -316,7 +409,10 @@ impl Store {
 
     /// Unpinned items, oldest first, but not much more than `STEP_BYTES`.
     fn oldest(&self, which: &str, value: i64, limit: u32) -> Result<Vec<String>> {
-        let query = format!("SELECT id, size FROM kept WHERE NOT pinned AND {which} ORDER BY seq LIMIT ?2");
+        let query = format!(
+            "SELECT id, size + (SELECT ifnull(sum(size), 0) FROM large WHERE item = n) FROM kept
+             WHERE NOT pinned AND {which} ORDER BY seq LIMIT ?2"
+        );
         let mut query = self.db.prepare_cached(&query)?;
         let mut rows = query.query(params![value, limit])?;
         let (mut items, mut bytes) = (Vec::new(), 0);
@@ -332,7 +428,7 @@ impl Store {
     /// Without the space that removed items left behind in the file. New items use that first.
     pub fn used_bytes(&self) -> Result<i64> {
         self.db.query_row(
-            "SELECT (page_count - freelist_count) * page_size
+            "SELECT (page_count - freelist_count) * page_size + (SELECT ifnull(sum(size), 0) FROM large)
              FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
             [],
             |row| row.get(0),
@@ -380,6 +476,7 @@ impl Store {
             text: row.get(2)?,
             pinned: row.get(3)?,
             formats: formats(&self.db, row.get(0)?)?,
+            large: large_formats(&self.db, row.get(0)?)?,
         })
     }
 }
@@ -390,16 +487,50 @@ fn formats(db: &Connection, n: i64) -> Result<Vec<(String, Vec<u8>)>> {
         .collect()
 }
 
-fn find_identical(tx: &Transaction, item: &Item, size: usize) -> Result<Option<(i64, bool)>> {
-    let mut query = tx.prepare_cached("SELECT n, pinned FROM kept WHERE size = ? AND text = ?")?;
+fn large_formats(db: &Connection, n: i64) -> Result<Vec<(String, u64)>> {
+    db.prepare_cached("SELECT mime, size FROM large WHERE item = ? ORDER BY file")?
+        .query_map([n], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
+        .collect()
+}
+
+/// Its number, id and pin.
+fn find_identical(
+    tx: &Transaction,
+    item: &Item,
+    size: usize,
+    files: &[&File],
+    folder: &Path,
+) -> Result<Option<(i64, String, bool)>> {
+    let mut query = tx.prepare_cached("SELECT n, id, pinned FROM kept WHERE size = ? AND text = ?")?;
     let mut rows = query.query(params![size as i64, item.text])?;
     while let Some(row) = rows.next()? {
         let n = row.get(0)?;
-        if formats(tx, n)? == item.formats {
-            return Ok(Some((n, row.get(1)?)));
+        if large_formats(tx, n)? == item.large
+            && formats(tx, n)? == item.formats
+            && (files.is_empty() || same_files(tx, n, files, folder)?)
+        {
+            return Ok(Some((n, row.get(1)?, row.get(2)?)));
         }
     }
     Ok(None)
+}
+
+/// Whether the large contents of an item are the same as these.
+fn same_files(db: &Connection, n: i64, files: &[&File], folder: &Path) -> Result<bool> {
+    let mut query = db.prepare_cached("SELECT file FROM large WHERE item = ? ORDER BY file")?;
+    let names = query.query_map([n], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<_>>>()?;
+    for (name, file) in names.iter().zip(files) {
+        // One that is missing can't be pasted any more, so it is not the same.
+        let Ok(saved) = File::open(folder.join(name.to_string())) else { return Ok(false) };
+        if !large::same(&saved, file).map_err(file_error)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn file_error(error: io::Error) -> Error {
+    Error::ToSqlConversionFailure(error.into())
 }
 
 fn to_top(db: &Connection, id: &str) -> Result<()> {

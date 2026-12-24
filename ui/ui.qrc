@@ -2,6 +2,7 @@
   <qresource prefix="/">
     <file>qmldir</file>
     <file>Theme.qml</file>
+    <file>Tick.qml</file>
     <file>Popup.qml</file>
     <file>ListPanel.qml</file>
     <file>Clip.qml</file>
@@ -9,6 +10,7 @@
     <file>Actions.qml</file>
     <file>Preview.qml</file>
     <file>Glass.qml</file>
+    <file>Shadow.qml</file>
     <file>Drop.qml</file>
     <file>Next.qml</file>
     <file>Label.qml</file>

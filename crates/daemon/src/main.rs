@@ -1,7 +1,7 @@
 //! Owns the clipboard history and serves it on the session bus. Never logs what was copied.
 
 use std::error::Error;
-use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vstack_core::{Limits, Store, is_damage, set_aside};
-use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH, UNDO};
+use vstack_ipc::{APP_ID, Item, MAX_BYTES, Match, OBJECT_PATH, UNDO};
+use zbus::OwnedFd;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::{connection, fdo, interface};
 
@@ -119,7 +120,7 @@ fn cant_replace(error: io::Error) -> fdo::Error {
 }
 
 fn to_ipc(item: vstack_core::Item) -> Item {
-    Item { id: item.id, text: item.text, pinned: item.pinned, formats: item.formats }
+    Item { id: item.id, text: item.text, pinned: item.pinned, formats: item.formats, large: item.large }
 }
 
 /// Every change can be repeated without harm: clients resend when they missed the reply.
@@ -136,10 +137,47 @@ impl History {
         if id.is_empty() || formats.is_empty() {
             return Err(fdo::Error::InvalidArgs("an item needs an id and a format".into()));
         }
-        let item = vstack_core::Item { id, text, pinned, formats };
+        let item = vstack_core::Item { id, text, pinned, formats, large: Vec::new() };
         let pinned = self.run(|store| store.add(&item))?;
         let _ = self.on_add.send(()); // nobody listens while quitting
         Ok(pinned)
+    }
+
+    /// The same for an item with large contents, as files that can be read from the start. Also returns
+    /// the id that the same contents had until now, or nothing if they are new.
+    fn add_large(
+        &self,
+        id: String,
+        text: String,
+        pinned: bool,
+        formats: Vec<(String, Vec<u8>)>,
+        large: Vec<(String, OwnedFd)>,
+    ) -> fdo::Result<(bool, String)> {
+        if id.is_empty() || large.is_empty() {
+            return Err(fdo::Error::InvalidArgs("an item needs an id and contents".into()));
+        }
+        let (mimes, files): (Vec<_>, Vec<_>) = large
+            .into_iter()
+            .map(|(mime, file)| (mime, File::from(std::os::fd::OwnedFd::from(file))))
+            .unzip();
+        let sizes = files.iter().map(|file| file.metadata().map(|file| file.len()));
+        let sizes: Vec<u64> =
+            sizes.collect::<io::Result<_>>().map_err(|error| fdo::Error::InvalidArgs(error.to_string()))?;
+        if sizes.iter().sum::<u64>() > MAX_BYTES {
+            return Err(fdo::Error::InvalidArgs("the item is too large".into()));
+        }
+        let large = mimes.into_iter().zip(sizes).collect();
+        let item = vstack_core::Item { id, text, pinned, formats, large };
+        let files: Vec<&File> = files.iter().collect();
+        let added = self.run(|store| store.add_large(&item, &files))?;
+        let _ = self.on_add.send(()); // nobody listens while quitting
+        Ok((added.pinned, added.before.unwrap_or_default()))
+    }
+
+    /// The large contents of an item, as files to read. Nothing if it is gone.
+    fn open_large(&self, id: &str) -> fdo::Result<Vec<(String, OwnedFd)>> {
+        let files = self.run(|store| store.open_large(id))?;
+        Ok(files.into_iter().map(|(mime, file)| (mime, std::os::fd::OwnedFd::from(file).into())).collect())
     }
 
     fn touch(&self, id: &str) -> fdo::Result<()> {
@@ -278,7 +316,7 @@ fn database() -> Result<PathBuf, Box<dyn Error>> {
         .filter(|path| path.is_absolute())
         .or_else(|| Some(std::env::home_dir()?.join(".local/share")))
         .ok_or("no home folder")?;
-    let folder = data.join("vstack");
+    let folder = data.join("vstack"); // large contents are in a folder in there
     DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
     fs::set_permissions(&folder, Permissions::from_mode(0o700))?;
     let file = folder.join("history.db");

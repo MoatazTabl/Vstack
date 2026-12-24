@@ -1,4 +1,9 @@
-//! What a copy is: text, code, a link or a colour. Guessed from its text.
+//! What a copy is. Text, code, links and colours are guessed from the text.
+
+use vstack_ipc::Item;
+
+use crate::files::URI_LIST;
+use crate::large::is_image;
 
 /// Enough to tell what it is.
 const CHARS: usize = 4000;
@@ -9,6 +14,8 @@ pub enum Kind {
     Code(Language),
     Link,
     Color([u8; 3]),
+    Image,
+    Files,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,11 +57,14 @@ pub enum Tab {
     Text,
     Code,
     Links,
+    Images,
+    Files,
     Pinned,
 }
 
 impl Tab {
-    pub const ALL: [Self; 5] = [Self::All, Self::Text, Self::Code, Self::Links, Self::Pinned];
+    pub const ALL: [Self; 7] =
+        [Self::All, Self::Text, Self::Code, Self::Links, Self::Images, Self::Files, Self::Pinned];
 
     pub fn shows(self, kind: Kind, pinned: bool) -> bool {
         match self {
@@ -62,12 +72,30 @@ impl Tab {
             Self::Text => matches!(kind, Kind::Text | Kind::Color(_)),
             Self::Code => matches!(kind, Kind::Code(_)),
             Self::Links => kind == Kind::Link,
+            Self::Images => kind == Kind::Image,
+            Self::Files => kind == Kind::Files,
             Self::Pinned => pinned,
         }
     }
 }
 
 impl Kind {
+    pub fn of_item(item: &Item) -> Self {
+        let small = item.formats.iter().map(|(mime, _)| mime);
+        Self::of_formats(small.chain(item.large.iter().map(|(mime, _)| mime)), &item.text)
+    }
+
+    pub fn of_formats<'a>(mimes: impl Iterator<Item = &'a String>, text: &str) -> Self {
+        for mime in mimes {
+            if is_image(mime) {
+                return Self::Image;
+            } else if mime == URI_LIST {
+                return Self::Files;
+            }
+        }
+        Self::of(text)
+    }
+
     pub fn of(text: &str) -> Self {
         let end = text.char_indices().nth(CHARS).map_or(text.len(), |(index, _)| index);
         let start = text[..end].trim();

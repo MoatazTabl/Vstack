@@ -87,7 +87,7 @@ mod tests {
     use super::*;
 
     fn item(id: &str) -> Item {
-        Item { id: id.into(), text: id.into(), pinned: false, formats: Vec::new() }
+        Item { id: id.into(), text: id.into(), pinned: false, formats: Vec::new(), large: Vec::new() }
     }
 
     fn sequence(ids: &str) -> Sequence {

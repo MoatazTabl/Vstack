@@ -8,10 +8,12 @@ QtObject {
     readonly property color second: "#c9d0d9"
     readonly property color hint: "#b9c1cc"
     readonly property color glass: "#11151b"
+    readonly property real glassOpacity: 0.84  // where what is behind it is blurred
     readonly property color code: "#f6dc6b"
     readonly property color link: "#a9d0ee"
     readonly property color text: "#f8f9fc"
-    readonly property color pink: "#f5b5c6"
+    readonly property color image: "#b4dcc0"
+    readonly property color file: "#f5b5c6"
     readonly property color quiet: white(0.13)
     readonly property color hover: white(0.08)
     readonly property string sans: "Inter Variable"
@@ -52,11 +54,13 @@ QtObject {
         case "code": return code;
         case "link": return link;
         case "color": return clip.color;
+        case "image": return image;
+        case "file": return file;
         }
         return text;
     }
     function tint(clip: var): color {
-        const amount = {text: 0.12, code: 0.2, link: 0.22, color: 0.5};
+        const amount = {text: 0.12, code: 0.2, link: 0.22, color: 0.5, image: 0.22, file: 0.22};
         return fade(solid(clip), amount[clip?.kind] ?? 0.12);
     }
     // Text on a solid colour: white or dark, whichever is easier to read.

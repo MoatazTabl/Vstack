@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
+import Vstack
 import "honey.mjs" as Honey
 
 // The window beside the list that shows one clip in full. It drips out of the list like honey.
@@ -19,10 +20,14 @@ Item {
     property var shown: null
     property var copy: null
     property var lines: []
+    // Whether an image is shown in its real size.
+    property bool zoomed: false
     property bool moves: true
     readonly property color accent: Theme.solid(copy)
     readonly property int windowX: mirrored ? -Theme.previewGap - width : Theme.previewGap
     readonly property bool done: progress >= 1
+    // From 0 to 1 while the drop turns into glass. By then it is a single shape without a tail.
+    readonly property real settled: Math.max(0, (progress - 0.86) / 0.14)
 
     signal closeClicked
     signal pasteClicked
@@ -68,12 +73,20 @@ Item {
         visible: preview.done
         x: 0
     }
+    Shadow {
+        anchors.fill: parent
+        // Mostly at the end. The drop doesn't cover all of its place before.
+        opacity: preview.settled * preview.settled
+        visible: !preview.done && opacity > 0
+    }
     // The drop. The list would show it through its glass, so it is cut off there.
     Item {
         id: cut
 
         clip: true
         height: Theme.panelHeight + 40
+        // Not in the colour of the drop: that is also the mask of what is on it.
+        opacity: Ui.blurs ? 1 - (1 - Theme.glassOpacity) * preview.settled : 1
         visible: !preview.done
         width: Theme.previewGap + Theme.previewWidth + 24
         x: (preview.mirrored ? -width : 0) - preview.windowX
@@ -329,15 +342,103 @@ Item {
                         height: 10
                     }
                 }
+                // An image, as large as fits or in its real size
+                Flickable {
+                    id: gallery
+
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    contentHeight: Math.max(height, picture.height)
+                    contentWidth: Math.max(width, picture.width)
+                    visible: !!preview.shown?.picture
+
+                    // Whether it is larger than what is shown of it.
+                    readonly property bool shrunk: picture.implicitWidth >= Math.floor(width * picture.scaling) || picture.implicitHeight >= Math.floor(height * picture.scaling)
+
+                    Image {
+                        id: picture
+
+                        readonly property real scaling: Screen.devicePixelRatio
+
+                        anchors.centerIn: parent
+                        asynchronous: true
+                        cache: false
+                        height: implicitHeight / scaling
+                        source: gallery.visible ? "image://picture/" + encodeURIComponent((preview.zoomed ? "full/" : "fit/") + preview.shown.picture) : ""
+                        sourceSize: preview.zoomed ? undefined : Qt.size(gallery.width * scaling, gallery.height * scaling)
+                        width: implicitWidth / scaling
+                    }
+                    Label {
+                        anchors.centerIn: parent
+                        color: Theme.second
+                        text: "This image can't be shown"
+                        visible: picture.status === Image.Error
+                    }
+                }
+                ListView {
+                    id: filed
+
+                    anchors.fill: parent
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    model: visible ? preview.shown.files : []
+                    visible: box.kind === "file" && !gallery.visible
+
+                    delegate: Item {
+                        id: file
+
+                        required property var modelData
+
+                        height: 44
+                        width: filed.width
+
+                        Image {
+                            height: 28
+                            source: "image://app/" + encodeURIComponent(file.modelData.icon)
+                            sourceSize: Qt.size(Math.ceil(28 * Screen.devicePixelRatio), Math.ceil(28 * Screen.devicePixelRatio))
+                            width: 28
+                            x: 14
+                            y: 8
+                        }
+                        Label {
+                            elide: Text.ElideMiddle
+                            font.strikeout: file.modelData.gone
+                            height: 18
+                            text: file.modelData.name
+                            weight: 500
+                            width: parent.width - 68
+                            x: 54
+                            y: 5
+                        }
+                        Label {
+                            color: file.modelData.gone ? Theme.file : Theme.second
+                            elide: Text.ElideMiddle
+                            height: 15
+                            size: 11
+                            text: file.modelData.about
+                            width: parent.width - 68
+                            x: 54
+                            y: 23
+                        }
+                    }
+                    footer: Item {
+                        height: 8
+                    }
+                    header: Item {
+                        height: 8
+                    }
+                }
                 // How far it is scrolled
                 Rectangle {
-                    readonly property Flickable view: box.kind === "code" ? code : prose
+                    readonly property Flickable view: box.kind === "code" ? code : filed.visible ? filed : prose
                     readonly property real extent: view.contentHeight - view.height
 
                     color: Theme.white(0.45)
                     height: Math.max(30, box.height * box.height / (box.height + extent))
                     radius: 2
-                    visible: box.kind !== "color" && extent > 1
+                    visible: box.kind !== "color" && !gallery.visible && extent > 1
                     width: 4
                     x: box.width - 9
                     y: 6 + (box.height - 12 - height) * (view.contentY - view.originY) / extent
@@ -396,23 +497,30 @@ Item {
                 size: 13
                 text: ["Paste", "Paste 1 line"][preview.lines.length] ?? `Paste ${preview.lines.length} lines`
                 weight: 600
-                width: preview.lines.length ? 236 : box.width
+                width: preview.lines.length || zoom.visible ? 236 : box.width
                 x: 10
                 y: Theme.panelHeight - 48
 
                 onClicked: preview.pasteClicked()
             }
             Pill {
+                id: zoom
+
                 back: Theme.quiet
                 height: 38
                 size: 13
-                text: "Clear lines"
-                visible: preview.lines.length > 0
+                text: preview.lines.length ? "Clear lines" : preview.zoomed ? "Fit" : "Zoom in"
+                visible: preview.lines.length > 0 || gallery.visible && (preview.zoomed || gallery.shrunk)
                 width: 98
                 x: 252
                 y: Theme.panelHeight - 48
 
-                onClicked: preview.lines = []
+                onClicked: {
+                    if (preview.lines.length)
+                        preview.lines = [];
+                    else
+                        preview.zoomed = !preview.zoomed;
+                }
             }
         }
     }

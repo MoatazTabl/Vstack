@@ -1,11 +1,20 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vstack_core::{Item, Limits, Store, is_damage, set_aside};
+use vstack_core::{Added, Item, Limits, Store, is_damage, set_aside};
 
 const TEXT: &str = "text/plain;charset=utf-8";
 
 fn item(id: &str, text: &str) -> Item {
-    Item { id: id.into(), text: text.into(), pinned: false, formats: vec![(TEXT.into(), text.into())] }
+    Item {
+        id: id.into(),
+        text: text.into(),
+        pinned: false,
+        formats: vec![(TEXT.into(), text.into())],
+        large: vec![],
+    }
 }
 
 fn store(texts: &[&str]) -> Store {
@@ -39,6 +48,7 @@ fn bytes_come_back_unchanged() {
             ("text/rtf".into(), all_bytes),
             ("application/empty".into(), vec![]),
         ],
+        large: vec![],
     };
     store.add(&copy).unwrap();
     assert_eq!(store.get("a").unwrap().unwrap(), copy);
@@ -413,12 +423,136 @@ fn opens_a_history_from_before_apps_were_saved() {
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("history.db");
     Store::open(&path).unwrap().add(&item("a", "kept")).unwrap();
-    let old = "DROP VIEW kept; DROP TABLE removed; ALTER TABLE items DROP COLUMN app;
+    let old = "DROP TABLE large; DROP VIEW kept; DROP TABLE removed; ALTER TABLE items DROP COLUMN app;
         PRAGMA user_version = 1;";
     rusqlite::Connection::open(&path).unwrap().execute_batch(old).unwrap();
     let mut store = Store::open(&path).unwrap();
     store.set_app("a", "Kate").unwrap();
     assert_eq!(store.origins(&["a".into()]).unwrap()[0].app, "Kate");
     assert_eq!(order(&store), ["a"]);
+    drop(store); // Windows deletes no open files
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A folder for a test with real files, and a file in it with these bytes.
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("vstack-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn file(folder: &Path, bytes: &[u8]) -> File {
+    let path = folder.join("source");
+    std::fs::write(&path, bytes).unwrap();
+    File::open(path).unwrap()
+}
+
+fn image(id: &str, size: usize) -> Item {
+    Item { formats: Vec::new(), large: vec![("image/png".into(), size as u64)], ..item(id, "Image") }
+}
+
+fn saved_files(folder: &Path) -> usize {
+    std::fs::read_dir(folder.join("history.files")).map_or(0, Iterator::count)
+}
+
+#[test]
+fn large_contents_come_back_unchanged() {
+    let folder = folder("large");
+    let mut store = Store::open(&folder.join("history.db")).unwrap();
+    let bytes: Vec<u8> = (0..1_000_000u32).map(|n| (n.wrapping_mul(n) >> 7) as u8).collect();
+    let source = file(&folder, &bytes);
+    let mut copy = image("a", bytes.len());
+    copy.formats.push(("text/html".into(), "<img>".into()));
+    // Whoever sends it may have moved on in the file.
+    (&source).read_exact(&mut [0; 999]).unwrap();
+    assert_eq!(store.add_large(&copy, &[&source]).unwrap(), Added { pinned: false, before: None });
+    assert_eq!(store.get("a").unwrap().unwrap(), copy);
+    let mut back = Vec::new();
+    let (mime, mut saved) = store.open_large("a").unwrap().remove(0);
+    saved.read_to_end(&mut back).unwrap();
+    assert!(mime == "image/png" && back == bytes);
+    assert_eq!(store.search("image", 9).unwrap()[0].mimes, ["text/html", "image/png"]);
+
+    // The same again takes over the item, and other bytes of the same size don't.
+    store.set_pinned("a", true).unwrap();
+    let again = store.add_large(&Item { id: "b".into(), ..copy.clone() }, &[&source]).unwrap();
+    assert_eq!(again, Added { pinned: true, before: Some("a".into()) });
+    assert_eq!((order(&store), saved_files(&folder)), (vec!["b".into()], 1));
+    let mut other = bytes.clone();
+    other[999_999] ^= 1;
+    let other = file(&folder, &other);
+    assert_eq!(store.add_large(&Item { id: "c".into(), ..copy }, &[&other]).unwrap().before, None);
+    assert_eq!((order(&store).len(), saved_files(&folder)), (2, 2));
+
+    // Less than promised is an error, and leaves nothing behind.
+    assert!(store.add_large(&image("d", 2_000_000), &[&source]).is_err());
+    assert_eq!((order(&store).len(), saved_files(&folder)), (2, 2));
+    drop(store); // Windows deletes no open files
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn large_contents_are_deleted_with_their_item() {
+    let folder = folder("large-gone");
+    let path = folder.join("history.db");
+    let mut store = Store::open(&path).unwrap();
+    for id in ["a", "b", "c"] {
+        store.add_large(&image(id, 5), &[&file(&folder, format!("img {id}").as_bytes())]).unwrap();
+    }
+    let removed = store.remove("a").unwrap();
+    assert!(saved_files(&folder) == 3 && store.open_large("a").unwrap().is_empty());
+    store.restore("a").unwrap();
+    assert_eq!(store.open_large("a").unwrap().len(), 1, "undone");
+    store.wipe(removed).unwrap();
+    assert_eq!(saved_files(&folder), 3);
+    let removed = store.remove("a").unwrap();
+    store.wipe(removed).unwrap();
+    assert_eq!(saved_files(&folder), 2);
+    drop(store);
+    std::fs::write(folder.join("history.files/77"), "left behind by a crash").unwrap();
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!((saved_files(&folder), order(&store)), (2, vec!["c".into(), "b".into()]));
+    let removed = store.clear().unwrap();
+    store.wipe(removed).unwrap();
+    assert_eq!(saved_files(&folder), 0);
+    store.add_large(&image("d", 1), &[&file(&folder, b"d")]).unwrap();
+    drop(store);
+    let kept = set_aside(&path).unwrap();
+    assert!(saved_files(&folder) == 0 && kept.with_extension("files").exists());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn large_contents_survive_if_a_damaged_file_is_only_half_set_aside() {
+    let folder = folder("large-half");
+    let path = folder.join("history.db");
+    let mut store = Store::open(&path).unwrap();
+    store.add_large(&image("a", 5), &[&file(&folder, b"img a")]).unwrap();
+    drop(store);
+    // Renaming the database fails, as if we were stopped just before.
+    std::fs::rename(&path, folder.join("elsewhere")).unwrap();
+    assert!(set_aside(&path).is_err());
+    drop(Store::open(&path).unwrap());
+    let kept = std::fs::read_dir(folder.join("history-damaged-1.files")).unwrap().next().unwrap().unwrap();
+    assert_eq!(std::fs::read(kept.path()).unwrap(), b"img a");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_oldest_large_items_go_when_they_use_too_much_space() {
+    let folder = folder("large-limit");
+    let mut store = Store::open(&folder.join("history.db")).unwrap();
+    store.add(&item("text", "older than all images")).unwrap();
+    for n in 0..30u8 {
+        store.add_large(&image(&format!("i{n}"), 100_000), &[&file(&folder, &[n; 100_000])]).unwrap();
+    }
+    let limits = Limits { bytes: 2_600_000, ..NO_LIMITS };
+    let removed = expire(&mut store, &limits, now());
+    assert!((4..9).contains(&removed), "{removed}");
+    assert!(store.used_bytes().unwrap() <= limits.bytes);
+    assert!(store.get("text").unwrap().is_some() && store.get("i0").unwrap().is_none());
+    expire(&mut store, &Limits { bytes: 0, ..NO_LIMITS }, now());
+    assert_eq!((order(&store).len(), saved_files(&folder)), (21, 20), "the latest always stay");
+    drop(store); // Windows deletes no open files
     std::fs::remove_dir_all(folder).unwrap();
 }
