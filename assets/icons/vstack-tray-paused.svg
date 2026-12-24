@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- While paused -->
+  <style id="current-color-scheme" type="text/css">.ColorScheme-Text { color: #2e3436; }</style>
+  <g class="ColorScheme-Text" fill="currentColor">
+    <path opacity="0.4" d="M2 1.2 L8 5.6 L14 1.2 V3.6 L8 8 L2 3.6 Z" transform="translate(0 -0.7)"/>
+    <rect x="4" y="8.8" width="2.8" height="6.4" rx="0.6"/>
+    <rect x="9.2" y="8.8" width="2.8" height="6.4" rx="0.6"/>
+  </g>
+</svg>

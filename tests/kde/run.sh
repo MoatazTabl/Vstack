@@ -224,10 +224,10 @@ if [ "${PART:-}" = days ]; then
     before=$(icon)
     pick 2
     printf 'hidden four' | wl-copy; sleep 0.5
-    expect 'the tray pauses' 's "edit-paste*" s "media-playback-pause*" a(ssa(uu)bas) 0' "$before $(icon) $(vstack Search su hidden 9)"
+    expect 'the tray pauses' 's "*Vstack-symbolic" s "*Vstack-paused-symbolic" a(ssa(uu)bas) 0' "$before $(icon) $(vstack Search su hidden 9)"
     pick 4
     printf 'shown four' | wl-copy; sleep 0.5
-    expect 'and resumes' 's "edit-paste*" a(ssa(uu)bas) 1 *' "$(icon) $(vstack Search su 'shown four' 9)"
+    expect 'and resumes' 's "*Vstack-symbolic" a(ssa(uu)bas) 1 *' "$(icon) $(vstack Search su 'shown four' 9)"
     pick 5
     expect 'one click does not clear the history' 'a(ssa(uu)bas) 1 *' "$(vstack Search su 'shown four' 9)"
     pick 6

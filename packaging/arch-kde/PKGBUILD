@@ -36,6 +36,10 @@ package() {
     install -Dm755 "$srcdir"/target/release/vstack-{daemon,kde} -t "$pkgdir/usr/bin"
     install -Dm644 packaging/io.github.MoatazTabl.Vstack.service -t "$pkgdir/usr/share/dbus-1/services"
     install -Dm644 packaging/io.github.MoatazTabl.Vstack.desktop -t "$pkgdir/usr/share/applications"
+    local name=io.github.MoatazTabl.Vstack icons="$pkgdir/usr/share/icons/hicolor"
+    install -Dm644 assets/icons/vstack.svg "$icons/scalable/apps/$name.svg"
+    install -Dm644 assets/icons/vstack-tray.svg "$icons/symbolic/apps/$name-symbolic.svg"
+    install -Dm644 assets/icons/vstack-tray-paused.svg "$icons/symbolic/apps/$name-paused-symbolic.svg"
     install -Dm644 packaging/vstack-{daemon,kde}.service -t "$pkgdir/usr/lib/systemd/user"
     # Of the fonts that are inside the program.
     install -Dm644 ui/fonts/*-LICENSE.txt -t "$pkgdir/usr/share/licenses/$pkgname"
