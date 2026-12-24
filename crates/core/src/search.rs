@@ -1,6 +1,6 @@
 use rusqlite::{Row, ToSql, params_from_iter};
 
-use crate::excerpt::{Wanted, excerpt};
+use crate::excerpt::{EXCERPT_CHARS, Wanted, excerpt, excerpt_at_start};
 use crate::layout::other_layout;
 use crate::{Match, Result, Store};
 
@@ -171,20 +171,26 @@ impl Store {
         wanted: &Wanted,
     ) -> Result<Vec<Match>> {
         let sql = format!(
-            "SELECT id, text, folded, pinned, n FROM kept
+            "SELECT id, substr(text, 1, {EXCERPT_CHARS}), pinned, n FROM kept
              WHERE true{filters} ORDER BY {order} seq DESC LIMIT ?"
         );
         let mut mimes =
             self.db.prepare_cached("SELECT mime FROM formats WHERE item = ? ORDER BY position")?;
+        let mut whole = self.db.prepare_cached("SELECT text, folded FROM items WHERE n = ?")?;
         let to_match = |row: &Row| {
-            let (text, folded) = (row.get_ref(1)?.as_str()?, row.get_ref(2)?.as_str()?);
-            let (preview, marks) = excerpt(text, folded, phrase, wanted);
+            let n: i64 = row.get(3)?;
+            let (preview, marks) = match excerpt_at_start(row.get_ref(1)?.as_str()?, phrase, wanted) {
+                Some(excerpt) => excerpt,
+                None => whole.query_row([n], |row| {
+                    Ok(excerpt(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?, phrase, wanted))
+                })?,
+            };
             Ok(Match {
                 id: row.get(0)?,
                 preview,
                 marks,
-                pinned: row.get(3)?,
-                mimes: mimes.query_map([row.get::<_, i64>(4)?], |row| row.get(0))?.collect::<Result<_>>()?,
+                pinned: row.get(2)?,
+                mimes: mimes.query_map([n], |row| row.get(0))?.collect::<Result<_>>()?,
             })
         };
         let values = values.iter().map(|value| value as &dyn ToSql).chain([&limit as &dyn ToSql]);
