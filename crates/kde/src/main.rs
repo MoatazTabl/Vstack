@@ -7,6 +7,7 @@ mod clipboard;
 mod desktop;
 mod face;
 mod files;
+mod graphics;
 mod kind;
 mod large;
 mod list;
@@ -153,6 +154,7 @@ enum Call {
 }
 
 fn main() -> ExitCode {
+    graphics::choose();
     if !ui::init() {
         eprintln!("vstack-kde: the interface can't be loaded");
         return ExitCode::FAILURE;
