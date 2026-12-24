@@ -2,7 +2,7 @@
 
 Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with an early version for KDE Plasma.
 
-**Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. Images and files come in milestone 4.
+**Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. The KDE version also does this with images and files.
 
 ## Milestones
 
@@ -32,8 +32,9 @@ makepkg -si
 Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can change both shortcuts in System Settings.
 
 - **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The look is dark only, whatever KDE uses. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
-- **Tabs:** text (with colors), code, links and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
-- **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it.
+- **Images and files:** images are saved and pasted byte for byte. Of copied files, Vstack only keeps where they are, and tells you if one was moved or deleted. Pasting them always copies, also if they were cut.
+- **Tabs:** text (with colors), code, links, images, files and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
+- **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it. Images can be shown in their real size.
 - **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
 - **Differences from GNOME:** copies that carry only HTML are skipped.
@@ -119,7 +120,9 @@ Search looks for each word you type, also inside longer words, in the full histo
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.
-- A copy over 100 KB is not saved, and you get a notice.
+- A copy over 50 MB (100 KB on GNOME) is not saved, and you get a notice.
+- Anything over 64 KB, and every image, is a file of its own in `~/.local/share/vstack/history.files`. It is passed on as an open file, so it never has to fit in the memory of Vstack. It is overwritten and deleted together with its copy.
+- GNOME doesn't show images and long text that the KDE version saved.
 - Formatted pastes need Xwayland and a small helper process, started with the first formatted copy. Without it, Vstack pastes plain text.
 - VS Code's built-in terminal can't be told apart from its editor.
 - App-private formats are not saved, so spreadsheet formulas may paste as values. Copies with RTF only are skipped.

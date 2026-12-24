@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use vstack_ipc::Item;
 
+use crate::files::{self, Known};
 use crate::kind::{Kind, Part, color_values, parts};
+use crate::large::is_image;
 use crate::list::Excerpt;
 
 /// Of a title.
@@ -14,28 +16,60 @@ const TITLE: usize = 200;
 const MAX_CHARS: usize = 20_000;
 /// Of a line of code.
 const MAX_LINE: usize = 500;
+/// In the preview.
+const MAX_FILES: usize = 200;
+/// Of a file that is shown as a picture.
+const MAX_PICTURE: u64 = 50_000_000;
 
-/// In the list. `icon` is the one of the app, `excerpt` is what to show instead of the start of the text,
-/// and `place` is the one in the paste order, or 0.
-pub fn face(
-    item: &Item,
-    kind: Kind,
-    app: &str,
-    icon: &str,
-    used_at: i64,
-    excerpt: Option<&Excerpt>,
-    place: usize,
-) -> Value {
+/// What is known about an item besides what was copied.
+#[derive(Clone, Copy)]
+pub struct Around<'a> {
+    pub app: &'a str,
+    /// Of the app.
+    pub icon: &'a str,
+    pub used_at: i64,
+    pub files: &'a Known,
+}
+
+/// In the list. `excerpt` is what to show instead of the start of the text, and `place` is the one in the
+/// paste order, or 0.
+pub fn face(item: &Item, kind: Kind, around: Around, excerpt: Option<&Excerpt>, place: usize) -> Value {
     let (text, marks) = excerpt.map_or((&item.text, &[][..]), |(text, marks)| (text, marks));
-    let (title, styled) = title(text, marks, matches!(kind, Kind::Code(_)));
+    let (title, styled) = match kind {
+        Kind::Files => {
+            let names = item.text.lines().take(20).map(|path| files::split(path).0);
+            (names.collect::<Vec<_>>().join(", "), String::new())
+        }
+        _ => title(text, marks, matches!(kind, Kind::Code(_))),
+    };
+    let mut details = details(item.pinned, around.app, around.used_at);
+    let mut paths = item.text.lines();
+    let is_gone = |path: &str| around.files.get(path) == Some(&None);
+    let gone = kind == Kind::Files && paths.clone().any(is_gone);
+    let count = if kind == Kind::Files { paths.clone().count() } else { 0 };
+    if gone {
+        details =
+            if count == 1 { "Moved or deleted".into() } else { format!("{count} files, some are gone") };
+    } else if count > 1 {
+        details = format!("{count} files, {details}");
+    }
+    let first = paths.next().filter(|_| kind == Kind::Files);
+    let picture = match first {
+        _ if kind == Kind::Image => format!("clip/{}", item.id),
+        Some(path) if count == 1 && !gone => picture(path, around.files),
+        _ => String::new(),
+    };
     json!({
         "id": item.id,
         "rtl": starts_right_to_left(&title),
         "title": title,
         "styled": styled,
         "place": place,
-        "details": details(item.pinned, app, used_at),
-        "icon": icon,
+        "details": details,
+        "icon": around.icon,
+        "picture": picture,
+        "file": first.map_or(String::new(), |path| file_icon(path, around.files)),
+        "gone": gone && count == 1,
         "kind": name(kind),
         "color": if let Kind::Color(color) = kind { color_values(color)[0].clone() } else { String::new() },
         "pinned": item.pinned,
@@ -70,9 +104,26 @@ fn title(text: &str, marks: &[(u32, u32)], is_code: bool) -> (String, String) {
     (title.iter().map(|(c, _)| c).collect(), styled)
 }
 
+/// Where Qt finds the picture that a file is, or empty if it is none.
+fn picture(path: &str, known: &Known) -> String {
+    // Not while it isn't known whether it is there. Large ones would take long.
+    let small =
+        known.get(path).copied().flatten().and_then(|file| file.size).is_some_and(|size| size < MAX_PICTURE);
+    let path = files::expand(path).filter(|path| small && files::is_picture(path));
+    path.map_or(String::new(), |path| format!("file/{path}"))
+}
+
+/// The name of an icon, or what to find one for.
+fn file_icon(path: &str, known: &Known) -> String {
+    match known.get(path).copied().flatten() {
+        Some(file) if file.size.is_none() => "folder".into(),
+        _ => format!("mime:{}", files::split(path).0),
+    }
+}
+
 /// In the window beside the list. `partial` if there is more text than this, and it is on its way.
-pub fn preview(item: &Item, kind: Kind, app: &str, used_at: i64, partial: bool) -> Value {
-    let mut details = details(item.pinned, app, used_at);
+pub fn preview(item: &Item, kind: Kind, around: Around, partial: bool) -> Value {
+    let mut details = details(item.pinned, around.app, around.used_at);
     let mut lines = Vec::new();
     let mut longest = 0;
     if let Kind::Code(language) = kind {
@@ -84,6 +135,31 @@ pub fn preview(item: &Item, kind: Kind, app: &str, used_at: i64, partial: bool) 
         }
         let count = if lines.len() == 1 { "1 line".into() } else { format!("{} lines", lines.len()) };
         details = format!("{count}, {details}");
+    }
+    if let Some((mime, size)) = item.large.iter().find(|(mime, _)| is_image(mime)) {
+        let format = mime.trim_start_matches("image/").trim_end_matches("+xml").to_uppercase();
+        let sides = item.text.trim_start_matches("Image").trim();
+        let parts = [sides, &format, &files::size(*size), &details];
+        details = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ");
+    }
+    let paths: Vec<&str> = if kind == Kind::Files { item.text.lines().collect() } else { Vec::new() };
+    let of_files = paths.iter().take(MAX_FILES).map(|path| {
+        let (name, folder) = files::split(path);
+        let about = match around.files.get(*path) {
+            Some(None) => "Moved or deleted".into(),
+            Some(Some(files::Found { size: Some(size) })) => format!("{}, {folder}", files::size(*size)),
+            _ => folder.to_string(),
+        };
+        let gone = around.files.get(*path) == Some(&None);
+        json!({"name": name, "about": about, "gone": gone, "icon": file_icon(path, around.files)})
+    });
+    let of_files: Vec<Value> = of_files.collect();
+    if paths.len() > MAX_FILES {
+        details = format!("The first {MAX_FILES} of {} files, {details}", paths.len());
+    } else if paths.len() > 1 {
+        details = format!("{} files, {details}", paths.len());
+    } else if let Some(file) = of_files.first() {
+        details = format!("{}, {details}", file["about"].as_str().unwrap_or_default());
     }
     if partial {
         details = "Loading the rest".into();
@@ -103,10 +179,18 @@ pub fn preview(item: &Item, kind: Kind, app: &str, used_at: i64, partial: bool) 
             Kind::Link => "Link",
             Kind::Color(_) => "Color",
             Kind::Code(language) => language.name(),
+            Kind::Image => "Image",
+            Kind::Files => if paths.len() == 1 { "File" } else { "Files" },
         },
         "details": details,
         "rtl": starts_right_to_left(&text),
         "text": text,
+        "files": of_files,
+        "picture": match paths[..] {
+            _ if kind == Kind::Image => format!("clip/{}", item.id),
+            [path] => picture(path, around.files),
+            _ => String::new(),
+        },
         "lines": lines,
         "longest": longest,
         "values": if let Kind::Color(color) = kind { color_values(color).to_vec() } else { Vec::new() },
@@ -119,6 +203,8 @@ fn name(kind: Kind) -> &'static str {
         Kind::Code(_) => "code",
         Kind::Link => "link",
         Kind::Color(_) => "color",
+        Kind::Image => "image",
+        Kind::Files => "file",
     }
 }
 
@@ -191,7 +277,11 @@ mod tests {
     use crate::kind::Language;
 
     fn item(text: &str, pinned: bool) -> Item {
-        Item { id: "a".into(), text: text.into(), pinned, formats: Vec::new() }
+        Item { id: "a".into(), text: text.into(), pinned, formats: Vec::new(), large: Vec::new() }
+    }
+
+    fn around<'a>(app: &'a str, files: &'a Known) -> Around<'a> {
+        Around { app, icon: "", used_at: 0, files }
     }
 
     #[test]
@@ -205,17 +295,22 @@ mod tests {
 
     #[test]
     fn a_title_is_one_line() {
-        let title = |kind| face(&item("\n  x = 1\n y", false), kind, "", "", 0, None, 0)["title"].clone();
+        let title = |kind| {
+            face(&item("\n  x = 1\n y", false), kind, around("", &Known::new()), None, 0)["title"].clone()
+        };
         assert_eq!(title(Kind::Text), "x = 1 y");
         assert_eq!(title(Kind::Code(Language::Other)), "x = 1");
-        assert_eq!(face(&item("- مرحبا", false), Kind::Text, "", "", 0, None, 0)["rtl"], true);
+        assert_eq!(
+            face(&item("- مرحبا", false), Kind::Text, around("", &Known::new()), None, 0)["rtl"],
+            true
+        );
     }
 
     #[test]
     fn a_title_marks_what_matched() {
         let long = item("something else at the start", false);
         let excerpt = ("…🎉 a\n\n  <b> zebra".to_string(), vec![(3, 4), (9, 10), (12, 17)]);
-        let shown = face(&long, Kind::Text, "", "", 0, Some(&excerpt), 2);
+        let shown = face(&long, Kind::Text, around("", &Known::new()), Some(&excerpt), 2);
         assert_eq!((&shown["title"], &shown["place"]), (&json!("…🎉 a <b> zebra"), &json!(2)));
         assert_eq!(shown["styled"], "…🎉&nbsp;<u>a</u>&nbsp;&lt;<u>b</u>&gt;&nbsp;<u>zebra</u>");
         let code = title("  a\tb = c\n d", &[(4, 5), (10, 12)], true);
@@ -223,9 +318,38 @@ mod tests {
     }
 
     #[test]
+    fn files_are_shown_by_name() {
+        let mut known = Known::new();
+        let one = item("/tmp/a b.png", false);
+        let shown = |item: &Item, known: &Known| face(item, Kind::Files, around("Files", known), None, 0);
+        assert_eq!(
+            (&shown(&one, &known)["title"], &shown(&one, &known)["picture"]),
+            (&json!("a b.png"), &json!(""))
+        );
+        known.insert("/tmp/a b.png".into(), Some(files::Found { size: Some(5000) }));
+        assert_eq!(shown(&one, &known)["picture"], "file//tmp/a b.png");
+        let two = item("/tmp/a b.png\n/tmp/c", false);
+        assert_eq!(shown(&two, &known)["details"], "2 files, Files");
+        let list = preview(&two, Kind::Files, around("", &known), false)["files"].clone();
+        assert_eq!((&list[0]["about"], &list[1]["name"]), (&json!("5 KB, /tmp"), &json!("c")));
+        known.insert("/tmp/c".into(), None);
+        assert_eq!(shown(&two, &known)["details"], "2 files, some are gone");
+        let mut image = item("Image 2 × 3", false);
+        image.large.push(("image/png".into(), 1234));
+        assert_eq!(
+            preview(&image, Kind::Image, around("Kate", &known), false)["details"],
+            "2 × 3, PNG, 2 KB, Kate"
+        );
+    }
+
+    #[test]
     fn code_cannot_become_markup() {
-        let shown =
-            preview(&item("if a  < b:\n\t\"<b>\"", false), Kind::Code(Language::Python), "Kate", 0, false);
+        let shown = preview(
+            &item("if a  < b:\n\t\"<b>\"", false),
+            Kind::Code(Language::Python),
+            around("Kate", &Known::new()),
+            false,
+        );
         let lines = shown["lines"].as_array().unwrap();
         assert_eq!(lines[0], "<font color=\"#f5b5c6\">if</font>&nbsp;a&nbsp;&nbsp;&lt;&nbsp;b:");
         assert!(lines[1].as_str().unwrap().contains("&lt;b&gt;"));

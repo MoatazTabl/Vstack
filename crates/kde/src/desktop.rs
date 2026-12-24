@@ -21,6 +21,7 @@ use vstack_ipc::Item;
 use crate::Mailbox;
 use crate::bus::News;
 use crate::clipboard::Clipboard;
+use crate::large::Files;
 use crate::paste::Paster;
 use crate::pause::Pause;
 
@@ -31,9 +32,9 @@ const FOCUS_DELAY: Duration = Duration::from_millis(50);
 
 pub enum Order {
     /// Put this on the clipboard, or only its text.
-    Offer(Item, bool),
+    Offer(Item, Files, bool),
     /// Put this on the clipboard, and tell when the offer with this number was pasted.
-    OfferNext(Item, u64),
+    OfferNext(Item, Files, u64),
     /// Remember which window has the focus, before the popup takes it.
     Remember,
     /// Give it back.
@@ -82,8 +83,8 @@ fn run(
     clipboard.watch(&seat, &qh);
     let mut desktop = Desktop { clipboard, paster: Paster::new(&globals, &qh), pause, news };
     events.handle().insert_source(copied, |event, (), desktop| {
-        if let Event::Msg(item) = event {
-            desktop.news.send(News::Copied(item, desktop.paster.app_name()));
+        if let Event::Msg((item, files)) = event {
+            desktop.news.send(News::Copied(item, files, desktop.paster.app_name()));
         }
     })?;
     let (orders, ordered) = channel::channel();
@@ -101,9 +102,9 @@ fn run(
 impl Desktop {
     fn follow(&mut self, order: Order, qh: &QueueHandle<Self>, events: &LoopHandle<'static, Self>) {
         match order {
-            Order::Offer(item, plain) => self.clipboard.offer(&item, plain, qh),
-            Order::OfferNext(item, number) => {
-                self.clipboard.offer_next(&item, number, self.news.clone(), qh);
+            Order::Offer(item, files, plain) => self.clipboard.offer(&item, &files, plain, qh),
+            Order::OfferNext(item, files, number) => {
+                self.clipboard.offer_next(&item, &files, number, self.news.clone(), qh);
             }
             Order::ExpectPutBack => self.clipboard.expect_put_back(),
             Order::Remember => self.paster.remember(),

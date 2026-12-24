@@ -9,16 +9,20 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 use vstack_ipc::{Item, UNDO};
 
+use crate::large::Files;
 use crate::state;
 
 const MAX_WAITING: usize = 1000;
+/// Of large contents, which are in memory until the daemon has them.
+const MAX_WAITING_BYTES: u64 = 200_000_000;
 /// When to try a refused change again.
 pub const RETRY_REFUSED: Duration = Duration::from_secs(60);
 
 /// What the daemon has to do to the full history.
 #[derive(Clone)]
 pub enum Change {
-    Add(Item),
+    /// The files are what is too large for the item itself.
+    Add(Item, Files),
     Touch(String),
     /// Tell the name of the app that an item was copied from.
     App {
@@ -66,7 +70,7 @@ impl Change {
 
     fn id(&self) -> Option<&str> {
         match self {
-            Self::Add(item) => Some(&item.id),
+            Self::Add(item, _) => Some(&item.id),
             Self::Touch(id)
             | Self::App { id, .. }
             | Self::Lasting(Lasting::Remove { id } | Lasting::Restore { id } | Lasting::Pin { id, .. }) => {
@@ -159,7 +163,7 @@ impl Queue {
         let again = undone.map(|index| self.removals.remove(index).dropped);
         let pointless = |old: &mut Waiting| match &change {
             Change::Lasting(Lasting::Remove { id }) => old.change.id() == Some(id),
-            Change::Lasting(Lasting::Clear) => matches!(&old.change, Change::Add(item) if !item.pinned),
+            Change::Lasting(Lasting::Clear) => matches!(&old.change, Change::Add(item, _) if !item.pinned),
             _ => false,
         };
         let dropped = self.waiting.extract_if(.., pointless).collect();
@@ -168,6 +172,17 @@ impl Queue {
         }
         self.waiting.push(Waiting { change, refused: None });
         self.waiting.extend(again.into_iter().flatten());
+        let mut bytes = 0;
+        for index in (0..self.waiting.len()).rev() {
+            if let Change::Add(item, _) = &self.waiting[index].change
+                && !item.large.is_empty()
+            {
+                bytes += item.large.iter().map(|(_, size)| size).sum::<u64>();
+                if bytes > MAX_WAITING_BYTES {
+                    self.waiting.remove(index);
+                }
+            }
+        }
         while self.waiting.len() > MAX_WAITING {
             let oldest = self.waiting.iter().position(|old| !matches!(old.change, Change::Lasting(_)));
             self.waiting.remove(oldest.unwrap_or(0));
@@ -217,7 +232,7 @@ impl Queue {
                 Change::Lasting(Lasting::Remove { .. }) => {
                     known.map(|index| items.remove(index));
                 }
-                Change::Add(item) => {
+                Change::Add(item, _) => {
                     known.map(|index| items.remove(index));
                     items.insert(0, item.clone());
                 }
@@ -260,11 +275,11 @@ mod tests {
     use super::*;
 
     fn item(id: &str, pinned: bool) -> Item {
-        Item { id: id.into(), text: id.into(), pinned, formats: Vec::new() }
+        Item { id: id.into(), text: id.into(), pinned, formats: Vec::new(), large: Vec::new() }
     }
 
     fn add(id: &str) -> Change {
-        Change::Add(item(id, false))
+        Change::Add(item(id, false), Files::new())
     }
 
     fn touch(id: &str) -> Change {
@@ -273,7 +288,7 @@ mod tests {
 
     fn name(change: &Change) -> String {
         let kind = match change {
-            Change::Add(_) => "add",
+            Change::Add(..) => "add",
             Change::Touch(_) => "touch",
             Change::App { .. } => "app",
             Change::Lasting(Lasting::Remove { .. }) => "remove",
@@ -321,8 +336,12 @@ mod tests {
 
     #[test]
     fn removed_and_cleared_copies_are_never_sent() {
-        let mut queue =
-            queue([add("a"), Change::Add(item("b", true)), touch("a"), Change::remove("a".into())]);
+        let mut queue = queue([
+            add("a"),
+            Change::Add(item("b", true), Files::new()),
+            touch("a"),
+            Change::remove("a".into()),
+        ]);
         assert_eq!(waiting(&queue), "add b,remove a");
         [add("c"), Change::CLEAR, add("d")].into_iter().for_each(|change| queue.push(change));
         assert_eq!(flush(&mut queue, Instant::now(), ""), "add b,remove a,clear,add d");

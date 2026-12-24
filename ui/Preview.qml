@@ -19,6 +19,8 @@ Item {
     property var shown: null
     property var copy: null
     property var lines: []
+    // Whether an image is shown in its real size.
+    property bool zoomed: false
     property bool moves: true
     readonly property color accent: Theme.solid(copy)
     readonly property int windowX: mirrored ? -Theme.previewGap - width : Theme.previewGap
@@ -329,15 +331,103 @@ Item {
                         height: 10
                     }
                 }
+                // An image, as large as fits or in its real size
+                Flickable {
+                    id: gallery
+
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    contentHeight: Math.max(height, picture.height)
+                    contentWidth: Math.max(width, picture.width)
+                    visible: !!preview.shown?.picture
+
+                    // Whether it is larger than what is shown of it.
+                    readonly property bool shrunk: picture.implicitWidth >= Math.floor(width * picture.scaling) || picture.implicitHeight >= Math.floor(height * picture.scaling)
+
+                    Image {
+                        id: picture
+
+                        readonly property real scaling: Screen.devicePixelRatio
+
+                        anchors.centerIn: parent
+                        asynchronous: true
+                        cache: false
+                        height: implicitHeight / scaling
+                        source: gallery.visible ? "image://picture/" + encodeURIComponent((preview.zoomed ? "full/" : "fit/") + preview.shown.picture) : ""
+                        sourceSize: preview.zoomed ? undefined : Qt.size(gallery.width * scaling, gallery.height * scaling)
+                        width: implicitWidth / scaling
+                    }
+                    Label {
+                        anchors.centerIn: parent
+                        color: Theme.second
+                        text: "This image can't be shown"
+                        visible: picture.status === Image.Error
+                    }
+                }
+                ListView {
+                    id: filed
+
+                    anchors.fill: parent
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    model: visible ? preview.shown.files : []
+                    visible: box.kind === "file" && !gallery.visible
+
+                    delegate: Item {
+                        id: file
+
+                        required property var modelData
+
+                        height: 44
+                        width: filed.width
+
+                        Image {
+                            height: 28
+                            source: "image://app/" + encodeURIComponent(file.modelData.icon)
+                            sourceSize: Qt.size(Math.ceil(28 * Screen.devicePixelRatio), Math.ceil(28 * Screen.devicePixelRatio))
+                            width: 28
+                            x: 14
+                            y: 8
+                        }
+                        Label {
+                            elide: Text.ElideMiddle
+                            font.strikeout: file.modelData.gone
+                            height: 18
+                            text: file.modelData.name
+                            weight: 500
+                            width: parent.width - 68
+                            x: 54
+                            y: 5
+                        }
+                        Label {
+                            color: file.modelData.gone ? Theme.file : Theme.second
+                            elide: Text.ElideMiddle
+                            height: 15
+                            size: 11
+                            text: file.modelData.about
+                            width: parent.width - 68
+                            x: 54
+                            y: 23
+                        }
+                    }
+                    footer: Item {
+                        height: 8
+                    }
+                    header: Item {
+                        height: 8
+                    }
+                }
                 // How far it is scrolled
                 Rectangle {
-                    readonly property Flickable view: box.kind === "code" ? code : prose
+                    readonly property Flickable view: box.kind === "code" ? code : filed.visible ? filed : prose
                     readonly property real extent: view.contentHeight - view.height
 
                     color: Theme.white(0.45)
                     height: Math.max(30, box.height * box.height / (box.height + extent))
                     radius: 2
-                    visible: box.kind !== "color" && extent > 1
+                    visible: box.kind !== "color" && !gallery.visible && extent > 1
                     width: 4
                     x: box.width - 9
                     y: 6 + (box.height - 12 - height) * (view.contentY - view.originY) / extent
@@ -396,23 +486,30 @@ Item {
                 size: 13
                 text: ["Paste", "Paste 1 line"][preview.lines.length] ?? `Paste ${preview.lines.length} lines`
                 weight: 600
-                width: preview.lines.length ? 236 : box.width
+                width: preview.lines.length || zoom.visible ? 236 : box.width
                 x: 10
                 y: Theme.panelHeight - 48
 
                 onClicked: preview.pasteClicked()
             }
             Pill {
+                id: zoom
+
                 back: Theme.quiet
                 height: 38
                 size: 13
-                text: "Clear lines"
-                visible: preview.lines.length > 0
+                text: preview.lines.length ? "Clear lines" : preview.zoomed ? "Fit" : "Zoom in"
+                visible: preview.lines.length > 0 || gallery.visible && (preview.zoomed || gallery.shrunk)
                 width: 98
                 x: 252
                 y: Theme.panelHeight - 48
 
-                onClicked: preview.lines = []
+                onClicked: {
+                    if (preview.lines.length)
+                        preview.lines = [];
+                    else
+                        preview.zoomed = !preview.zoomed;
+                }
             }
         }
     }

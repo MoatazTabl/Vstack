@@ -28,7 +28,7 @@ fn main() {
         text.push(format!("item{i}"));
         let text = text.join(" ");
         let formats = vec![("text/plain;charset=utf-8".to_string(), text.clone().into_bytes())];
-        store.add(&Item { id: i.to_string(), text, pinned: false, formats }).unwrap();
+        store.add(&Item { id: i.to_string(), text, pinned: false, formats, large: Vec::new() }).unwrap();
     }
     println!("add: {:.3} ms each", start.elapsed().as_secs_f64() * 1000.0 / ITEMS as f64);
 
@@ -48,7 +48,9 @@ fn main() {
     ] {
         // A new copy changes the word list. The daemon reads it again right after that.
         let formats = vec![("text/plain".to_string(), query.into())];
-        store.add(&Item { id: "new".into(), text: "copy".into(), pinned: false, formats }).unwrap();
+        store
+            .add(&Item { id: "new".into(), text: "copy".into(), pinned: false, formats, large: Vec::new() })
+            .unwrap();
         let start = Instant::now();
         store.read_words().unwrap();
         words_time = words_time.max(start.elapsed().as_secs_f64() * 1000.0);

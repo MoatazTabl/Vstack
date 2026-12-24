@@ -12,7 +12,12 @@ pub const OBJECT_PATH: &str = "/io/github/MoatazTabl/Vstack";
 /// How long a client offers to undo a delete.
 pub const UNDO: Duration = Duration::from_secs(10);
 
-/// `(ssba(say))`
+/// Contents over this are passed as files, and not kept in memory.
+pub const LARGE: usize = 64 * 1024;
+/// Per item, everything together.
+pub const MAX_BYTES: u64 = 50_000_000;
+
+/// `(ssba(say)a(st))`
 #[derive(Clone, Debug, Deserialize, Serialize, Type)]
 pub struct Item {
     pub id: String,
@@ -20,6 +25,8 @@ pub struct Item {
     pub pinned: bool,
     /// MIME type and original bytes.
     pub formats: Vec<(String, Vec<u8>)>,
+    /// MIME type and size of the contents over `LARGE`. `OpenLarge` returns them.
+    pub large: Vec<(String, u64)>,
 }
 
 /// `(ssa(uu)bas)`
