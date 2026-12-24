@@ -20,7 +20,23 @@ const PREVIEW_LINES = 3;
 // Of each recent item. The daemon searches the rest.
 const SEARCH_CHARS = 10000;
 const PARKED_X = -10000;
-const KEYCODE_P = 33;  // evdev KEY_P + 8: the physical key, whatever the layout
+// evdev KEY_P and KEY_Z + 8: the physical keys, whatever the layout
+const KEYCODE_P = 33;
+const KEYCODE_Z = 52;
+const MARK = '<span background="#3584e4" background_alpha="45%">';
+
+/** Marked with a background: other styles would change the width, or break up joined letters. */
+function markup(text, marks, skipped) {
+    const chars = [...text];
+    const escape = (start, end) => GLib.markup_escape_text(chars.slice(start, end).join('').toWellFormed(), -1);
+    let result = '';
+    let last = 0;
+    for (const [start, end] of marks.map(mark => mark.map(place => place - skipped))) {
+        result += `${escape(last, start)}${MARK}${escape(start, end)}</span>`;
+        last = end;
+    }
+    return result + escape(last);
+}
 
 const Card = GObject.registerClass(
 class VstackCard extends St.Button {
@@ -52,6 +68,7 @@ class VstackCard extends St.Button {
                 can_focus: false,
             });
             button.connect('clicked', () => run(this.index));
+            button.connect('notify::hover', () => popup.showTip(button.hover ? button : null));
             this._actions.add_child(button);
             return button;
         };
@@ -73,14 +90,19 @@ class VstackCard extends St.Button {
         });
     }
 
-    /** Show an item and return the card height for the given width. */
-    setItem(item, index, selected, width) {
+    /**
+     * Show an item and return the card height for the given width.
+     * `excerpt` is the part of the text to show and what to mark in it, or missing to show the start.
+     */
+    setItem(item, index, selected, width, excerpt) {
         this.index = index;
         this._item = item;
         this._selected = selected;
 
-        const text = item.text.slice(0, PREVIEW_CHARS).replace(/^(\s*\n)+/, '');
-        this._label.text = text;
+        const full = excerpt?.text ?? item.text.slice(0, PREVIEW_CHARS);
+        const text = full.replace(/^(\s*\n)+/, '');
+        const skipped = full.length - text.length;  // only spaces, so characters are the same as units
+        this._label.clutter_text.set_markup(markup(text, excerpt?.marks ?? [], skipped));
         if (Pango.find_base_dir(text, -1) === Pango.Direction.RTL)
             this._label.add_style_class_name('rtl');
         else
@@ -192,10 +214,7 @@ export class Popup {
         this._header.add_child(this._title);
         this._header.add_child(this._entry);
         this._clear = new St.Button({label: 'Clear all', style_class: 'vstack-clear', can_focus: false});
-        this._clear.connect('clicked', () => {
-            this._found = this._found.filter(item => item.pinned);
-            this._history.clear();
-        });
+        this._clear.connect('clicked', () => this._clearAll());
         this._header.add_child(this._clear);
 
         this._empty = new St.Label({style_class: 'vstack-empty', x_align: Clutter.ActorAlign.CENTER});
@@ -211,6 +230,8 @@ export class Popup {
         this._frame.add_child(this._empty);
         this._frame.add_child(this._list);
         Main.uiGroup.add_child(this.panel);
+        this._tip = new St.Label({style_class: 'vstack-tip', visible: false});
+        Main.uiGroup.add_child(this._tip);
 
         this.panel.connect('captured-event', (_actor, event) => this._onCapturedEvent(event));
         this.panel.connect('scroll-event', (_actor, event) => this._onScroll(event));
@@ -261,6 +282,23 @@ export class Popup {
         this._stSettings.disconnectObject(this.panel);
         this._themeContext.disconnectObject(this.panel);
         this.panel.destroy();
+        this._tip.destroy();
+    }
+
+    /** Name an icon while the pointer is on it, or none. */
+    showTip(button) {
+        this._tip.visible = button !== null && this.isOpen;
+        if (!this._tip.visible)
+            return;
+        this._tip.text = button.accessible_name;
+        const [x, y] = button.get_transformed_position();
+        const [width, height] = this._tip.get_size();
+        const {index} = Main.layoutManager.currentMonitor;
+        const area = Main.layoutManager.getWorkAreaForMonitor(index);
+        const left = Math.min(x + (button.width - width) / 2, area.x + area.width - width);
+        const below = y + button.height;
+        this._tip.set_position(Math.round(Math.max(area.x, left)),
+            Math.round(below + height <= area.y + area.height ? below : y - height));
     }
 
     /** Show the current history. While open, keep the selected item selected. */
@@ -286,11 +324,14 @@ export class Popup {
     _filter() {
         const terms = this._entry.text.toLowerCase().split(/\s+/).filter(term => term);
         this._items = this._history.items;
+        this._excerpts = new Map();
         if (terms.length) {
             const matches = this._items.filter(item => {
                 const text = item.text.slice(0, SEARCH_CHARS).toLowerCase();
                 return terms.every(term => text.includes(term));
             });
+            // The daemon knows where the matches are, in recent items too.
+            this._excerpts = new Map(this._found.map(item => [item.id, item]));
             const known = new Map(this._items.map(item => [item.id, item]));
             const more = this._found.map(item => known.get(item.id) ?? item).filter(item => !matches.includes(item));
             this._items = [...matches, ...more];
@@ -311,6 +352,11 @@ export class Popup {
         this._found = [];
         this._filter();
         this._layout();
+        this._searchAll();
+    }
+
+    /** Ask for matches from the full history. */
+    _searchAll() {
         const query = this._entry.text;
         if (!query.trim())
             return;
@@ -373,6 +419,7 @@ export class Popup {
         this.panel.x = PARKED_X;
         Main.popModal(this._grab);
         this._grab = null;
+        this.showTip(null);
         this._reset();  // lay out now, so the next open only has to show
     }
 
@@ -386,6 +433,17 @@ export class Popup {
         const item = this._items[index];
         this._found = this._found.filter(other => other.id !== item.id);
         this._history.remove(item);
+    }
+
+    _clearAll() {
+        this._found = this._found.filter(item => item.pinned);
+        this._history.clear();
+    }
+
+    /** Bring back what was deleted last. */
+    _undo() {
+        if (this._history.undo())
+            this._searchAll();
     }
 
     togglePin(index) {
@@ -452,7 +510,8 @@ export class Popup {
             card.visible = index < this._items.length && (y < this._viewport || first < this._top);
             if (!card.visible)
                 return;
-            y += card.setItem(this._items[index], index, index === this._selected, this._cardWidth);
+            y += card.setItem(this._items[index], index, index === this._selected, this._cardWidth,
+                this._excerpts.get(this._items[index].id));
             if (y <= this._viewport)
                 this._lastFull = index;
             y += spacing;
@@ -519,6 +578,10 @@ export class Popup {
                 this.togglePin(this._selected);
             return Clutter.EVENT_STOP;
         }
+        if (event.get_key_code() === KEYCODE_Z && state & Clutter.ModifierType.CONTROL_MASK) {
+            this._undo();
+            return Clutter.EVENT_STOP;
+        }
 
         switch (event.get_key_symbol()) {
         case Clutter.KEY_Escape:
@@ -531,7 +594,9 @@ export class Popup {
             this._select(this._selected + 1);
             break;
         case Clutter.KEY_Delete:
-            if (this._items.length)
+            if (state & Clutter.ModifierType.CONTROL_MASK && state & Clutter.ModifierType.SHIFT_MASK)
+                this._clearAll();
+            else if (this._items.length)
                 this.remove(this._selected);
             break;
         case Clutter.KEY_Return:

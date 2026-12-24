@@ -54,3 +54,12 @@
 .light .vstack-action:active { background-color: #c4c4c4; }
 .light .vstack-search { background-color: #ffffff; color: #1b1b1b; border-color: #b0b0b0; caret-color: #1b1b1b; selected-color: #ffffff; selection-background-color: #1d2b64; }
 .light .vstack-search:focus { border-color: #6a6a6a; }
+
+.vstack-tip {
+    background-color: #000000;
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 4px 8px;
+    margin: 4px;
+    font-size: 11px;
+}

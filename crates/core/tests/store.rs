@@ -87,6 +87,66 @@ fn clear_keeps_pinned() {
 }
 
 #[test]
+fn a_removed_item_can_come_back_until_it_is_wiped() {
+    let mut store = store(&["a", "b", "c"]);
+    store.set_pinned("b", true).unwrap();
+    store.set_app("b", "Kate").unwrap();
+    let before = store.recent(0, 9, usize::MAX).unwrap();
+    let batch = store.remove("b").unwrap();
+    assert!(batch.is_some() && store.remove("b").unwrap().is_none(), "removed once");
+    assert_eq!((order(&store), found(&mut store, "b")), (vec!["c".into(), "a".into()], vec![]));
+    assert!(store.get("b").unwrap().is_none() && store.origins(&["b".into()]).unwrap().is_empty());
+    assert!(store.pinned(0, 9, usize::MAX).unwrap().is_empty());
+
+    store.restore("b").unwrap();
+    store.restore("b").unwrap();
+    assert_eq!(store.recent(0, 9, usize::MAX).unwrap(), before, "same place, same pin");
+    assert_eq!(store.origins(&["b".into()]).unwrap()[0].app, "Kate");
+    let again = store.remove("b").unwrap();
+    store.wipe(batch).unwrap();
+    store.restore("b").unwrap();
+    assert_eq!(order(&store), ["c", "b", "a"], "the first time doesn't count any more");
+    store.remove("b").unwrap();
+    store.wipe(again.map(|batch| batch + 1)).unwrap();
+    store.restore("b").unwrap();
+    assert_eq!(order(&store), ["c", "a"], "too late");
+}
+
+#[test]
+fn clearing_can_be_undone_separately() {
+    let mut store = store(&["a", "b", "c", "d"]);
+    store.set_pinned("d", true).unwrap();
+    store.remove("a").unwrap();
+    let cleared = store.clear().unwrap().unwrap();
+    assert!(store.clear().unwrap().is_none(), "nothing left");
+    store.add(&item("new", "b")).unwrap();
+    assert_eq!(order(&store), ["new", "d"], "a new copy doesn't bring back the old one");
+    store.restore_batch(cleared).unwrap();
+    assert_eq!(order(&store), ["new", "d", "c", "b"], "not the one that was removed before");
+    store.wipe(None).unwrap();
+    store.restore("a").unwrap();
+    assert_eq!(order(&store), ["new", "d", "c", "b"]);
+}
+
+#[test]
+fn what_was_removed_is_wiped_at_the_next_start() {
+    let path = std::env::temp_dir().join(format!("vstack-wipe-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut store = Store::open(&path).unwrap();
+    store.add(&item("secret", "zqxjkvhunter")).unwrap();
+    store.add(&item("keep", "ordinary")).unwrap();
+    store.remove("secret").unwrap();
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    store.restore("secret").unwrap();
+    assert_eq!(order(&store), ["keep"]);
+    let file = std::fs::read(&path).unwrap();
+    assert!(!file.windows(12).any(|bytes| bytes == b"zqxjkvhunter"));
+    drop(store);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
 fn recent_pages_by_count_and_bytes() {
     let store = store(&["aaaa", "bbbb", "cccc", "dddd"]);
     let page = |offset, limit, bytes| -> Vec<String> {
@@ -135,10 +195,44 @@ fn search_forgives_typos_only_when_nothing_matches() {
     assert_eq!(found(&mut store, "hello"), ["hello world"], "exact match, so no similar ones");
     assert_eq!(found(&mut store, "hello zebra"), [""; 0], "every word has to match");
     assert_eq!(found(&mut store, "xyz"), [""; 0]);
+    store.read_words().unwrap();
     store.remove("hello world").unwrap();
+    assert_eq!(found(&mut store, "hexlo"), [""; 0], "a removed item is not found");
+    store.wipe(None).unwrap();
     store.add(&item("new", "yellow")).unwrap();
     assert_eq!(found(&mut store, "hexlo"), [""; 0], "the word list follows removals");
     assert_eq!(found(&mut store, "yelolw"), ["new"], "and additions");
+}
+
+#[test]
+fn search_tries_the_other_keyboard_layout() {
+    let mut store = store(&["مرحبا بالعالم", "hello world", "turn right", "سﻻم عليكم", "Report 2026"]);
+    assert_eq!(found(&mut store, "lvpfh"), ["مرحبا بالعالم"]);
+    assert_eq!(found(&mut store, "اثممخ صخقمي"), ["hello world"]);
+    assert_eq!(found(&mut store, "قهلاف"), ["turn right"], "G and H, not B");
+    assert_eq!(found(&mut store, "قثحخقف"), ["Report 2026"]);
+    assert_eq!(found(&mut store, "سلام"), ["سﻻم عليكم"], "lam and alef as one character");
+    assert_eq!(found(&mut store, "sbl"), ["سﻻم عليكم"]);
+    store.add(&item("typed", "lvpfh")).unwrap();
+    assert_eq!(found(&mut store, "lvpfh"), ["typed"], "an exact match comes first");
+    assert_eq!(found(&mut store, "wrold"), ["hello world"], "typos still work");
+    for odd in ["َ", "ًٌ", "لالالالالالا", "؟", "ﻻ"] {
+        store.search(odd, 50).unwrap();
+    }
+}
+
+#[test]
+fn search_shows_where_the_match_is() {
+    let long = format!("{}\nthe secret plan\nmore", "something else ".repeat(100));
+    let mut store = store(&["a plan", &long]);
+    let mut search = |query: &str| {
+        let found = store.search(query, 50).unwrap();
+        found.into_iter().map(|item| (item.preview, item.marks)).collect::<Vec<_>>()
+    };
+    assert_eq!(search("plan")[0], ("…the secret plan\nmore".into(), vec![(12, 16)]));
+    assert_eq!(search("plan")[1], ("a plan".into(), vec![(2, 6)]));
+    assert_eq!(search("sercet")[0].1, [(5, 11)], "a similar word");
+    assert_eq!(search("حمشى")[1].1, [(2, 6)], "the other layout");
 }
 
 #[test]
@@ -163,7 +257,9 @@ fn deleted_text_is_gone_from_the_file() {
             .map(|part| file.windows(part.len()).any(|bytes| bytes == part.as_bytes()))
     };
     assert!(traces()[0]);
-    store.remove("secret").unwrap();
+    let batch = store.remove("secret").unwrap();
+    assert!(traces()[0], "until it can't be undone any more");
+    store.wipe(batch).unwrap();
     assert_eq!(traces(), [false; 3]);
 
     drop(store);
@@ -197,9 +293,8 @@ fn a_damaged_file_is_noticed_and_kept() {
     let mut bytes = std::fs::read(&path).unwrap();
     bytes[4096..].fill(0x55);
     std::fs::write(&path, bytes).unwrap();
-    let mut store = Store::open(&path).unwrap();
-    assert!(is_damage(&store.add(&item("new", "new")).unwrap_err()), "noticed when used");
-    drop(store);
+    let used = Store::open(&path).and_then(|mut store| store.add(&item("new", "new")));
+    assert!(is_damage(&used.unwrap_err()), "noticed when used");
     assert_eq!(set_aside(&path).unwrap(), folder.join("history-damaged-2.db"), "older ones are not replaced");
 
     std::fs::remove_dir_all(&folder).unwrap();
@@ -222,7 +317,8 @@ fn clear_shrinks_the_file_and_keeps_the_index_right() {
     let full = size();
     assert!(traces("zqxjkvhunter"));
 
-    store.clear().unwrap();
+    let batch = store.clear().unwrap();
+    store.wipe(batch).unwrap();
     assert!(size() < full / 2, "{full} bytes before, {} after", size());
     assert!(!traces("zqxjkvhunter") && !traces("qxjkvhunter") && !traces("xjk"));
     assert_eq!(order(&store), ["pin"]);
@@ -234,9 +330,11 @@ fn clear_shrinks_the_file_and_keeps_the_index_right() {
     store.add(&item("secret", "wvutsrqhunter")).unwrap();
     assert_eq!(found(&mut store, "wvutsrq"), ["secret"]);
     store.remove("secret").unwrap();
+    store.wipe(None).unwrap();
     assert!(!traces("wvutsrqhunter") && !traces("vutsrqhunter"), "removed from the indexes too");
     store.clear().unwrap();
     store.remove("pin").unwrap();
+    store.wipe(None).unwrap();
     assert!(!traces("mnbgfdkeeper"), "also after clearing with nothing to clear");
 
     drop(store);
@@ -315,7 +413,8 @@ fn opens_a_history_from_before_apps_were_saved() {
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("history.db");
     Store::open(&path).unwrap().add(&item("a", "kept")).unwrap();
-    let old = "ALTER TABLE items DROP COLUMN app; PRAGMA user_version = 1;";
+    let old = "DROP VIEW kept; DROP TABLE removed; ALTER TABLE items DROP COLUMN app;
+        PRAGMA user_version = 1;";
     rusqlite::Connection::open(&path).unwrap().execute_batch(old).unwrap();
     let mut store = Store::open(&path).unwrap();
     store.set_app("a", "Kate").unwrap();
