@@ -89,6 +89,8 @@ Press Super+V inside that window.
 | Ctrl+P | Pin |
 | Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
 | Delete | Remove. On KDE only while the cursor is at the end of the search |
+| Ctrl+Z | Bring back what you removed in the last 10 seconds, also after "Clear all" (GNOME only for now) |
+| Ctrl+Shift+Delete | "Clear all" (GNOME only for now) |
 | Esc or click outside | Close |
 
 ## How it works
@@ -99,13 +101,13 @@ Press Super+V inside that window.
 - **Interface** (`ui`): the popup, made with Qt. Only KDE uses it so far; it is meant for every system. `kde.cpp` is the only file that is just for KDE.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
-Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it looks for similar words, so small typos still find something.
+Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it tries the same keys in the other keyboard layout, US or Arabic: `lvpfh` finds "مرحبا". If there is still nothing, it looks for similar words, so small typos still find something.
 
 ## Privacy
 
 - The history is in `~/.local/share/vstack/history.db`. Only your user can read it, but it is **not encrypted**.
 - Passwords are skipped only if the app marks them (`x-kde-passwordManagerHint`). Others are saved like any text.
-- Deleted copies are overwritten in the file, not just hidden. Backups and SSDs may still hold old data.
+- Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
 - Nothing uses the network, and logs never contain what you copied.
 
@@ -129,7 +131,7 @@ gjs -m tests/history.test.js    # history rules
 gjs -m tests/queue.test.js      # changes waiting for the daemon
 tests/daemon.sh                 # the extension's side of the daemon, against a real one
 cargo test                      # storage and search
-cargo bench -p vstack-core      # search over 10,000 items
+cargo bench -p vstack-core      # search over 5,000 items
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
 ```
 
