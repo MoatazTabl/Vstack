@@ -1,0 +1,602 @@
+import QtQuick
+import Vstack
+import "position.mjs" as Position
+
+// Covers a whole screen, so it sees where the mouse is and catches clicks beside the popup.
+Item {
+    id: root
+
+    property bool open: false
+    // Whether the panel is in its place. Before, nothing is shown.
+    property bool placed: false
+    // A clip was chosen. The popup is gone, but the window stays until every key is up: they would
+    // reach the app, and turn Ctrl+V into something else.
+    property bool chosen: false
+    // Whether the chosen clip is on the clipboard.
+    property bool offered: false
+    // Where the mouse is if it isn't on a panel, and where it was when the panel was placed.
+    property var pointer: null
+    property var origin: null
+    property point corner
+    property var info: ({
+            tab: 0,
+            empty: true,
+            clearable: false
+        })
+    // When the pause ends, or 0. `pauseLeft` is what the footer shows.
+    property real pauseEnd: 0
+    property int pauseLeft: -1
+    property string keptId
+    property int keptIndex: 0
+    readonly property var current: panel.current
+
+    // The shortcut closes an open popup, but moves it if the mouse went further away than this.
+    readonly property int moved: 24
+
+    function tell(what: string, more: var): var {
+        return Ui.call(Object.assign({
+            do: what
+        }, more));
+    }
+
+    // Everything is drawn once at the start, too faint to see.
+    property int warming: 0
+
+    function warmUp(): void {
+        warming = 1;
+        preview.moves = false;
+        preview.progress = 0.6;
+        Ui.warmUp();
+    }
+
+    function toggle(): void {
+        Ui.coolDown();
+        if (!open) {
+            open = true;
+            placed = chosen = offered = false;
+            pointer = origin = null;
+            panel.takeKeys();
+            tell("open");
+            Ui.show();
+            noMouse.restart();
+        } else if (!chosen && placed && pointer && isAway()) {
+            // What was typed and selected stays.
+            placed = false;
+            preview.reset();
+            if (pointer.screen)
+                Ui.showOn(pointer.screen);
+            place({
+                x: pointer.x,
+                y: pointer.y
+            });
+        } else {
+            close(false);
+        }
+    }
+    function isAway(): bool {
+        return pointer.screen !== origin.screen || Math.hypot(pointer.x - origin.x, pointer.y - origin.y) > moved;
+    }
+    function place(at: var): void {
+        const size = {
+            width: Theme.panelWidth,
+            height: panel.fullHeight
+        };
+        const area = {
+            x: 0,
+            y: 0,
+            width: root.width,
+            height: root.height
+        };
+        const place = Position.placePopup(at, size, area, 8);
+        corner = Qt.point(place.x, place.y);
+        origin = at;
+        placed = true;
+        blur();
+        panel.fanned();
+        Ui.placed();
+    }
+    // `interrupted` if something else took the keyboard. Then it keeps that.
+    function close(interrupted: bool): void {
+        if (!open)
+            return;
+        open = false;
+        placed = false;
+        noMouse.stop();
+        stuck.stop();
+        blur();
+        Ui.hide();
+        // Everything is ready for the next time.
+        preview.reset();
+        panel.acting = false;
+        panel.clear();
+        tell("reset", {
+            restore: !interrupted
+        });
+        panel.selected = panel.first = 0;
+    }
+
+    // The panel may have grown since it was placed.
+    function blur(): void {
+        const areas = [];
+        if (placed && !chosen) {
+            areas.push([panel.x, panel.y, panel.width, panel.height, Theme.radius]);
+            if (preview.done)
+                areas.push([preview.x, preview.y, preview.width, preview.height, Theme.radius]);
+        }
+        Ui.blur(areas);
+    }
+
+    function select(index: int): void {
+        panel.selected = Math.max(0, Math.min(index, panel.count - 1));
+    }
+    function reveal(): void {
+        const last = Math.max(0, panel.count - Theme.visibleClips);
+        const top = Math.min(panel.first, last);
+        panel.first = Math.max(panel.selected + 1 - Theme.visibleClips, Math.min(top, panel.selected), 0);
+    }
+    function scroll(rows: int): void {
+        if (panel.acting)
+            return;
+        const last = Math.max(0, panel.count - Theme.visibleClips);
+        const top = Math.max(0, Math.min(panel.first + rows, last));
+        if (preview.open)
+            // The preview keeps its clip, so the list stays where that is visible.
+            panel.first = Math.max(panel.selected + 1 - Theme.visibleClips, Math.min(top, panel.selected), 0);
+        else {
+            panel.first = top;
+            panel.selected = Math.max(top, Math.min(panel.selected, top + Theme.visibleClips - 1));
+        }
+    }
+
+    function showPreview(show: bool): void {
+        if (!placed || preview.open === show || !current)
+            return;
+        if (show && preview.progress === 0) {
+            preview.row = panel.selected - panel.first;
+            const needed = Theme.previewGap + Theme.previewWidth;
+            const [left, right] = [corner.x, root.width - corner.x - Theme.panelWidth];
+            preview.mirrored = right < needed && left > right;
+            // What is missing on that side, and below.
+            const missing = Math.max(0, needed - (preview.mirrored ? left : right));
+            preview.shift = Qt.point(preview.mirrored ? missing : -missing, Math.min(Math.max(0, root.height - Theme.panelHeight), panel.y) - panel.y);
+        }
+        preview.open = show;
+        if (show)
+            loadPreview();
+    }
+    function loadPreview(): void {
+        if (!preview.open || !current)
+            return;
+        const isNew = preview.shown?.id !== current.id;
+        preview.copy = current;
+        preview.shown = tell("preview", {
+            id: current.id
+        });
+        if (isNew) {
+            preview.lines = [];
+            preview.scrollToStart();
+        }
+    }
+    function act(show: bool): void {
+        showPreview(false);
+        if (show && !current)
+            return;
+        panel.action = 0;
+        panel.acting = show;
+    }
+
+    // Paste the selected clip: "rich", "plain", "special", "lines" or "text".
+    function choose(how: string, more: var): void {
+        if (chosen || !current)
+            return;
+        const id = current.id;
+        chosen = true;
+        blur();
+        Ui.takeRepeats();
+        stuck.restart();
+        tell("choose", Object.assign({
+            id: id,
+            how: how
+        }, more));
+        finish();
+    }
+    function choosePreview(): void {
+        if (preview.open && preview.lines.length)
+            choose("lines", {
+                lines: [...preview.lines].sort((a, b) => a - b)
+            });
+        else
+            choose("rich");
+    }
+    function finish(): void {
+        if (open && chosen && offered && Ui.keysUp()) {
+            close(false);
+            tell("paste");
+        }
+    }
+
+    function pick(action: string): void {
+        if (action === "special" || action === "plain") {
+            choose(action);
+        } else {
+            const id = current?.id;
+            panel.acting = false;
+            tell(action, {
+                id: id
+            });
+        }
+    }
+    function setPause(how: string): void {
+        tell(how);
+    }
+
+    onCurrentChanged: loadPreview()
+
+    // Messages from the Rust side
+    Connections {
+        function onDismissed(): void {
+            root.close(false);
+        }
+        function onInterrupted(): void {
+            root.close(true);
+        }
+        function onWarm(): void {
+            root.warming = 2;
+            preview.reset();
+        }
+        function onElsewhere(screen: string, point: point): void {
+            if (!root.open)
+                return;
+            if (!root.placed && screen) {
+                Ui.showOn(screen);
+                root.place({
+                    x: point.x,
+                    y: point.y
+                });
+            } else {
+                root.pointer = screen ? {
+                    screen: screen,
+                    x: point.x,
+                    y: point.y
+                } : null;
+            }
+        }
+        function onReceived(message: var): void {
+            if (message.rows) {
+                root.info = message;
+                const restart = message.restart || !root.open;
+                const index = restart ? 0 : Ui.rows.indexOf(root.keptId);
+                panel.selected = index >= 0 ? index : Math.max(0, Math.min(root.keptIndex, panel.count - 1));
+                if (restart)
+                    panel.first = 0;
+                root.reveal();
+                if (panel.count === 0) {
+                    preview.open = false;
+                    panel.acting = false;
+                }
+            }
+            if (message.pause !== undefined) {
+                root.pauseEnd = message.pause > 0 ? Date.now() + message.pause * 1000 : 0;
+                root.pauseLeft = message.pause > 0 ? Math.ceil(message.pause / 60) : message.pause;
+            }
+            if (message.ready && root.warming === 0 && !root.open)
+                root.warmUp();
+            if (message.toggle) {
+                Theme.calm = message.calm;
+                root.toggle();
+            }
+            if (message.loaded && message.loaded === root.current?.id)
+                root.loadPreview();
+            if (message.offered) {
+                root.offered = true;
+                root.finish();
+            }
+            if (message.close)
+                root.close(false);
+        }
+        function onRowsComing(): void {
+            root.keptIndex = panel.selected;
+            root.keptId = root.current?.id ?? "";
+        }
+
+        target: Ui
+    }
+
+    // KDE tells where the mouse is once a window of ours is under it. Without a mouse it never does.
+    Timer {
+        id: noMouse
+
+        interval: 100
+
+        onTriggered: {
+            if (!root.open || root.placed)
+                return;
+            if (!Ui.isVisible())
+                Ui.showOn("");
+            root.place({
+                x: (root.width - Theme.panelWidth) / 2 - 8,
+                y: (root.height - panel.fullHeight) / 2
+            });
+        }
+    }
+    Timer {
+        interval: 5
+        repeat: true
+        running: root.chosen && root.open && root.offered
+
+        onTriggered: root.finish()
+    }
+    // Close without pasting if a key seems stuck. The clip can still be pasted by hand.
+    Timer {
+        id: stuck
+
+        interval: 1000
+        repeat: true
+
+        // Really held, if it repeats. It would do that in the app too.
+        onTriggered: if (Ui.takeRepeats() === 0)
+            root.close(false)
+    }
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.open && root.pauseEnd > 0
+
+        onTriggered: {
+            const left = (root.pauseEnd - Date.now()) / 1000;
+            root.pauseLeft = left > 0 ? Math.ceil(left / 60) : -1;
+        }
+    }
+
+    Item {
+        id: keys
+
+        readonly property int physicalP: 33
+
+        function isPin(event: var): bool {
+            return (event.modifiers & Qt.ControlModifier) && event.nativeScanCode === physicalP;
+        }
+
+        Keys.onPressed: event => {
+            event.accepted = root.chosen || !root.open || handle(event);
+        }
+
+        // Returns whether the key is used up. The others are for the search box.
+        function handle(event: var): bool {
+            const [shift, control] = [event.modifiers & Qt.ShiftModifier, event.modifiers & Qt.ControlModifier];
+            const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
+            if (isPin(event)) {
+                // Holding it would pin and unpin.
+                if (event.isAutoRepeat)
+                    return true;
+                if (shift)
+                    root.setPause(root.pauseLeft >= 0 ? "resume" : "pause");
+                else if (root.current)
+                    root.tell("pin", {
+                        id: root.current.id
+                    });
+                return true;
+            }
+            // Holding Enter would paste more than was meant.
+            if (enter && event.isAutoRepeat)
+                return true;
+            if (panel.acting)
+                return handleAction(event, enter, shift);
+            const empty = !panel.query;
+            switch (event.key) {
+            case Qt.Key_Escape:
+                if (preview.open)
+                    root.showPreview(false);
+                else
+                    root.close(false);
+                return true;
+            case Qt.Key_Return:
+            case Qt.Key_Enter:
+                if (shift)
+                    root.choose("plain");
+                else
+                    root.choosePreview();
+                return true;
+            case Qt.Key_Delete:
+                if (!panel.isAtEnd())
+                    return false;
+                if (!event.isAutoRepeat && root.current)
+                    root.tell("delete", {
+                        id: root.current.id
+                    });
+                return true;
+            case Qt.Key_Down:
+                root.select(panel.selected + 1);
+                return true;
+            case Qt.Key_Up:
+                root.select(panel.selected - 1);
+                return true;
+            case Qt.Key_PageDown:
+                root.select(panel.selected + Theme.visibleClips);
+                return true;
+            case Qt.Key_PageUp:
+                root.select(panel.selected - Theme.visibleClips);
+                return true;
+            case Qt.Key_Home:
+                if (empty)
+                    root.select(0);
+                return empty;
+            case Qt.Key_End:
+                if (empty)
+                    root.select(panel.count - 1);
+                return empty;
+            case Qt.Key_Right:
+                if (empty)
+                    root.showPreview(true);
+                return empty;
+            case Qt.Key_Left:
+                if (empty)
+                    root.showPreview(false);
+                return empty;
+            case Qt.Key_Tab:
+            case Qt.Key_Backtab:
+                // Not in the design, which only has the mouse for this.
+                if (control)
+                    root.showTab((root.info.tab + (shift ? panel.tabs.length - 1 : 1)) % panel.tabs.length);
+                else
+                    root.act(true);
+                return true;
+            }
+            // A search doesn't start with a space.
+            return empty && event.text.length > 0 && !event.text.trim();
+        }
+        function handleAction(event: var, enter: bool, shift: int): bool {
+            const count = 4;
+            if (enter)
+                root.pick(shift ? "plain" : ["special", "plain", "pin", "delete"][panel.action]);
+            else if (event.nativeScanCode === physicalP && !event.isAutoRepeat)
+                root.pick("pin");
+            else
+                switch (event.key) {
+                case Qt.Key_Escape:
+                case Qt.Key_Left:
+                case Qt.Key_Backspace:
+                case Qt.Key_Tab:
+                case Qt.Key_Backtab:
+                    root.act(false);
+                    break;
+                case Qt.Key_Delete:
+                    if (!event.isAutoRepeat)
+                        root.pick("delete");
+                    break;
+                case Qt.Key_Down:
+                    panel.action = (panel.action + 1) % count;
+                    break;
+                case Qt.Key_Up:
+                    panel.action = (panel.action + count - 1) % count;
+                    break;
+                }
+            return true;
+        }
+    }
+
+    function showTab(tab: int): void {
+        tell("tab", {
+            tab: tab
+        });
+    }
+
+    HoverHandler {
+        id: hover
+
+        function follow(): void {
+            if (!root.open)
+                return;
+            if (!hovered) {
+                root.pointer = null;
+                return;
+            }
+            const at = point.position;
+            const isOn = item => root.placed && item.visible && item.contains(item.mapFromItem(root, at));
+            if (!root.placed)
+                root.place({
+                    x: at.x,
+                    y: at.y
+                });
+            else
+                root.pointer = isOn(panel) || isOn(preview) ? null : {
+                    x: at.x,
+                    y: at.y
+                };
+        }
+
+        onHoveredChanged: follow()
+        onPointChanged: follow()
+    }
+    MouseArea {
+        acceptedButtons: Qt.AllButtons
+        anchors.fill: parent
+
+        onPressed: root.close(false)
+    }
+    Item {
+        anchors.fill: parent
+        opacity: root.warming === 1 ? 0.002 : 1
+        visible: root.warming === 1 || root.placed && !root.chosen
+
+        // Below the list, so its shadow doesn't fall on that.
+        Preview {
+            id: preview
+
+            // How far it is from its usual place, because it was dragged or didn't fit on the screen.
+            property point shift
+            readonly property real edge: panel.x + (mirrored ? windowX : Theme.panelWidth + windowX)
+
+            x: Math.round(edge + shift.x * Math.min(1, progress * 1.15))
+            y: Math.round(panel.y + shift.y * Math.min(1, progress * 1.15))
+
+            onCloseClicked: root.showPreview(false)
+            onDoneChanged: root.blur()
+            onDragged: (x, y) => {
+                // The header has to stay on the screen.
+                const within = (value, low, high) => Math.max(low, Math.min(value, high));
+                shift = Qt.point(within(shift.x + x, 100 - width - edge, root.width - edge - 62), within(shift.y + y, -panel.y, root.height - panel.y - 62));
+            }
+            onPasteClicked: root.choosePreview()
+            onValueClicked: text => root.choose("text", {
+                    text: text
+                })
+            onXChanged: if (done)
+                root.blur()
+            onYChanged: if (done)
+                root.blur()
+        }
+        ListPanel {
+            id: panel
+
+            info: root.info
+            keyTarget: keys
+            live: root.placed
+            pause: root.pauseLeft
+            previewed: preview.open
+            x: root.corner.x
+            y: Math.round(Math.max(0, Math.min(root.corner.y, root.height - height)))
+
+            onActionPicked: name => root.pick(name)
+            onActionsClicked: root.act(true)
+            onBackClicked: root.act(false)
+            onClearClicked: root.tell("clear")
+            onClipClicked: (index, part) => {
+                const same = index === selected;
+                if (part === "clip" && preview.open && !same)
+                    return root.select(index); // the first click only shows it there
+                root.select(index);
+                if (part === "clip")
+                    root.choose(Ui.shiftDown() ? "plain" : "rich");
+                else if (part === "preview")
+                    root.showPreview(!(preview.open && same));
+                else
+                    root.act(true);
+            }
+            onHeightChanged: root.blur()
+            onKeepClicked: root.setPause("keep")
+            onPasteClicked: root.choose(Ui.shiftDown() ? "plain" : "rich")
+            onPauseClicked: root.setPause("pause")
+            onPreviewClicked: root.showPreview(!preview.open)
+            onResumeClicked: root.setPause("resume")
+            onSearched: text => root.tell("search", {
+                    text: text
+                })
+            onSelectedChanged: root.reveal()
+            onTabPicked: tab => root.showTab(tab)
+        }
+        WheelHandler {
+            property real rest: 0
+
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+
+            onWheel: event => {
+                rest -= event.angleDelta.y / 120;
+                const rows = Math.trunc(rest);
+                rest -= rows;
+                if (rows && !(preview.visible && preview.contains(preview.mapFromItem(root, point.position))))
+                    root.scroll(rows);
+            }
+        }
+    }
+}

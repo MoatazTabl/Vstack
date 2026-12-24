@@ -1,6 +1,7 @@
 #!/bin/bash
 # Tries the installed KDE version in a hidden KWin on Wayland, with its own settings and history:
 #     cargo build -p vstack-kde --example press && tests/kde/run.sh target/debug/examples/press
+# With SCREENS=2 it only tries what is different with two screens.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
 set -u
 if [ -z "${VSTACK_TEST_HOME:-}" ]; then
@@ -30,7 +31,7 @@ printf '[plasmashell]\nshow-on-mouse-pos=Meta+V\\tMeta+Y,Meta+V,Show Clipboard I
 [vstack]\nopen=Meta+{\\tMeta+Shift+V,Meta+{\\tMeta+Shift+V,Open clipboard history\n' > ~/.config/kglobalshortcutsrc
 
 kwin_wayland --version
-kwin_wayland --virtual --width 1280 --height 720 --no-lockscreen --socket vstack-test > ~/kwin.log 2>&1 &
+kwin_wayland --virtual --width 1280 --height 720 --output-count "${SCREENS:-1}" --no-lockscreen --socket vstack-test > ~/kwin.log 2>&1 &
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/vstack-test" ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY=vstack-test QT_QPA_PLATFORM=wayland
 sleep 2
@@ -72,6 +73,18 @@ expect() { # name, pattern, text
 }
 press() { "$press" "$@" || failed=1; }
 
+if [ "${SCREENS:-1}" = 2 ]; then
+    for text in one two; do printf $text | wl-copy; sleep 0.4; done
+    # The editor has the focus on the first screen, and the mouse is on the second one. The popup is
+    # at 1708,100 there.
+    press move 640,360 click wait 300 move 1700,100 wait 300 $open wait 500 move 1900,217 wait 100 click wait 500
+    check 'the popup opens on the screen with the mouse' two
+    press move 200,100 wait 300 $open wait 500 move 1700,100 wait 200 $open wait 500 move 1900,267 wait 100 click wait 500
+    check 'the shortcut moves it to another screen' twoone
+    press move 200,100 wait 300 $open wait 500 move 1700,100 click wait 300 key 45 wait 200
+    check 'a click on another screen closes it' twoonex
+    exit $failed
+fi
 for text in one two three; do printf $text | wl-copy; sleep 0.4; done
 printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
 press move 640,360 click wait 300 $open wait 500 key 28 wait 500
@@ -92,9 +105,9 @@ check 'a click outside closes without pasting' threetwoxy
 press $open wait 400 $open wait 300 key 14 key 45 wait 200
 check 'the shortcut closes the popup' threetwoxx
 press key 14 key 14 key 45 key 21 wait 100
-# It opens at 648,282. After the second move it is at 632,282, left of the pointer.
-press $open wait 400 key 108 move 200,60 wait 200 $open wait 400 move 260,170 wait 100 move 1000,500 wait 100 $open wait 400
-press move 700,352 wait 200 click wait 500 move 640,360 wait 100
+# It opens at 648,172, then at 208,60. After the second move it is at 612,172, left of the pointer.
+press $open wait 400 key 108 move 200,60 wait 200 $open wait 400 move 260,224 wait 100 move 1000,500 wait 100 $open wait 400
+press move 700,289 wait 200 click wait 500 move 640,360 wait 100
 check 'the shortcut moves the popup to the pointer' threetwoxytwo
 press key 14 key 14 key 14 wait 100
 press $open wait 400 key 108 wait 100 down 28 wait 2000 up 28 wait 500
@@ -107,8 +120,9 @@ check 'works while the Arabic layout is active' threetwoxythreetwo
 dbus-send --session --print-reply --dest=org.kde.keyboard /Layouts org.kde.KeyboardLayouts.setLayout uint32:0 > /dev/null
 press wait 300 key 29+30 key 28 wait 200 # start again on an empty second line
 # The list is now: two three one filler205 ...
-press $open wait 400 key 24 key 49 key 18 wait 400 key 28 wait 500
-check 'typing "one" finds it' one
+# "ne", then the cursor goes back to add the "o" in front.
+press $open wait 400 key 49 key 18 key 105 key 105 key 24 wait 400 key 28 wait 500
+check 'typing "one" finds it, after a correction at its start' one
 press $open wait 400 key 44 key 18 key 48 key 19 key 19 wait 100 key 14 wait 500 key 28 wait 700
 check 'finds a copy older than the latest 200, after a correction' onezebra
 press $open wait 400 key 111 wait 300 key 28 wait 500
@@ -117,12 +131,27 @@ press $open wait 400 key 44 key 18 key 48 key 19 wait 500 key 28 wait 500 key 1 
 check 'a removed copy is not found again' onezebraone
 press $open wait 400 key 107 wait 200 key 28 wait 500
 check 'a pinned copy older than the latest 200 is listed' 'onezebraoneold pin'
-# The popup is at 648,282 and the button "Clear all" is at its top right.
-press $open wait 400 key 108 key 108 key 108 wait 100 key 29+25 wait 200 move 960,302 wait 100 click wait 700 key 28 wait 500
+# The popup is at 648,172 and the button "Clear all" is at the right of the tabs.
+press $open wait 400 key 108 key 108 key 108 wait 100 key 29+25 wait 200 move 983,241 wait 100 click wait 700 key 28 wait 500
 check 'Clear all keeps the pinned copy' 'onezebraoneold pinthree'
 count=$(busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
     Search su e 50 | cut -d' ' -f2)
 [ "$count" = 1 ] && echo 'PASS the saved history was cleared too' || { echo "FAIL $count copies are left"; failed=1; }
+
+press key 29+30 key 28 wait 200
+printf 'def a(b):\n    c = b\n    return c' | wl-copy --type text/plain; sleep 0.5
+latest=$(vstack Recent uu 0 1 | cut -d' ' -f3 | tr -d '"')
+expect 'the app of a copy is known' 'a(ssx) 1 "*" "KWrite" *' "$(vstack Origins as 1 "$latest")"
+# There is no room at the right of the list, so the preview is at 216,172.
+press $open wait 500 key 106 wait 900 move 300,283 wait 100 click wait 200 key 28 wait 500 move 640,360 wait 100
+check 'a line picked in the preview is pasted alone' '    c = b'
+printf 'https://example.com/a' | wl-copy; sleep 0.4
+printf '#2F6FB0' | wl-copy; sleep 0.4
+press $open wait 400 key 15 wait 400 key 28 wait 500
+check 'an action pastes a colour as RGB' '    c = brgb(47, 111, 176)'
+# With five copies the popup is at 648,322.
+press $open wait 400 move 837,391 wait 100 click wait 400 move 640,360 wait 100 key 28 wait 500
+check 'a tab only shows links' '    c = brgb(47, 111, 176)https://example.com/a'
 
 history=~/.local/share/vstack/history.db
 login() { # start again, like after a logout

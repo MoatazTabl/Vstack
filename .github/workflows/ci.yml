@@ -19,11 +19,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
-      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo build --locked --workspace
-      - run: cargo test --locked -p vstack-kde
+      # Ubuntu's Qt is too old for the KDE version. That is checked on Arch, below.
+      - run: cargo clippy --locked --workspace --exclude vstack-kde --all-targets -- -D warnings
+      - run: cargo build --locked --workspace --exclude vstack-kde
   arch:
     # Rolling release: also run by hand to see whether today's packages still work.
     runs-on: ubuntu-latest
@@ -46,7 +45,7 @@ jobs:
       image: archlinux:base-devel
       options: --cap-add SYS_NICE  # KWin does not start without it
     steps:
-      - run: pacman -Syu --noconfirm --needed git rust kwin kwrite ttf-dejavu wl-clipboard
+      - run: pacman -Syu --noconfirm --needed git rust kwin kwindowsystem kwrite layer-shell-qt qt6-declarative ttf-dejavu wl-clipboard
       - uses: actions/checkout@v4
       - name: Build, test and install the package
         run: |
@@ -59,5 +58,7 @@ jobs:
       - name: Try it in KDE on Wayland
         run: |
           pacman -Q kwin
+          runuser -u build -- cargo clippy --locked -p vstack-kde --all-targets -- -D warnings
           runuser -u build -- cargo build --locked -p vstack-kde --example press
           runuser -u build -- tests/kde/run.sh target/debug/examples/press
+          runuser -u build -- env SCREENS=2 tests/kde/run.sh target/debug/examples/press

@@ -1,0 +1,22 @@
+<RCC>
+  <qresource prefix="/">
+    <file>qmldir</file>
+    <file>Theme.qml</file>
+    <file>Popup.qml</file>
+    <file>ListPanel.qml</file>
+    <file>Clip.qml</file>
+    <file>Footer.qml</file>
+    <file>Actions.qml</file>
+    <file>Preview.qml</file>
+    <file>Glass.qml</file>
+    <file>Label.qml</file>
+    <file>Icon.qml</file>
+    <file>Pill.qml</file>
+    <file>honey.mjs</file>
+    <file alias="position.mjs">../extension/position.js</file>
+    <file>fonts/InterVariable.ttf</file>
+    <file>fonts/JetBrainsMono-Medium.ttf</file>
+    <file>fonts/NotoSansArabic-Regular.ttf</file>
+    <file>fonts/NotoSansArabic-Medium.ttf</file>
+  </qresource>
+</RCC>
