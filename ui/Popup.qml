@@ -112,6 +112,7 @@ Item {
         // Everything is ready for the next time.
         preview.reset();
         panel.acting = panel.held = false;
+        revealed = wanted = "";
         panel.clear();
         tell("reset", {
             restore: !interrupted
@@ -162,7 +163,38 @@ Item {
             tell("more");
     }
 
+    // The password or key that is shown, because the user wants that.
+    property string revealed
+    // The clip to edit once it is loaded.
+    property string wanted
+
+    // Change the text of the selected clip before it is pasted.
+    function edit(): void {
+        if (chosen || preview.editing || !current)
+            return;
+        const id = current.id;
+        const reply = tell("edit", {
+            id: id
+        });
+        wanted = reply?.loading ? id : "";
+        if (!reply)
+            return;
+        panel.acting = false;
+        showPreview(true);
+        if (!wanted)
+            preview.edit(id, reply.text);
+    }
+    function stopEditing(): void {
+        if (!preview.editing)
+            return;
+        preview.editing = false;
+        panel.takeKeys();
+        loadPreview();
+    }
+
     function showPreview(show: bool): void {
+        if (!show)
+            stopEditing();
         if (!placed || preview.open === show || !current)
             return;
         if (show && preview.progress === 0) {
@@ -179,12 +211,13 @@ Item {
             loadPreview();
     }
     function loadPreview(): void {
-        if (!preview.open || !current)
+        if (!preview.open || !current || preview.editing)
             return;
         const isNew = preview.shown?.id !== current.id;
         preview.copy = current;
         preview.shown = tell("preview", {
-            id: current.id
+            id: current.id,
+            show: revealed === current.id
         });
         if (isNew) {
             preview.lines = [];
@@ -200,11 +233,11 @@ Item {
         panel.acting = show;
     }
 
-    // Paste the selected clip: "rich", "plain", "special", "lines" or "text".
+    // Paste the selected clip: "rich", "plain", "special", "lines", "edited" or "text".
     function choose(how: string, more: var): void {
-        if (chosen || !current)
+        const id = how === "edited" ? preview.editedId : current?.id;
+        if (chosen || !id)
             return;
-        const id = current.id;
         chosen = true;
         blur();
         Ui.takeRepeats();
@@ -231,7 +264,12 @@ Item {
             });
     }
     function choosePreview(): void {
-        if (preview.open && preview.lines.length)
+        if (preview.editing) {
+            if (preview.edited.trim())
+                choose("edited", {
+                    text: preview.edited
+                });
+        } else if (preview.open && preview.lines.length)
             choose("lines", {
                 lines: [...preview.lines].sort((a, b) => a - b)
             });
@@ -253,6 +291,8 @@ Item {
             choose(action);
         } else if (action === "open") {
             openLink();
+        } else if (action === "edit") {
+            edit();
         } else {
             const id = current.id;
             panel.acting = false;
@@ -270,7 +310,11 @@ Item {
         tell(how);
     }
 
-    onCurrentChanged: loadPreview()
+    onCurrentChanged: {
+        if (wanted !== current?.id)
+            wanted = "";
+        loadPreview();
+    }
 
     // Messages from the Rust side
     Connections {
@@ -327,7 +371,8 @@ Item {
                 root.reveal();
                 root.askForMore();
                 if (panel.count === 0) {
-                    preview.open = false;
+                    if (!preview.editing)
+                        preview.open = false;
                     panel.acting = false;
                 }
             }
@@ -355,8 +400,11 @@ Item {
                 if (!root.open)
                     Ui.showDrop(Qt.point(message.copied[0], message.copied[1]));
             }
-            if (message.loaded && message.loaded === root.current?.id)
+            if (message.loaded && message.loaded === root.current?.id) {
                 root.loadPreview();
+                if (message.loaded === root.wanted)
+                    root.edit();
+            }
             if (message.offered) {
                 root.offered = true;
                 root.finish();
@@ -427,6 +475,7 @@ Item {
     Item {
         id: keys
 
+        readonly property int physicalE: 26
         readonly property int physicalO: 32
         readonly property int physicalP: 33
         readonly property int physicalZ: 52
@@ -448,6 +497,13 @@ Item {
         function handle(event: var): bool {
             const [shift, control] = [event.modifiers & Qt.ShiftModifier, event.modifiers & Qt.ControlModifier];
             const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
+            if (preview.editing) {
+                if (event.key === Qt.Key_Escape)
+                    root.stopEditing();
+                else if (enter && !shift && !event.isAutoRepeat)
+                    root.choosePreview();
+                return event.key === Qt.Key_Escape || enter && !shift;
+            }
             if (isPin(event)) {
                 // Holding it would pin and unpin.
                 if (event.isAutoRepeat)
@@ -464,6 +520,11 @@ Item {
                 if (!event.isAutoRepeat)
                     root.tell("undo");
                 return true; // otherwise it undoes typing
+            }
+            if (control && !shift && event.nativeScanCode === physicalE) {
+                if (!event.isAutoRepeat)
+                    root.edit();
+                return true;
             }
             if (control && !shift && event.nativeScanCode === physicalO) {
                 if (!event.isAutoRepeat)
@@ -632,6 +693,9 @@ Item {
             x: Math.round(edge + shift.x * Math.min(1, progress * 1.15))
             y: Math.round(panel.y + shift.y * Math.min(1, progress * 1.15))
 
+            keyTarget: keys
+
+            onCancelClicked: root.stopEditing()
             onCloseClicked: root.showPreview(false)
             onDoneChanged: root.blur()
             onDragged: (x, y) => {
@@ -639,8 +703,13 @@ Item {
                 const within = (value, low, high) => Math.max(low, Math.min(value, high));
                 shift = Qt.point(within(shift.x + x, 100 - width - edge, root.width - edge - 56), within(shift.y + y, -panel.y, root.height - panel.y - 52));
             }
+            onEditClicked: root.edit()
             onOpenClicked: root.openLink()
             onPasteClicked: root.choosePreview()
+            onShowClicked: {
+                root.revealed = root.current?.id ?? "";
+                root.loadPreview();
+            }
             onValueClicked: text => root.choose("text", {
                     text: text
                 })
@@ -666,6 +735,7 @@ Item {
             onBackClicked: root.act(false)
             onClearClicked: root.tell("clear")
             onClipClicked: (index, part) => {
+                root.stopEditing();
                 const same = index === selected;
                 if (part === "clip" && preview.open && !same)
                     return root.select(index); // the first click only shows it there

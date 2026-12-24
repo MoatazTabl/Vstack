@@ -186,7 +186,7 @@ Item {
         id: toggle
 
         property string name
-        readonly property bool on: root.chosen[name] ?? true
+        property bool on: root.chosen[name] ?? true
 
         function flip(): void {
             root.set(name, !on);
@@ -428,13 +428,32 @@ Item {
         Card {
             id: look
 
-            height: 124
+            height: 176
             y: note.y + note.height
 
             Column {
                 width: parent.width
                 y: 10
 
+                Switch {
+                    accent: Theme.code
+                    more: "And delete them after a minute, unless they are pinned"
+                    name: "secrets"
+                    on: Ui.settings.secrets ?? true
+                    path: "M7.500 5.500a2.750 2.750 0 1 1-5.500 0a2.750 2.750 0 0 1 5.500 0zM6.700 7.450 13.500 14.250M10.500 11.250 12.500 9.250"
+                    title: "Hide passwords and keys"
+
+                    function flip(): void {
+                        const hide = !on;
+                        Ui.settings = Object.assign({}, Ui.settings, {
+                            secrets: hide
+                        });
+                        Ui.call({
+                            do: "secrets",
+                            hide: hide
+                        });
+                    }
+                }
                 Switch {
                     accent: Theme.file
                     more: "In the popup and the preview"

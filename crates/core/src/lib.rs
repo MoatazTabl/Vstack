@@ -5,11 +5,13 @@ mod excerpt;
 mod large;
 mod layout;
 mod search;
+mod secret;
 mod store;
 
 pub use damage::{is_damage, set_aside};
 pub use rusqlite::Error;
-pub use store::{Added, Limits, Origin, Store};
+pub use secret::is_secret;
+pub use store::{Added, Limits, Origin, SECRET_SECONDS, Store};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

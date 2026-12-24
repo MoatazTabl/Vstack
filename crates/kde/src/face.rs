@@ -30,11 +30,26 @@ pub struct Around<'a> {
     pub icon: &'a str,
     pub used_at: i64,
     pub files: &'a Known,
+    /// Whether it looks like a password or key.
+    pub secret: bool,
 }
 
 /// In the list. `excerpt` is what to show instead of the start of the text, and `place` is the one in the
 /// paste order, or 0.
 pub fn face(item: &Item, kind: Kind, around: Around, excerpt: Option<&Excerpt>, place: usize) -> Value {
+    if around.secret {
+        return json!({
+            "id": item.id,
+            "title": "•".repeat(12),
+            "place": place,
+            "details": if item.pinned { "Pinned, password or key" } else { "Password or key, deleted soon" },
+            "icon": around.icon,
+            "kind": "text",
+            "secret": true,
+            "pinned": item.pinned,
+            "used": around.used_at,
+        });
+    }
     let (text, marks) = excerpt.map_or((&item.text, &[][..]), |(text, marks)| (text, marks));
     let (title, styled) = match kind {
         Kind::Files => {
@@ -122,6 +137,16 @@ fn file_icon(path: &str, known: &Known) -> String {
         Some(file) if file.size.is_none() => "folder".into(),
         _ => format!("mime:{}", files::split(path).0),
     }
+}
+
+/// In the window beside the list, instead of a password or key.
+pub fn covered(item: &Item, around: Around) -> Value {
+    json!({
+        "id": item.id,
+        "kind": "secret",
+        "title": "Password or key",
+        "details": details(item.pinned, around.app, around.used_at),
+    })
 }
 
 /// In the window beside the list. `partial` if there is more text than this, and it is on its way.
@@ -284,7 +309,7 @@ mod tests {
     }
 
     fn around<'a>(app: &'a str, files: &'a Known) -> Around<'a> {
-        Around { app, icon: "", used_at: 0, files }
+        Around { app, icon: "", used_at: 0, files, secret: false }
     }
 
     #[test]
