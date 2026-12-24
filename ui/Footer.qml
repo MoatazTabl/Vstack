@@ -176,7 +176,7 @@ Item {
         visible: footer.mode === "pause"
 
         Rectangle {
-            color: Theme.pink
+            color: Theme.file
             height: 18
             radius: 2.5
             width: 5

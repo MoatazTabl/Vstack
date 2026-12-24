@@ -2,16 +2,20 @@
 //! threads of their own, so the popup never waits for them.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
 use zbus::{Connection, Variant, fdo, proxy};
+use zbus::{Fd, OwnedFd};
 
+use crate::files::Known;
+use crate::large::{self, Files};
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
 use crate::{Mailbox, state};
 
@@ -47,7 +51,7 @@ pub enum Request {
 
 pub enum News {
     /// Something was copied, probably in this app.
-    Copied(Item, String),
+    Copied(Item, Files, String),
     /// Where items were copied from, and when they were last used. Sent before the items themselves.
     Origins(Vec<Origin>),
     /// The latest items, newest first. Sent at the start and after a clear, when older ones move up.
@@ -55,7 +59,11 @@ pub enum News {
     /// Matches for the search with this number, without formats.
     Found(u64, Vec<Found>),
     /// The item with this id, if it could be loaded.
-    Loaded(String, Option<Item>),
+    Loaded(String, Option<(Item, Files)>),
+    /// The first id now has the contents that the second one had. That one is gone.
+    Replaces(String, String),
+    /// What is at the paths of copied files.
+    Looked(Known),
     /// The history starts empty, because its file was damaged. That file is kept here.
     Damaged(String),
     /// An added item turned out to be pinned already.
@@ -79,6 +87,7 @@ pub enum News {
 pub struct Found {
     pub item: Item,
     pub marks: Vec<(u32, u32)>,
+    pub mimes: Vec<String>,
 }
 
 /// The id, the name of the app, and seconds since 1970.
@@ -87,6 +96,15 @@ pub type Origin = (String, String, i64);
 #[proxy(interface = "io.github.MoatazTabl.Vstack1")]
 trait History {
     fn add(&self, id: &str, text: &str, pinned: bool, formats: &[(String, Vec<u8>)]) -> zbus::Result<bool>;
+    fn add_large(
+        &self,
+        id: &str,
+        text: &str,
+        pinned: bool,
+        formats: &[(String, Vec<u8>)],
+        large: &[(&str, Fd<'_>)],
+    ) -> zbus::Result<(bool, String)>;
+    fn open_large(&self, id: &str) -> zbus::Result<Vec<(String, OwnedFd)>>;
     fn touch(&self, id: &str) -> zbus::Result<()>;
     fn remove(&self, id: &str) -> zbus::Result<()>;
     fn restore(&self, id: &str) -> zbus::Result<()>;
@@ -255,6 +273,35 @@ fn used(keys: &Keys) -> Vec<i32> {
     keys.iter().filter_map(|(keys,)| keys.first().copied()).filter(|&key| key != 0).collect()
 }
 
+/// An item with all its contents.
+async fn load(history: &HistoryProxy<'_>, id: &str) -> zbus::Result<Option<(Item, Files)>> {
+    let Some(item) = history.get(id).await?.pop() else { return Ok(None) };
+    let large = if item.large.is_empty() { Vec::new() } else { history.open_large(id).await? };
+    let files = large.into_iter().map(|(mime, file)| (mime, Arc::new(file_of(file))));
+    Ok(Some((item, files.collect())))
+}
+
+fn file_of(file: OwnedFd) -> File {
+    std::os::fd::OwnedFd::from(file).into()
+}
+
+/// The image of an item, from the daemon.
+pub fn image(id: &str) -> Option<File> {
+    static BUS: OnceLock<Connection> = OnceLock::new();
+    let opened = zbus::block_on(async {
+        let bus = match BUS.get() {
+            Some(bus) => bus,
+            None => {
+                let bus = Connection::session().await?;
+                BUS.get_or_init(|| bus)
+            }
+        };
+        HistoryProxy::builder(bus).destination(APP_ID).path(OBJECT_PATH).build().await?.open_large(id).await
+    });
+    let files = opened.inspect_err(|error| eprintln!("vstack-kde: an image can't be shown: {error}")).ok()?;
+    files.into_iter().find(|(mime, _)| large::is_image(mime)).map(|(_, file)| file_of(file))
+}
+
 async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mailbox) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let history = HistoryProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build().await?;
@@ -284,7 +331,7 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
                 }
             }
             Ok(Request::Get(id)) => {
-                let item = daemon.history.get(&id).await.ok().and_then(|items| items.into_iter().next());
+                let item = load(&daemon.history, &id).await.ok().flatten();
                 news.send(News::Loaded(id, item));
             }
             Ok(Request::Change(change)) => {
@@ -341,16 +388,18 @@ impl Daemon<'_> {
         while let Some((index, change)) = self.queue.next(Instant::now()) {
             sent = true;
             match apply(&self.history, change).await {
-                Ok(pinned) => {
+                Ok((pinned, before)) => {
                     self.stale |= change.is_clear(); // older pinned items move up
                     let change = change.clone();
                     self.queue.done(index);
-                    if let Change::Add(item) = change
-                        && pinned
-                        && !item.pinned
-                        && !self.queue.pins(&item.id)
-                    {
-                        self.news.send(News::Pinned(item.id));
+                    if let Change::Add(item, _) = change {
+                        large::forget(&item.id);
+                        if !before.is_empty() {
+                            self.news.send(News::Replaces(item.id.clone(), before));
+                        }
+                        if pinned && !item.pinned && !self.queue.pins(&item.id) {
+                            self.news.send(News::Pinned(item.id));
+                        }
                     }
                 }
                 Err(error) if is_refusal(&error) => {
@@ -399,17 +448,17 @@ impl Daemon<'_> {
             Ok(found) => found,
             Err(error) => return eprintln!("vstack-kde: only recent copies were searched: {error}"),
         };
-        let mut all_marks = HashMap::new();
-        let found = found.into_iter().map(|Match { id, preview, marks, pinned, .. }| {
-            all_marks.insert(id.clone(), marks);
-            Item { id, text: preview, pinned, formats: Vec::new() }
+        let mut rest = HashMap::new();
+        let found = found.into_iter().map(|Match { id, preview, marks, pinned, mimes }| {
+            rest.insert(id.clone(), (marks, mimes));
+            Item { id, text: preview, pinned, formats: Vec::new(), large: Vec::new() }
         });
         let found: Vec<Item> = found.collect();
         self.origins(&found).await;
         // Not the copies that only wait here.
         let found = self.queue.apply(found).into_iter().filter_map(|item| {
-            let marks = all_marks.remove(&item.id)?;
-            Some(Found { item, marks })
+            let (marks, mimes) = rest.remove(&item.id)?;
+            Some(Found { item, marks, mimes })
         });
         self.news.send(News::Found(number, found.collect()));
         let _ = self.check_damage().await;
@@ -451,10 +500,18 @@ fn is_refusal(error: &zbus::Error) -> bool {
     matches!(**error, fdo::Error::Failed(_) | fdo::Error::InvalidArgs(_))
 }
 
-/// Returns whether an added item is pinned: an identical older one may have been.
-async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<bool> {
+/// Returns whether an added item is pinned: an identical older one may have been. If that had large
+/// contents, its id comes second.
+async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<(bool, String)> {
     match change {
-        Change::Add(item) => return history.add(&item.id, &item.text, item.pinned, &item.formats).await,
+        Change::Add(item, files) if files.is_empty() => {
+            let pinned = history.add(&item.id, &item.text, item.pinned, &item.formats).await?;
+            return Ok((pinned, String::new()));
+        }
+        Change::Add(item, files) => {
+            let files: Vec<_> = files.iter().map(|(mime, file)| (mime.as_str(), Fd::from(&**file))).collect();
+            return history.add_large(&item.id, &item.text, item.pinned, &item.formats, &files).await;
+        }
         Change::Touch(id) => history.touch(id).await?,
         Change::App { id, app } => history.set_app(id, app).await?,
         Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,
@@ -463,7 +520,7 @@ async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<bool
         Change::Lasting(Lasting::Restore { id }) => history.restore(id).await?,
         Change::Lasting(Lasting::Unclear) => history.restore_cleared().await?,
     }
-    Ok(false)
+    Ok((false, String::new()))
 }
 
 #[cfg(test)]

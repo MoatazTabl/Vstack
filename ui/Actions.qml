@@ -7,13 +7,19 @@ Item {
     required property var copy
     property int current: 0
     readonly property color accent: Theme.solid(copy)
-    readonly property var names: ["special", "plain", "pin", "delete"]
-    readonly property var labels: [({
-                text: "Paste in capitals",
-                code: "Paste on one line",
-                link: "Paste without https",
-                color: "Paste as RGB"
-            })[copy?.kind] ?? "", "Paste as plain text", copy?.pinned ? "Unpin" : "Pin", "Delete"]
+    readonly property var names: copy?.kind === "image" ? ["pin", "delete"] : ["special", "plain", "pin", "delete"]
+    readonly property var labels: ({
+            special: ({
+                    text: "Paste in capitals",
+                    code: "Paste on one line",
+                    link: "Paste without https",
+                    color: "Paste as RGB",
+                    file: "Paste the name"
+                })[copy?.kind] ?? "",
+            plain: copy?.kind === "file" ? "Paste the path" : "Paste as plain text",
+            pin: copy?.pinned ? "Unpin" : "Pin",
+            "delete": "Delete"
+        })
 
     signal back
     signal picked(string name)
@@ -97,16 +103,17 @@ Item {
             }
         }
         Repeater {
-            model: 4
+            model: actions.names
 
             Item {
                 id: action
 
                 required property int index
+                required property string modelData
                 readonly property bool chosen: index === actions.current
                 readonly property color ink: chosen ? Theme.inkOn(actions.accent) : Theme.main
 
-                Accessible.name: actions.labels[index]
+                Accessible.name: actions.labels[modelData]
                 Accessible.role: Accessible.Button
                 height: 38
                 width: Theme.clipWidth
@@ -117,7 +124,7 @@ Item {
                     anchors.leftMargin: 14
                     color: action.ink
                     size: 13
-                    text: actions.labels[action.index]
+                    text: actions.labels[action.modelData]
                 }
                 Label {
                     anchors.fill: parent
@@ -125,13 +132,18 @@ Item {
                     color: action.chosen ? action.ink : Theme.hint
                     horizontalAlignment: Text.AlignRight
                     size: 11
-                    text: ["Enter", "Shift+Enter", "P", "Del"][action.index]
+                    text: ({
+                            special: "Enter",
+                            plain: "Shift+Enter",
+                            pin: "P",
+                            "delete": "Del"
+                        })[action.modelData]
                 }
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
 
-                    onClicked: actions.picked(actions.names[action.index])
+                    onClicked: actions.picked(action.modelData)
                     onPositionChanged: actions.current = action.index
                 }
             }

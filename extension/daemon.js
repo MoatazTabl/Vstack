@@ -40,13 +40,17 @@ function packItem({id, text, pinned, formats}) {
 }
 
 function unpackItem(variant) {
-    const [id, text, pinned, formats] = children(variant);
+    const [id, text, pinned, formats] = children(variant);  // the fifth is what `isLarge` looks at
     const item = makeItem(text.unpack(), new Map(children(formats).map(pair => {
         const [mime, bytes] = children(pair);
         return [mime.unpack(), bytes.get_data_as_bytes()];
     })));
     return Object.assign(item, {id: id.unpack(), pinned: pinned.unpack()});
 }
+
+// Images, and text over 64 KB. Only the KDE version can show and paste those so far.
+const isLarge = variant => variant.get_child_value(4).n_children() > 0;
+const isImage = mimes => mimes.some(mime => mime.startsWith('image/'));
 
 /** The full history, in another process. Nothing here blocks, and everything may fail. */
 export class Daemon {
@@ -97,7 +101,7 @@ export class Daemon {
     }
 
     async get(id) {
-        const [item] = children((await this._call('Get', [string(id)])).get_child_value(0));
+        const [item] = children((await this._call('Get', [string(id)])).get_child_value(0)).filter(item => !isLarge(item));
         return item ? unpackItem(item) : null;
     }
 
@@ -108,7 +112,7 @@ export class Daemon {
     async search(query) {
         await this._flush();
         const reply = await this._call('Search', [string(query), GLib.Variant.new_uint32(SEARCH_LIMIT)]);
-        const found = reply.recursiveUnpack()[0].map(([id, text, marks, pinned, mimes]) =>
+        const found = reply.recursiveUnpack()[0].filter(([, , , , mimes]) => !isImage(mimes)).map(([id, text, marks, pinned, mimes]) =>
             ({id, kind: 'text', text, marks, pinned, rich: isRich(mimes)}));
         const ids = new Set(found.map(({id}) => id));
         return this._queue.apply(found).filter(({id}) => ids.has(id));
@@ -135,11 +139,14 @@ export class Daemon {
     /** Everything that a method returns page by page, up to a limit. */
     async _list(method, limit) {
         const items = [];
+        let offset = 0;
         for (let page = null; page?.length !== 0 && items.length < limit;) {
-            const reply = await this._call(method, [GLib.Variant.new_uint32(items.length),
+            const reply = await this._call(method, [GLib.Variant.new_uint32(offset),
                 GLib.Variant.new_uint32(Math.min(limit - items.length, MAX_ITEMS))]);
-            page = children(reply.get_child_value(0)).map(unpackItem);
-            items.push(...page);
+            page = children(reply.get_child_value(0));
+            offset += page.length;
+            items.push(...page.filter(item => !isLarge(item)).map(unpackItem)
+                .filter(({formats}) => !isImage([...formats.keys()])));
         }
         return items;
     }

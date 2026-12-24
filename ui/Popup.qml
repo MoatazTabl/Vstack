@@ -110,7 +110,7 @@ Item {
         Ui.hide();
         // Everything is ready for the next time.
         preview.reset();
-        panel.acting = false;
+        panel.acting = panel.held = false;
         panel.clear();
         tell("reset", {
             restore: !interrupted
@@ -177,6 +177,7 @@ Item {
         });
         if (isNew) {
             preview.lines = [];
+            preview.zoomed = false;
             preview.scrollToStart();
         }
     }
@@ -400,7 +401,12 @@ Item {
         }
 
         Keys.onPressed: event => {
+            panel.held = event.isAutoRepeat;
             event.accepted = root.chosen || !root.open || handle(event);
+        }
+        Keys.onReleased: event => {
+            if (!event.isAutoRepeat)
+                panel.held = false;
         }
 
         // Returns whether the key is used up. The others are for the search box.
@@ -502,9 +508,9 @@ Item {
             return empty && event.text.length > 0 && !event.text.trim();
         }
         function handleAction(event: var, enter: bool, shift: int): bool {
-            const count = 4;
+            const count = panel.actions.length;
             if (enter)
-                root.pick(shift ? "plain" : ["special", "plain", "pin", "delete"][panel.action]);
+                root.pick(shift && panel.actions.includes("plain") ? "plain" : panel.actions[panel.action]);
             else if (event.nativeScanCode === physicalP && !event.isAutoRepeat)
                 root.pick("pin");
             else

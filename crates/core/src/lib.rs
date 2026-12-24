@@ -2,13 +2,14 @@
 
 mod damage;
 mod excerpt;
+mod large;
 mod layout;
 mod search;
 mod store;
 
 pub use damage::{is_damage, set_aside};
 pub use rusqlite::Error;
-pub use store::{Limits, Origin, Store};
+pub use store::{Added, Limits, Origin, Store};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -20,6 +21,8 @@ pub struct Item {
     pub text: String,
     pub pinned: bool,
     pub formats: Vec<(String, Vec<u8>)>,
+    /// The MIME type and size of what is too large for that. See [`Store::open_large`].
+    pub large: Vec<(String, u64)>,
 }
 
 /// A search result, without the copied bytes. Fetch those with [`Store::get`].

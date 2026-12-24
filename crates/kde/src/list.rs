@@ -7,6 +7,7 @@ use vstack_ipc::{Item, UNDO};
 
 use crate::bus::{Found, MAX_ITEMS, Origin};
 use crate::kind::{Kind, Tab};
+use crate::large::Files;
 use crate::queue::Change;
 
 /// Of each recent item. The daemon searches the rest.
@@ -87,12 +88,12 @@ impl List {
     }
 
     pub fn kind(&self, item: &Item) -> Kind {
-        self.kinds.get(&item.id).copied().unwrap_or_else(|| Kind::of(&item.text))
+        self.kinds.get(&item.id).copied().unwrap_or_else(|| Kind::of_item(item))
     }
 
     /// The whole text of an item is known now, not only a part.
     pub fn recognise(&mut self, item: &Item) {
-        self.kinds.insert(item.id.clone(), Kind::of(&item.text));
+        self.kinds.insert(item.id.clone(), Kind::of_item(item));
     }
 
     /// What to show of an item instead of its start.
@@ -142,6 +143,10 @@ impl List {
             .iter()
             .map(|found| (found.item.id.clone(), (found.item.text.clone(), found.marks.clone())))
             .collect();
+        for Found { item, mimes, .. } in &found {
+            let kind = || Kind::of_formats(mimes.iter(), &item.text);
+            self.kinds.entry(item.id.clone()).or_insert_with(kind);
+        }
         self.found = found.into_iter().map(|found| found.item).collect();
         self.filter();
     }
@@ -149,7 +154,7 @@ impl List {
     /// Items from the daemon. They are older than what is here.
     pub fn load(&mut self, items: Vec<Item>) {
         for item in items {
-            let known = |old: &Item| old.id == item.id || old.formats == item.formats;
+            let known = |old: &Item| old.id == item.id || same(old, &item);
             if (self.items.len() < MAX_ITEMS || item.pinned)
                 && !self.removed.contains(&item.id)
                 && !self.items.iter().any(known)
@@ -160,13 +165,29 @@ impl List {
         self.filter();
     }
 
-    pub fn add(&mut self, mut item: Item) -> Change {
-        if let Some(old) = self.items.iter().position(|old| old.formats == item.formats) {
+    pub fn add(&mut self, mut item: Item, files: Files) -> Change {
+        if let Some(old) = self.items.iter().position(|old| same(old, &item)) {
             item = self.items.remove(old);
         }
-        let change = Change::Add(item.clone());
+        let change = Change::Add(item.clone(), files);
         self.put_first(item);
         change
+    }
+
+    /// The daemon found the contents of an item under another id, which is gone now.
+    pub fn replace(&mut self, id: &str, before: &str) {
+        let pinned = self.items.iter().any(|item| item.id == before && item.pinned);
+        self.items.retain(|item| item.id != before);
+        if pinned {
+            self.set_pinned(id, true);
+        }
+        self.filter();
+    }
+
+    /// Of all copied files.
+    pub fn paths(&self) -> Vec<String> {
+        let files = self.items.iter().chain(&self.found).filter(|item| self.kind(item) == Kind::Files);
+        files.flat_map(|item| item.text.lines().map(String::from)).collect()
     }
 
     /// Move an item to the top. It may come from the full history.
@@ -244,11 +265,17 @@ impl List {
         Change::CLEAR
     }
 
-    /// Everything again, oldest first, for a new and empty history file.
-    pub fn refill(&self) -> Vec<Change> {
+    /// Everything again, oldest first, for a new and empty history file. Except for large contents: those
+    /// were with the old one.
+    pub fn refill(&mut self) -> Vec<Change> {
+        self.items.retain(|item| item.large.is_empty());
+        self.filter();
         let changes = self.items.iter().rev().flat_map(|item| {
             let (id, app) = (item.id.clone(), self.origin(&item.id).0.to_string());
-            [Some(Change::Add(item.clone())), (!app.is_empty()).then_some(Change::App { id, app })]
+            [
+                Some(Change::Add(item.clone(), Files::new())),
+                (!app.is_empty()).then_some(Change::App { id, app }),
+            ]
         });
         changes.flatten().collect()
     }
@@ -286,7 +313,7 @@ impl List {
         let rows = recent.into_iter().map(Row::Recent).chain(more);
         for item in self.items.iter().chain(&self.found) {
             if !self.kinds.contains_key(&item.id) {
-                self.kinds.insert(item.id.clone(), Kind::of(&item.text));
+                self.kinds.insert(item.id.clone(), Kind::of_item(item));
             }
         }
         // Those of items that are gone.
@@ -307,17 +334,32 @@ impl List {
     }
 }
 
+/// Whether two items have the same contents. Only the daemon can tell that of large ones.
+fn same(one: &Item, other: &Item) -> bool {
+    one.formats == other.formats && one.large.is_empty() && other.large.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::Lasting;
 
     fn item(id: &str, text: &str) -> Item {
-        Item { id: id.into(), text: text.into(), pinned: false, formats: vec![("t".into(), text.into())] }
+        Item {
+            id: id.into(),
+            text: text.into(),
+            pinned: false,
+            formats: vec![("t".into(), text.into())],
+            large: Vec::new(),
+        }
     }
 
     fn match_of(id: &str, text: &str) -> Found {
-        Found { item: Item { formats: Vec::new(), ..item(id, text) }, marks: vec![(0, 4)] }
+        Found {
+            item: Item { formats: Vec::new(), ..item(id, text) },
+            marks: vec![(0, 4)],
+            mimes: vec!["t".into()],
+        }
     }
 
     fn shown(list: &List) -> String {
@@ -327,10 +369,10 @@ mod tests {
     #[test]
     fn new_copies_and_used_ones_go_to_the_top() {
         let mut list = List::default();
-        list.add(item("a", "one"));
+        list.add(item("a", "one"), Files::new());
         list.load(vec![item("old", "one"), item("b", "two"), item("c", "three")]);
         assert_eq!(shown(&list), "a b c", "a copy made before the history arrived stays first, and once");
-        let Change::Add(sent) = list.add(item("x", "three")) else { panic!() };
+        let Change::Add(sent, _) = list.add(item("x", "three"), Files::new()) else { panic!() };
         assert_eq!((sent.id.as_str(), shown(&list).as_str()), ("c", "c a b"));
         list.touch(item("b", "two"));
         assert_eq!(shown(&list), "b c a");
@@ -341,7 +383,7 @@ mod tests {
         let mut list = List::default();
         list.load((0..MAX_ITEMS).map(|n| item(&n.to_string(), &n.to_string())).collect());
         list.toggle_pin(MAX_ITEMS - 1);
-        list.add(item("new", "new"));
+        list.add(item("new", "new"), Files::new());
         assert_eq!(list.len(), MAX_ITEMS);
         assert!(list.position("199").is_some() && list.position("198").is_none());
         let pinned = |id: &str| Item { pinned: true, ..item(id, id) };
@@ -349,7 +391,7 @@ mod tests {
         assert_eq!(list.len(), MAX_ITEMS + 2, "older pinned ones are listed too");
         assert!(list.position("late").is_none());
         for n in 0..2 * MAX_ITEMS {
-            list.add(pinned(&format!("p{n}")));
+            list.add(pinned(&format!("p{n}")), Files::new());
         }
         assert_eq!(list.len(), 2 * MAX_ITEMS + 3, "no pinned one is dropped");
     }
@@ -388,9 +430,36 @@ mod tests {
     }
 
     #[test]
+    fn images_and_files_have_tabs_of_their_own() {
+        let image = |id: &str| Item {
+            large: vec![("image/png".into(), 5)],
+            formats: Vec::new(),
+            ..item(id, "Image")
+        };
+        let mut list = List::default();
+        let files = vec![("text/uri-list".into(), b"file:///tmp/a".to_vec())];
+        list.load(vec![item("a", "text"), Item { formats: files, ..item("b", "/tmp/a") }, image("c")]);
+        list.toggle_pin(2);
+        list.add(image("new"), Files::new());
+        list.found(vec![Found { mimes: vec!["image/png".into()], ..match_of("old", "Image") }]);
+        assert_eq!((shown(&list), list.paths()), ("new a b c".into(), vec!["/tmp/a".to_string()]));
+        list.replace("new", "c");
+        assert_eq!(shown(&list), "new a b");
+        assert!(list.get(0).unwrap().pinned);
+        list.search("ima".into());
+        list.found(vec![Found { mimes: vec!["image/png".into()], ..match_of("old", "Image") }]);
+        list.show_tab(Tab::Images);
+        assert_eq!(shown(&list), "new old");
+        list.search(String::new());
+        list.show_tab(Tab::Files);
+        assert_eq!(shown(&list), "b");
+        assert_eq!(list.refill().len(), 2);
+    }
+
+    #[test]
     fn remembers_the_app_of_a_copy() {
         let mut list = List::default();
-        list.add(item("a", "one"));
+        list.add(item("a", "one"), Files::new());
         assert!(matches!(list.copied_from("Kate".into()), Some(Change::App { id, .. }) if id == "a"));
         list.learn(vec![("a".into(), "Old".into(), 5), ("b".into(), "Firefox".into(), 7)]);
         assert_eq!(list.origin("a").0, "Kate");
@@ -431,7 +500,7 @@ mod tests {
         list.toggle_pin(1);
         list.remove(1);
         list.remove(1);
-        list.add(item("new", "new"));
+        list.add(item("new", "new"), Files::new());
         assert_eq!(shown(&list), "new a d");
         assert_eq!(list.undoable().unwrap().0, 1);
         assert!(matches!(list.undo(), Some(Change::Lasting(Lasting::Restore { id })) if id == "c"));

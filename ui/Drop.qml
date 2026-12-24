@@ -66,31 +66,9 @@ Item {
                     y: 1 - tip.length
                 }
             }
-            ShapePath {
-                id: tick
-
-                // How much of it is drawn.
-                property real shown: 0
-
-                capStyle: ShapePath.RoundCap
-                dashPattern: [7 * shown, 20]
-                fillColor: "transparent"
-                joinStyle: ShapePath.RoundJoin
-                startX: 7.4
-                startY: 12.4
-                strokeColor: shown > 0.02 ? Theme.dark : "transparent"
-                strokeStyle: ShapePath.DashLine
-                strokeWidth: 2
-
-                PathLine {
-                    x: 10.7
-                    y: 15.6
-                }
-                PathLine {
-                    x: 16.6
-                    y: 9
-                }
-            }
+        }
+        Tick {
+            id: tick
         }
     }
 

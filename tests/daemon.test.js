@@ -64,6 +64,14 @@ const [match] = await daemon.search('zebra');
 check(match.text === '…the zebra مرحبا' && match.marks.join() === '5,10', `${match.text} ${match.marks}`);
 check((await daemon.search('lvpfh'))[0]?.id === far.id, 'the wrong layout');
 
+// GNOME can't show images yet, but the KDE version may have saved some to the same history.
+const image = makeItem('Image 2 × 3', new Map([['image/png', new GLib.Bytes(new Uint8Array([1, 2, 3]))]]));
+push(image);
+check((await daemon.search('image')).length === 0 && !(await daemon._list('Recent', 200)).some(({id}) => id === image.id),
+    'images are left out');
+check((await daemon._list('Recent', 200)).some(({id}) => id === far.id), 'but not what is older than them');
+daemon.push({type: 'remove', id: image.id});
+
 // Undo, also of a removal that the daemon had no time to hear about before.
 recent = null;
 daemon.push({type: 'remove', id: far.id});

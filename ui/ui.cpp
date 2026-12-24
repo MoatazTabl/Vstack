@@ -6,9 +6,14 @@
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QFile>
+#include <QFileInfo>
 #include <QIcon>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMimeDatabase>
+#include <QPainterPath>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
 #include <QQuickItem>
@@ -24,6 +29,7 @@ extern "C" {
 char *vstack_call(const char *request);
 void vstack_free(char *text);
 void vstack_wake();
+int vstack_picture(const char *id);
 }
 
 /// The clips of the list. Only what changed is touched, so the rest can move to its new place.
@@ -271,8 +277,8 @@ public:
     Q_INVOKABLE void showNext(const QVariant &next) {
         const QVariantMap shown = next.toMap();
         if (shown.isEmpty()) {
-            if (m_next)
-                m_next->hide();
+            if (nextVisible())
+                QMetaObject::invokeMethod(m_next->rootObject(), "hide");
             return;
         }
         if (!m_next) {
@@ -280,12 +286,23 @@ public:
             m_next->setColor(Qt::transparent);
             m_next->setSource(QUrl(QStringLiteral("qrc:/Next.qml")));
         }
-        m_next->rootObject()->setProperty("next", shown);
-        if (m_next->isVisible())
+        // The window is larger than the pill, for the drop. Clicks beside the pill go to what is below.
+        const bool done = shown.contains(QStringLiteral("done"));
+        m_next->setMask(done ? QRect(0, 0, 1, 1) : QRect(20, 8, 300, 50));
+        QMetaObject::invokeMethod(m_next->rootObject(), "show", Q_ARG(QVariant, shown));
+        if (nextVisible())
             return;
         QScreen *screen = m_view->screen(); // where it was started
-        placeOnScreen(m_next, screen, QPoint((screen->size().width() - m_next->width()) / 2, 16));
+        placeOnScreen(m_next, screen, QPoint((screen->size().width() - m_next->width()) / 2, 8));
         m_next->show();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack-kde: pill shown");
+    }
+    Q_INVOKABLE bool nextVisible() const { return m_next && m_next->isVisible(); }
+    Q_INVOKABLE void hideNext() {
+        m_next->hide();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack-kde: pill hidden");
     }
 
     /// Whether no key is down. Keys that are would reach the app that is pasted into.
@@ -398,13 +415,76 @@ public:
     }
 };
 
-/// The icons of apps, by name or by path.
+/// Copied images, and files that are images. The name is "thumb/", "fit/" or "full/", and then "clip/" with
+/// the id of the clip, or "file/" with a path. Qt asks on a thread of its own.
+class Pictures : public QQuickImageProvider {
+public:
+    Pictures() : QQuickImageProvider(Image, ForceAsynchronousImageLoading) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &wanted) override {
+        const QString name = QUrl::fromPercentEncoding(id.toUtf8());
+        const QString how = name.section(u'/', 0, 0), where = name.section(u'/', 1, 1), what = name.section(u'/', 2);
+        QFile file;
+        if (where == u"clip") {
+            const int opened = vstack_picture(what.toUtf8().constData());
+            if (opened < 0 || !file.open(opened, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))
+                return {};
+        } else {
+            file.setFileName(what);
+            if (!QFileInfo(what).isFile() || !file.open(QIODevice::ReadOnly))
+                return {};
+        }
+        QImageReader reader(&file);
+        reader.setDecideFormatFromContent(true);
+        reader.setAutoTransform(true);
+        QSize full = reader.size();
+        const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
+        if (turned)
+            full.transpose(); // the way it is shown
+        const bool isThumb = how == u"thumb";
+        QSize target = full;
+        if (isThumb && wanted.isValid())
+            target = full.scaled(wanted, Qt::KeepAspectRatioByExpanding);
+        else if (const QSize most = how == u"full" || !wanted.isValid() ? QSize(4096, 4096) : wanted;
+                 full.width() > most.width() || full.height() > most.height())
+            target = full.scaled(most, Qt::KeepAspectRatio);
+        if (full.isValid() && target != full)
+            reader.setScaledSize((turned ? target.transposed() : target).expandedTo(QSize(1, 1)));
+        QImage image = reader.read();
+        if (isThumb && !image.isNull())
+            image = rounded(image, wanted.isValid() ? wanted : image.size());
+        if (size)
+            *size = image.size();
+        return image;
+    }
+
+private:
+    /// The middle of it, with round corners.
+    static QImage rounded(const QImage &image, const QSize &size) {
+        QImage thumb(size, QImage::Format_ARGB32_Premultiplied);
+        thumb.fill(Qt::transparent);
+        QPainter painter(&thumb);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath path;
+        const qreal radius = size.width() * 9 / 28.0;
+        path.addRoundedRect(QRectF({}, size), radius, radius);
+        QBrush brush(image);
+        brush.setTransform(QTransform::fromTranslate((size.width() - image.width()) / 2, (size.height() - image.height()) / 2));
+        painter.fillPath(path, brush);
+        return thumb;
+    }
+};
+
+/// The icons of apps, by name or by path, and of files by "mime:" and their name.
 class AppIcons : public QQuickImageProvider {
 public:
     AppIcons() : QQuickImageProvider(Pixmap) {}
     QPixmap requestPixmap(const QString &id, QSize *size, const QSize &wanted) override {
         const QString name = QUrl::fromPercentEncoding(id.toUtf8());
-        const QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        if (name.startsWith(u"mime:")) {
+            const QMimeType type = QMimeDatabase().mimeTypeForFile(name.sliced(5), QMimeDatabase::MatchExtension);
+            icon = QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName()));
+        }
         QPixmap picture = icon.pixmap(wanted.isValid() ? wanted : QSize(32, 32), 1.0);
         if (picture.isNull()) { // nothing, or Qt would complain
             picture = QPixmap(1, 1);
@@ -441,6 +521,7 @@ bool ui_init(const uchar *resources) {
     qmlRegisterSingletonInstance("Vstack", 1, 0, "Ui", s_ui);
     view->engine()->addImageProvider(QStringLiteral("vstack"), new Shadow);
     view->engine()->addImageProvider(QStringLiteral("app"), new AppIcons);
+    view->engine()->addImageProvider(QStringLiteral("picture"), new Pictures);
     view->setColor(Qt::transparent);
     view->setResizeMode(QQuickView::SizeRootObjectToView);
     view->setPersistentGraphics(true);

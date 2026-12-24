@@ -19,12 +19,21 @@ Glass {
     property int selected: 0
     property int first: 0
     property bool acting: false
+    // A key is held. The list jumps then: an animation that starts again each time falls behind.
+    property bool held: false
     property alias action: actions.current
+    readonly property alias actions: actions.names
     readonly property alias query: input.text
     readonly property int count: Ui.rows.count
     readonly property var current: Ui.rows.revision >= 0 && selected < count ? Ui.rows.get(selected) : null
-    readonly property int fullHeight: acting ? 254 : info.empty ? (undoable ? 370 : 340) : Theme.clipsY + Math.max(1, Math.min(count, Theme.visibleClips)) * Theme.pitch + Theme.footerHeight
-    readonly property var tabs: ["All", "Text", "Code", "Links", "Pinned"]
+    readonly property int fullHeight: acting ? 102 + 38 * actions.names.length : info.empty ? (undoable ? 370 : 340) : Theme.clipsY + Math.max(1, Math.min(count, Theme.visibleClips)) * Theme.pitch + Theme.footerHeight
+    readonly property var tabs: ["All", "Text", "Code", "Links", "Images", "Files", "Pinned"]
+    readonly property var tabColors: ["#ffffff", "#ffffff", Theme.code, Theme.link, Theme.image, Theme.file, "#ffffff"]
+    readonly property var tabWidths: [32, 38, 42, 44, 56, 44, 56]
+
+    function tabX(tab: int): int {
+        return tabWidths.slice(0, tab).reduce((sum, width) => sum + width, 8);
+    }
 
     signal searched(string text)
     signal tabPicked(int tab)
@@ -124,7 +133,8 @@ Glass {
             selectedTextColor: Theme.dark
             selectionColor: Theme.link
             verticalAlignment: TextInput.AlignVCenter
-            width: Theme.panelWidth - 58
+            // The buttons make room for what is typed.
+            width: Theme.panelWidth - (input.text ? 58 : 142)
             x: 42
             y: 3
 
@@ -153,11 +163,11 @@ Glass {
 
         // Tabs
         Rectangle {
-            color: ["#ffffff", "#ffffff", Theme.code, Theme.link, "#ffffff"][panel.info.tab]
+            color: panel.tabColors[panel.info.tab]
             height: 26
             radius: 13
-            width: 44
-            x: 8 + 44 * panel.info.tab
+            width: panel.tabWidths[panel.info.tab]
+            x: panel.tabX(panel.info.tab)
             y: 46
 
             Behavior on color {
@@ -168,6 +178,14 @@ Glass {
                 }
             }
             Behavior on x {
+                enabled: panel.live
+
+                NumberAnimation {
+                    duration: Theme.time(240)
+                    easing.bezierCurve: Theme.highlightCurve
+                }
+            }
+            Behavior on width {
                 enabled: panel.live
 
                 NumberAnimation {
@@ -186,11 +204,11 @@ Glass {
                 Accessible.role: Accessible.PageTab
                 backHover: "transparent"
                 height: 26
-                ink: panel.info.tab === index ? Theme.dark : ["#ffffff", "#ffffff", Theme.code, Theme.link, "#ffffff"][index]
+                ink: panel.info.tab === index ? Theme.dark : panel.tabColors[index]
                 size: 11
                 text: modelData
-                width: 44
-                x: 8 + 44 * index
+                width: panel.tabWidths[index]
+                x: panel.tabX(index)
                 y: 46
 
                 onClicked: panel.tabPicked(index)
@@ -200,10 +218,10 @@ Glass {
             Accessible.name: "Pause for 10 minutes"
             backHover: Theme.quiet
             height: 26
-            visible: panel.pause < 0
+            visible: panel.pause < 0 && !input.text
             width: 26
-            x: 229
-            y: 46
+            x: 230
+            y: 10
 
             onClicked: panel.pauseClicked()
 
@@ -220,10 +238,10 @@ Glass {
             ink: Theme.second
             size: 11
             text: "Clear all"
-            visible: panel.info.clearable
+            visible: panel.info.clearable && !input.text
             width: 62
-            x: 257
-            y: 46
+            x: 258
+            y: 10
 
             onClicked: panel.clearClicked()
         }
@@ -240,12 +258,13 @@ Glass {
             x: 8
             y: Theme.clipsY
 
+            // Moves just like the highlight, so that stays on its clip.
             Behavior on scroll {
-                enabled: panel.live
+                enabled: panel.live && !panel.held
 
                 NumberAnimation {
-                    duration: Theme.time(320)
-                    easing.bezierCurve: Theme.clipCurve
+                    duration: Theme.time(240)
+                    easing.bezierCurve: Theme.highlightCurve
                 }
             }
 
@@ -257,19 +276,20 @@ Glass {
                 radius: 12
                 visible: panel.count > 0
                 width: Theme.clipWidth
-                y: place - clips.scroll
+                // Never outside the list, not even on a long way.
+                y: Math.max(0, Math.min(place - clips.scroll, clips.height - height))
 
                 property real place: panel.selected * Theme.pitch
 
                 Behavior on color {
-                    enabled: panel.live && highlight.visible
+                    enabled: panel.live && highlight.visible && !panel.held
 
                     ColorAnimation {
                         duration: Theme.time(200)
                     }
                 }
                 Behavior on place {
-                    enabled: panel.live && highlight.visible
+                    enabled: panel.live && highlight.visible && !panel.held
 
                     NumberAnimation {
                         duration: Theme.time(240)
@@ -398,7 +418,7 @@ Glass {
             visible: panel.info.empty
 
             Repeater {
-                model: [[Theme.code, 0.2], [Theme.link, 0.16], [Theme.text, 0.09], [Theme.pink, 0.07]]
+                model: [[Theme.code, 0.2], [Theme.link, 0.16], [Theme.text, 0.09], [Theme.file, 0.07]]
 
                 Rectangle {
                     required property int index
@@ -425,7 +445,7 @@ Glass {
                 lineHeight: 20
                 lineHeightMode: Text.FixedHeight
                 size: 13
-                text: "Copy some text or a link and it will appear here."
+                text: "Copy some text, an image or a file and it will appear here."
                 width: 270
                 wrapMode: Text.Wrap
                 x: 20
