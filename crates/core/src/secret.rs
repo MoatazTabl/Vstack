@@ -65,10 +65,25 @@ const PASSWORD_SIGNS: &str = "!@#$%^&*+?~|";
 /// Of code.
 const OPERATORS: [&str; 9] = ["&&", "||", "->", "=>", "==", "!=", "+=", "::", "/"];
 
-/// Whether copies from this app are passwords. It may be several ids of the same app.
+/// The ids of their extensions for Chromium and browsers made from it, from the pages where they are offered.
+const PASSWORD_EXTENSIONS: [&str; 10] = [
+    "nngceckbapebfimnlniiiahkandclblb", // Bitwarden
+    "jbkfoedolllekgbhcbcoahefnbanhhlh", // Bitwarden, for Edge
+    "aeblfdkhhhdcdjpifhhbdiojplfjncoa", // 1Password
+    "ghmbeldphafepmbegfdlkpapadhbakde", // Proton Pass
+    "hdokiejnpimakedhajhdlcegeplioahd", // LastPass
+    "fdjamakpfbbddfjaooikfcpapjohcfmg", // Dashlane
+    "eiaeiblijfjekdanodkjadfinkhbfgcd", // NordPass
+    "bfogiafebfohielmmehodmfbbebbbpei", // Keeper
+    "pnlccmojcmeohlpggmfnbbiapkmbliob", // RoboForm
+    "kmcfomidfpdkfieipokbalgegidffkal", // Enpass
+];
+
+/// Whether copies from this app are passwords. It may be several ids of the same app, and the address of a
+/// browser extension.
 pub fn is_password_app(id: &str) -> bool {
     let id: String = id.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase();
-    PASSWORD_APPS.iter().any(|app| id.contains(app))
+    PASSWORD_APPS.iter().chain(&PASSWORD_EXTENSIONS).any(|app| id.contains(app))
 }
 
 /// Whether this is certainly a key: it has the form that a service or program gives only to those.
@@ -191,11 +206,11 @@ mod tests {
             "me.proton.Pass proton-pass",
             "org.gnome.World.Secrets",
             "org.kde.kwalletmanager",
+            "chromium chrome-extension://nngceckbapebfimnlniiiahkandclblb",
         ] {
             assert!(is_password_app(id), "{id}");
         }
-        for id in ["", "org.kde.kwrite", "firefox", "org.gnome.Nautilus", "io.github.vstack.TestApp", "code"]
-        {
+        for id in ["", "org.kde.kwrite", "firefox", "org.gnome.Nautilus", "code", "chrome-extension://abcd"] {
             assert!(!is_password_app(id), "{id}");
         }
     }

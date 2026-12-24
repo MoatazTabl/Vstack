@@ -116,10 +116,10 @@ Search looks for each word you type, also inside longer words, in the full histo
 
 - The history is in `~/.local/share/vstack/history.db`. Only your user can read it, but it is **not encrypted**.
 - Passwords are skipped if the app marks them (`x-kde-passwordManagerHint`).
-- Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`), keys in a form that only keys have, such as those of GitHub, and whatever you call a password.
+- Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`) or from its extension in Chromium, Chrome and similar browsers, keys in a form that only keys have, such as those of GitHub, and whatever you call a password.
 - Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess.
 - **You decide:** "It's a password" and "Not a password" are in the actions (Tab) on KDE, and in the editor (Ctrl+E) on GNOME. "Not a password" stays, also if you copy the same thing again.
-- **What Vstack can't know:** a simple password, such as `sunshine`, that you copy from a browser, its password extension or a note, unless the browser marks it. Say that it's a password, or pause Vstack first.
+- **What Vstack can't know:** a simple password, such as `sunshine`, that you copy from a note, from an extension in Firefox, or from a password field after making it visible. Say that it's a password, or pause Vstack first. While a password field shows dots, browsers copy nothing from it, and the password managers built into Chromium and Firefox mark what they copy.
 - To turn all this off, use the settings on KDE, or `gnome-extensions prefs vstack@moataztabl.github.io` on GNOME.
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.

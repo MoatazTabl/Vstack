@@ -717,6 +717,24 @@ export default class E2E extends Extension {
             check(history.items.some(i => i.text === `hunter2 ${hint}`) === saved, `password marker "${hint}"`);
             check(read_[0] === 'x-kde-passwordManagerHint' && (saved || read_.length === 1), 'a secret itself is never read');
         }
+        // What Chromium offers for a copy from Bitwarden's extension, and from its web page
+        for (const [text_, address, secret] of [
+            ['moonlight', 'chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html', true],
+            ['daylight', 'https://example.com/nngceckbapebfimnlniiiahkandclblb', false],
+        ]) {
+            vstack._clipboard._selection = {
+                get_mimetypes: () => ['text/plain;charset=utf-8', 'chromium/x-source-url'],
+                transfer_async: async (_type, mime, size, stream) => {
+                    const bytes = new TextEncoder().encode(mime.startsWith('chromium') ? address : text_);
+                    stream.write_all(size < 0 ? bytes : bytes.slice(0, size), null);
+                },
+            };
+            await vstack._clipboard._capture();
+            await sleep(500);
+            check(history.items[0].text === text_ && history.secrets.has(history.items[0].id) === secret, `${text_}: a password is ${secret}`);
+            history.remove(history.items[0]);
+        }
+        await until(() => history.secrets.size === 0, 'they are gone');
         vstack._clipboard._selection = selection;
         check(vstack._clipboard._focus.includes('io.github.vstack.TestApp'), `the app of a copy: ${vstack._clipboard._focus}`);
         check(history.secrets.size === 0, 'nothing is a password so far');
