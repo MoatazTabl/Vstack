@@ -14,8 +14,8 @@ Item {
     property real progress: 0
     // Whether it opens to the left of the list.
     property bool mirrored: false
-    // The visible clip that it comes out of.
-    property int row: 0
+    // Where the clip that it comes out of is, from the first visible one.
+    property real clipY: 0
     // What to show: see `preview` in main.rs.
     property var shown: null
     property var copy: null
@@ -30,6 +30,7 @@ Item {
     readonly property real settled: Math.max(0, (progress - 0.86) / 0.14)
 
     signal closeClicked
+    signal openClicked
     signal pasteClicked
     signal valueClicked(string text)
     signal dragged(real x, real y)
@@ -96,7 +97,7 @@ Item {
             id: drop
 
             // The body, and up to three smaller shapes.
-            readonly property var parts: preview.visible && !preview.done ? Honey.honey(preview.progress, 20 + Theme.clipsY + Theme.clipHeight / 2 + preview.row * Theme.pitch, Theme.previewWidth, Theme.panelHeight, Theme.radius).split("M").slice(1) : []
+            readonly property var parts: preview.visible && !preview.done ? Honey.honey(preview.progress, 20 + Theme.clipsY + Theme.clipHeight / 2 + preview.clipY, Theme.previewWidth, Theme.panelHeight, Theme.radius).split("M").slice(1) : []
 
             anchors.fill: parent
             layer.enabled: cut.visible
@@ -497,11 +498,25 @@ Item {
                 size: 13
                 text: ["Paste", "Paste 1 line"][preview.lines.length] ?? `Paste ${preview.lines.length} lines`
                 weight: 600
-                width: preview.lines.length || zoom.visible ? 236 : box.width
+                width: preview.lines.length || zoom.visible || link.visible ? 236 : box.width
                 x: 10
                 y: Theme.panelHeight - 48
 
                 onClicked: preview.pasteClicked()
+            }
+            Pill {
+                id: link
+
+                back: Theme.quiet
+                height: 38
+                size: 13
+                text: "Open"
+                visible: box.kind === "link"
+                width: 98
+                x: 252
+                y: Theme.panelHeight - 48
+
+                onClicked: preview.openClicked()
             }
             Pill {
                 id: zoom

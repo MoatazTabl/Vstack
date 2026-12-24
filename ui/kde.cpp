@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <KWaylandExtras>
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
 #include <QIcon>
@@ -63,6 +64,10 @@ void placeOnScreen(QWindow *window, QScreen *screen, QPoint place) {
     layer->setScope(QStringLiteral("vstack"));
     takeKeys(window, false);
     moveToScreen(window, screen);
+}
+
+void askToken(QWindow *window, std::function<void(QString)> answer) {
+    KWaylandExtras::xdgActivationToken(window, {}).then(window, std::move(answer));
 }
 
 bool canBlur() { return KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind); }

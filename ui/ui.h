@@ -3,6 +3,7 @@
 #include <QRegion>
 #include <QScreen>
 #include <QWindow>
+#include <functional>
 
 /// Before Qt starts.
 void prepareSystem();
@@ -16,6 +17,8 @@ void takeKeys(QWindow *window, bool keys);
 void moveToScreen(QWindow *window, QScreen *screen);
 /// Put a small window at this place of a screen, above everything else. It never gets the keys.
 void placeOnScreen(QWindow *window, QScreen *screen, QPoint place);
+/// Ask for a token that lets another program come to the front, while this window has the keys.
+void askToken(QWindow *window, std::function<void(QString)> answer);
 bool canBlur();
 /// Blur what is behind this part of the window.
 void blurBehind(QWindow *window, const QRegion &region);

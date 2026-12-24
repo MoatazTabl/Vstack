@@ -12,10 +12,15 @@ pub fn file(name: &str) -> Option<PathBuf> {
     Some(state.join("vstack").join(name))
 }
 
+/// The folder with the settings of all programs.
+pub fn config() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
+    config.or_else(|| Some(std::env::home_dir()?.join(".config")))
+}
+
 /// Whether the user turned animations off in System Settings.
 pub fn is_calm() -> bool {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(Into::into);
-    let Some(folder) = config.or_else(|| Some(std::env::home_dir()?.join(".config"))) else { return false };
+    let Some(folder) = config() else { return false };
     let settings = fs::read_to_string(folder.join("kdeglobals")).unwrap_or_default();
     let factor = settings.lines().find_map(|line| line.strip_prefix("AnimationDurationFactor="));
     factor.and_then(|factor| factor.trim().parse::<f32>().ok()) == Some(0.0)

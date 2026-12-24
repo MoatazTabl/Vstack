@@ -64,3 +64,4 @@ jobs:
           runuser -u build -- env SCREENS=2 tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env PART=order tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env PART=images tests/kde/run.sh target/debug/examples/press
+          runuser -u build -- env PART=days tests/kde/run.sh target/debug/examples/press

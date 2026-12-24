@@ -7,8 +7,10 @@ Item {
     required property var copy
     property int current: 0
     readonly property color accent: Theme.solid(copy)
-    readonly property var names: copy?.kind === "image" ? ["pin", "delete"] : ["special", "plain", "pin", "delete"]
+    readonly property var names: copy?.kind === "image" ? ["pin", "delete"] : copy?.kind === "link" ? ["open", ...(copy.tracked ? ["clean"] : []), "special", "plain", "pin", "delete"] : ["special", "plain", "pin", "delete"]
     readonly property var labels: ({
+            open: "Open in the browser",
+            clean: "Paste without tracking",
             special: ({
                     text: "Paste in capitals",
                     code: "Paste on one line",
@@ -133,11 +135,12 @@ Item {
                     horizontalAlignment: Text.AlignRight
                     size: 11
                     text: ({
-                            special: "Enter",
+                            open: "Ctrl+O",
+                            special: actions.copy?.kind === "link" ? "" : "Enter",
                             plain: "Shift+Enter",
                             pin: "P",
                             "delete": "Del"
-                        })[action.modelData]
+                        })[action.modelData] ?? ""
                 }
                 MouseArea {
                     anchors.fill: parent
