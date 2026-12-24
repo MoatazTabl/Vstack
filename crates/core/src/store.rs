@@ -74,6 +74,17 @@ ALTER TABLE items ADD COLUMN app TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 2;
 ";
 
+/// Version 3: removed items stay for a while, so that can be undone. In a table of its own, because
+/// changing an item means writing all of it again.
+const ADD_REMOVED: &str = "
+CREATE TABLE removed (
+    n INTEGER PRIMARY KEY REFERENCES items(n) ON DELETE CASCADE,
+    batch INTEGER NOT NULL
+);
+CREATE VIEW kept AS SELECT * FROM items WHERE n NOT IN (SELECT n FROM removed);
+PRAGMA user_version = 3;
+";
+
 const DELETE_TRIGGER: &str = "
 CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
     INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
@@ -85,6 +96,7 @@ pub struct Store {
     pub(crate) db: Connection,
     /// Every distinct word, one per line. Read on the first typo search after a change.
     pub(crate) vocabulary: Option<String>,
+    last_batch: i64,
 }
 
 impl Store {
@@ -115,7 +127,15 @@ impl Store {
             tx.execute_batch(ADD_APP)?;
             tx.commit()?;
         }
-        Ok(Self { db, vocabulary: None })
+        if version < 3 {
+            let tx = db.transaction()?;
+            tx.execute_batch(ADD_REMOVED)?;
+            tx.commit()?;
+        }
+        let mut store = Self { db, vocabulary: None, last_batch: 0 };
+        // Nobody can undo what was removed before the last stop.
+        store.wipe(None)?;
+        Ok(store)
     }
 
     /// Save a copy as the newest item. An identical one is moved to the top instead, takes over
@@ -157,9 +177,52 @@ impl Store {
         to_top(&self.db, id)
     }
 
-    pub fn remove(&mut self, id: &str) -> Result<()> {
+    /// Take an item out of the history. Its contents stay in the file until [`Store::wipe`] is called
+    /// with the number that this returns. None if there is no such item.
+    pub fn remove(&mut self, id: &str) -> Result<Option<i64>> {
+        self.hide("id = ?2", id)
+    }
+
+    /// The same for everything that isn't pinned.
+    pub fn clear(&mut self) -> Result<Option<i64>> {
+        self.hide("NOT pinned AND ?2 = ''", "")
+    }
+
+    fn hide(&mut self, which: &str, value: &str) -> Result<Option<i64>> {
+        let batch = self.last_batch + 1;
+        let sql = format!("INSERT INTO removed SELECT n, ?1 FROM kept WHERE {which}");
+        let removed = self.db.execute(&sql, params![batch, value])?;
+        self.last_batch = batch;
+        Ok((removed > 0).then_some(batch))
+    }
+
+    /// Bring a removed item back to its old place, if it wasn't wiped yet.
+    // shortcut: if the same was copied again meanwhile, both are listed. Merge them if someone minds
+    pub fn restore(&mut self, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM removed WHERE n = (SELECT n FROM items WHERE id = ?)", [id])?;
+        Ok(())
+    }
+
+    /// The same for everything that was removed together.
+    pub fn restore_batch(&mut self, batch: i64) -> Result<()> {
+        self.db.execute("DELETE FROM removed WHERE batch = ?", [batch])?;
+        Ok(())
+    }
+
+    /// Overwrite what was removed, together or altogether, unless it was brought back.
+    pub fn wipe(&mut self, batch: Option<i64>) -> Result<()> {
+        const WIPED: &str = "n IN (SELECT n FROM removed WHERE batch = ?1 OR ?1 IS NULL)";
+        let count = format!("SELECT count(*), total(size) FROM items WHERE {WIPED}");
+        let (items, bytes): (u32, f64) =
+            self.db.query_row(&count, [batch], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        if items == 0 {
+            return Ok(());
+        }
+        if items > STEP_ITEMS || (items > 1 && bytes > STEP_BYTES as f64) {
+            return self.remove_most(WIPED, batch);
+        }
         self.vocabulary = None;
-        self.db.execute("DELETE FROM items WHERE id = ?", [id])?;
+        self.db.execute(&format!("DELETE FROM items WHERE {WIPED}"), [batch])?;
         Ok(())
     }
 
@@ -176,7 +239,7 @@ impl Store {
 
     /// Where these items were copied from, and when they were last used. Unknown ids are left out.
     pub fn origins(&self, ids: &[String]) -> Result<Vec<Origin>> {
-        let mut query = self.db.prepare_cached("SELECT app, used_at FROM items WHERE id = ?")?;
+        let mut query = self.db.prepare_cached("SELECT app, used_at FROM kept WHERE id = ?")?;
         let mut origins = Vec::new();
         for id in ids {
             let origin = query
@@ -186,21 +249,14 @@ impl Store {
         Ok(origins)
     }
 
-    /// Remove everything that isn't pinned, and give the space back.
-    pub fn clear(&mut self) -> Result<()> {
-        self.remove_most(i64::MAX)
-    }
-
-    /// Remove all unpinned items that were last used before a time. Fast if not much is left.
-    fn remove_most(&mut self, before: i64) -> Result<()> {
+    /// Delete many items and give the space back. Fast if not much is left. `which` is fixed SQL.
+    fn remove_most(&mut self, which: &str, value: Option<i64>) -> Result<()> {
         self.vocabulary = None;
         // Taking items out of the indexes one by one is very slow: 2,000 short ones took 15 s.
         // Instead, the indexes are emptied and filled again with what is left.
         let tx = self.db.transaction()?;
         tx.execute_batch("DROP TRIGGER items_deleted")?;
-        if tx.execute("DELETE FROM items WHERE NOT pinned AND used_at < ?", [before])? == 0 {
-            return Ok(()); // rolls back
-        }
+        tx.execute(&format!("DELETE FROM items WHERE {which}"), [value])?;
         tx.execute_batch(
             "INSERT INTO substrings(substrings) VALUES ('rebuild');
              INSERT INTO words(words) VALUES ('rebuild');",
@@ -223,18 +279,18 @@ impl Store {
         if !items.is_empty() && self.is_mostly_older(before)? {
             // After a holiday, for example. One by one could take minutes.
             items = {
-                let mut old = self.db.prepare("SELECT id FROM items WHERE NOT pinned AND used_at < ?")?;
+                let mut old = self.db.prepare("SELECT id FROM kept WHERE NOT pinned AND used_at < ?")?;
                 old.query_map([before], |row| row.get(0))?.collect::<Result<_>>()?
             };
-            self.remove_most(before)?;
+            self.remove_most("NOT pinned AND used_at < ?", Some(before))?;
             return Ok(items);
         }
         if items.is_empty() {
-            let count: u32 = self.db.query_row("SELECT count(*) FROM items", [], |row| row.get(0))?;
+            let count: u32 = self.db.query_row("SELECT count(*) FROM kept", [], |row| row.get(0))?;
             let over = count.saturating_sub(limits.items);
             let step = if self.used_bytes()? > limits.bytes { STEP_ITEMS } else { over.min(STEP_ITEMS) };
             if step > 0 {
-                let older = "seq <= (SELECT seq FROM items ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
+                let older = "seq <= (SELECT seq FROM kept ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
                 items = self.oldest(older, ALWAYS_KEPT.into(), step)?;
             }
         }
@@ -252,7 +308,7 @@ impl Store {
     /// Whether removing the unpinned items from before a time leaves less than a tenth.
     fn is_mostly_older(&self, before: i64) -> Result<bool> {
         self.db.query_row(
-            "SELECT total(size) FILTER (WHERE NOT pinned AND used_at < ?) > 0.9 * total(size) FROM items",
+            "SELECT total(size) FILTER (WHERE NOT pinned AND used_at < ?) > 0.9 * total(size) FROM kept",
             [before],
             |row| row.get(0),
         )
@@ -260,7 +316,7 @@ impl Store {
 
     /// Unpinned items, oldest first, but not much more than `STEP_BYTES`.
     fn oldest(&self, which: &str, value: i64, limit: u32) -> Result<Vec<String>> {
-        let query = format!("SELECT id, size FROM items WHERE NOT pinned AND {which} ORDER BY seq LIMIT ?2");
+        let query = format!("SELECT id, size FROM kept WHERE NOT pinned AND {which} ORDER BY seq LIMIT ?2");
         let mut query = self.db.prepare_cached(&query)?;
         let mut rows = query.query(params![value, limit])?;
         let (mut items, mut bytes) = (Vec::new(), 0);
@@ -286,14 +342,14 @@ impl Store {
     /// Newest first. Stops early once `max_bytes` is reached, but always returns at least one
     /// item if there is one, so a caller can page until it gets nothing.
     pub fn recent(&self, offset: u32, limit: u32, max_bytes: usize) -> Result<Vec<Item>> {
-        const RECENT: &str = "SELECT n, id, text, pinned, size FROM items ORDER BY seq DESC LIMIT ? OFFSET ?";
+        const RECENT: &str = "SELECT n, id, text, pinned, size FROM kept ORDER BY seq DESC LIMIT ? OFFSET ?";
         self.page(RECENT, offset, limit, max_bytes)
     }
 
     /// Only the pinned ones, in the same way.
     pub fn pinned(&self, offset: u32, limit: u32, max_bytes: usize) -> Result<Vec<Item>> {
         const PINNED: &str =
-            "SELECT n, id, text, pinned, size FROM items WHERE pinned ORDER BY seq DESC LIMIT ? OFFSET ?";
+            "SELECT n, id, text, pinned, size FROM kept WHERE pinned ORDER BY seq DESC LIMIT ? OFFSET ?";
         self.page(PINNED, offset, limit, max_bytes)
     }
 
@@ -314,7 +370,7 @@ impl Store {
 
     pub fn get(&self, id: &str) -> Result<Option<Item>> {
         self.db
-            .query_row("SELECT n, id, text, pinned FROM items WHERE id = ?", [id], |row| self.item(row))
+            .query_row("SELECT n, id, text, pinned FROM kept WHERE id = ?", [id], |row| self.item(row))
             .optional()
     }
 
@@ -335,7 +391,7 @@ fn formats(db: &Connection, n: i64) -> Result<Vec<(String, Vec<u8>)>> {
 }
 
 fn find_identical(tx: &Transaction, item: &Item, size: usize) -> Result<Option<(i64, bool)>> {
-    let mut query = tx.prepare_cached("SELECT n, pinned FROM items WHERE size = ? AND text = ?")?;
+    let mut query = tx.prepare_cached("SELECT n, pinned FROM kept WHERE size = ? AND text = ?")?;
     let mut rows = query.query(params![size as i64, item.text])?;
     while let Some(row) = rows.next()? {
         let n = row.get(0)?;

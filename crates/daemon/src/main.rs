@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vstack_core::{Limits, Store, is_damage, set_aside};
-use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
+use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH, UNDO};
 use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::{connection, fdo, interface};
 
@@ -23,10 +23,14 @@ const LIMITS: Limits = Limits { items: 5000, seconds: 15 * 24 * 60 * 60, bytes: 
 /// Old copies aren't removed at once after the start: the clock may still be wrong, and pins that
 /// waited for the daemon arrive first.
 const EXPIRE_DELAY: Duration = Duration::from_secs(60);
-/// They are also removed after each new copy.
+/// They are also removed after each new copy, once no other follows it.
+const QUIET: Duration = Duration::from_millis(200);
 const EXPIRE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// Between two steps, so requests don't have to wait until everything is removed.
 const EXPIRE_PAUSE: Duration = Duration::from_millis(20);
+/// What was removed is wiped after this. Longer than clients offer to undo it, so that one which
+/// comes at the last moment still works.
+const WIPE_AFTER: Duration = UNDO.saturating_add(Duration::from_secs(1));
 
 struct History {
     path: PathBuf,
@@ -35,6 +39,8 @@ struct History {
     on_damage: Sender<()>,
     /// Hears about each new copy.
     on_add: Sender<()>,
+    /// Hears about what was removed, by its number, and when.
+    on_remove: Sender<(Instant, i64)>,
 }
 
 #[derive(Default)]
@@ -43,6 +49,8 @@ struct State {
     store: Option<Store>,
     /// Where the last damaged file was moved to.
     damaged: Option<PathBuf>,
+    /// What the last "Clear all" removed, by its number.
+    cleared: Option<i64>,
 }
 
 impl State {
@@ -60,8 +68,19 @@ impl State {
 }
 
 impl History {
-    fn new(path: PathBuf, on_damage: Sender<()>, on_add: Sender<()>) -> Self {
-        Self { path, state: Mutex::default(), on_damage, on_add }
+    fn new(
+        path: PathBuf,
+        on_damage: Sender<()>,
+        on_add: Sender<()>,
+        on_remove: Sender<(Instant, i64)>,
+    ) -> Self {
+        Self { path, state: Mutex::default(), on_damage, on_add, on_remove }
+    }
+
+    fn wipe_later(&self, removed: Option<i64>) {
+        if let Some(number) = removed {
+            let _ = self.on_remove.send((Instant::now(), number)); // nobody listens while quitting
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -75,6 +94,7 @@ impl History {
         match state.run(&self.path, &action) {
             Err(error) if is_damage(&error) => {
                 state.store = None;
+                state.cleared = None;
                 let kept = set_aside(&self.path).map_err(cant_replace)?;
                 create_private(&self.path).map_err(cant_replace)?;
                 eprintln!("database: {error}. It is kept as {}", kept.display());
@@ -126,8 +146,15 @@ impl History {
         self.run(|store| store.touch(id))
     }
 
+    /// Its contents are wiped after a few seconds. Until then, `restore` brings it back.
     fn remove(&self, id: &str) -> fdo::Result<()> {
-        self.run(|store| store.remove(id))
+        self.wipe_later(self.run(|store| store.remove(id))?);
+        Ok(())
+    }
+
+    /// Undo `remove`. Too late is no error.
+    fn restore(&self, id: &str) -> fdo::Result<()> {
+        self.run(|store| store.restore(id))
     }
 
     fn set_pinned(&self, id: &str, pinned: bool) -> fdo::Result<()> {
@@ -145,8 +172,21 @@ impl History {
         Ok(origins.into_iter().map(|origin| (origin.id, origin.app, origin.used_at)).collect())
     }
 
+    /// Remove everything that isn't pinned.
     fn clear(&self) -> fdo::Result<()> {
-        self.run(Store::clear)
+        let cleared = self.run(Store::clear)?;
+        // Sent again because the reply got lost: the first one still counts.
+        if cleared.is_some() {
+            self.state().cleared = cleared;
+        }
+        self.wipe_later(cleared);
+        Ok(())
+    }
+
+    /// Undo the last `clear`. Too late is no error.
+    fn restore_cleared(&self) -> fdo::Result<()> {
+        let Some(cleared) = self.state().cleared else { return Ok(()) };
+        self.run(|store| store.restore_batch(cleared))
     }
 
     /// Newest first. May return fewer than `limit`: ask again from there until nothing comes back.
@@ -170,7 +210,7 @@ impl History {
         let found = self.run(|store| store.search(query, limit))?;
         Ok(found
             .into_iter()
-            .map(|m| Match { id: m.id, preview: m.preview, pinned: m.pinned, mimes: m.mimes })
+            .map(|m| Match { id: m.id, preview: m.preview, marks: m.marks, pinned: m.pinned, mimes: m.mimes })
             .collect())
     }
 
@@ -187,10 +227,10 @@ impl History {
 
 /// Remove what is over the limits, now and then.
 fn keep_limits(history: &InterfaceRef<History>, added: &Receiver<()>) {
-    thread::sleep(EXPIRE_DELAY);
+    let start = Instant::now();
     loop {
-        while added.try_recv().is_ok() {}
-        loop {
+        while added.recv_timeout(QUIET).is_ok() {}
+        while start.elapsed() >= EXPIRE_DELAY {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
             let ids = zbus::block_on(history.get()).run(|store| store.expire(&LIMITS, now));
             let Some(ids) = ids.ok().filter(|ids| !ids.is_empty()) else { break };
@@ -199,9 +239,29 @@ fn keep_limits(history: &InterfaceRef<History>, added: &Receiver<()>) {
             }
             thread::sleep(EXPIRE_PAUSE);
         }
-        if added.recv_timeout(EXPIRE_EVERY) == Err(RecvTimeoutError::Disconnected) {
+        prepare_search(history);
+        let wait = match EXPIRE_DELAY.saturating_sub(start.elapsed()) {
+            Duration::ZERO => EXPIRE_EVERY,
+            delay => delay,
+        };
+        if added.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
             return;
         }
+    }
+}
+
+/// So that the first search with a typo isn't slower than the others.
+fn prepare_search(history: &InterfaceRef<History>) {
+    let _ = zbus::block_on(history.get()).run(Store::read_words); // it is logged, and tried again
+}
+
+/// Overwrite what was removed, once that can't be undone any more.
+fn wipe_removed(history: &InterfaceRef<History>, removed: &Receiver<(Instant, i64)>) {
+    for (time, number) in removed {
+        thread::sleep(WIPE_AFTER.saturating_sub(time.elapsed()));
+        // An error is logged. Then it is wiped at the next start.
+        let _ = zbus::block_on(history.get()).run(|store| store.wipe(Some(number)));
+        prepare_search(history);
     }
 }
 
@@ -229,7 +289,8 @@ fn database() -> Result<PathBuf, Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let (on_damage, damage) = channel();
     let (on_add, added) = channel();
-    let history = History::new(database()?, on_damage, on_add);
+    let (on_remove, removed) = channel();
+    let history = History::new(database()?, on_damage, on_add, on_remove);
     history.run(|_| Ok(()))?;
     zbus::block_on(async {
         let connection =
@@ -237,6 +298,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let history = connection.object_server().interface::<_, History>(OBJECT_PATH).await?;
         let limited = history.clone();
         thread::spawn(move || keep_limits(&limited, &added));
+        let wiped = history.clone();
+        thread::spawn(move || wipe_removed(&wiped, &removed));
         thread::spawn(move || {
             for () in damage {
                 let _ = zbus::block_on(async {

@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlEngine>
@@ -239,6 +240,33 @@ public:
         }
     }
 
+    /// Show beside the mouse that something was copied. `place` is on the whole desktop.
+    Q_INVOKABLE void showDrop(QPointF place) {
+        QScreen *screen = QGuiApplication::screenAt(place.toPoint());
+        if (!screen)
+            return;
+        if (!m_drop) {
+            m_drop = new QQuickView(m_view->engine(), nullptr);
+            m_drop->setColor(Qt::transparent);
+            m_drop->setFlag(Qt::WindowTransparentForInput, true);
+            m_drop->setSource(QUrl(QStringLiteral("qrc:/Drop.qml")));
+        }
+        m_drop->hide();
+        // Below and right of the pointer, or on the other side at the edge of the screen.
+        const QSize size = m_drop->size(), space = screen->size();
+        QPoint at = place.toPoint() - screen->geometry().topLeft() + QPoint(6, 2);
+        if (at.x() + size.width() > space.width())
+            at.rx() -= size.width() + 12;
+        if (at.y() + size.height() > space.height())
+            at.ry() -= size.height() + 4;
+        placeOnScreen(m_drop, screen, at);
+        m_drop->show();
+        QMetaObject::invokeMethod(m_drop->rootObject(), "play");
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack-kde: drop at %d,%d of %s", at.x(), at.y(), qPrintable(screen->name()));
+    }
+    Q_INVOKABLE void hideDrop() { m_drop->hide(); }
+
     /// Whether no key is down. Keys that are would reach the app that is pasted into.
     Q_INVOKABLE bool keysUp() const {
         return m_held.isEmpty() && QGuiApplication::queryKeyboardModifiers() == Qt::NoModifier;
@@ -308,7 +336,7 @@ private:
         other->show();
     }
 
-    QQuickView *m_view;
+    QQuickView *m_view, *m_drop = nullptr;
     Rows m_rows;
     QList<OtherScreen *> m_others;
     QRegion m_region;
@@ -339,11 +367,29 @@ public:
         painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Qt::black);
-        painter.drawRoundedRect(QRectF(left + 0.5, top + 0.5, panel - 1, panel - 1), 27.5, 27.5);
+        painter.drawRoundedRect(QRectF(left + 0.5, top + 0.5, panel - 1, panel - 1), 23.5, 23.5);
         painter.end();
         if (size)
             *size = image.size();
         return image;
+    }
+};
+
+/// The icons of apps, by name or by path.
+class AppIcons : public QQuickImageProvider {
+public:
+    AppIcons() : QQuickImageProvider(Pixmap) {}
+    QPixmap requestPixmap(const QString &id, QSize *size, const QSize &wanted) override {
+        const QString name = QUrl::fromPercentEncoding(id.toUtf8());
+        const QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        QPixmap picture = icon.pixmap(wanted.isValid() ? wanted : QSize(32, 32), 1.0);
+        if (picture.isNull()) { // nothing, or Qt would complain
+            picture = QPixmap(1, 1);
+            picture.fill(Qt::transparent);
+        }
+        if (size)
+            *size = picture.size();
+        return picture;
     }
 };
 
@@ -371,6 +417,7 @@ bool ui_init(const uchar *resources) {
     s_ui = new Ui(view);
     qmlRegisterSingletonInstance("Vstack", 1, 0, "Ui", s_ui);
     view->engine()->addImageProvider(QStringLiteral("vstack"), new Shadow);
+    view->engine()->addImageProvider(QStringLiteral("app"), new AppIcons);
     view->setColor(Qt::transparent);
     view->setResizeMode(QQuickView::SizeRootObjectToView);
     view->setPersistentGraphics(true);

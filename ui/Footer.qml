@@ -14,7 +14,7 @@ Item {
     signal keepClicked
     signal resumeClicked
 
-    height: 54
+    height: Theme.footerHeight
     width: Theme.panelWidth
 
     component Hint: Item {
@@ -28,13 +28,13 @@ Item {
         Accessible.name: label
         Accessible.role: Accessible.Button
         Accessible.onPressAction: hint.clicked()
-        height: 36
-        width: (Theme.panelWidth - 28) / 3
+        height: 32
+        width: (Theme.panelWidth - 24) / 3
 
         Rectangle {
             anchors.fill: parent
             color: Theme.hover
-            radius: 18
+            radius: 16
             visible: mouse.containsMouse
         }
         Row {
@@ -43,7 +43,7 @@ Item {
 
             Label {
                 color: "#ffffff"
-                size: 12
+                size: 11
                 text: hint.keyName
                 visible: text
                 weight: 600
@@ -58,7 +58,7 @@ Item {
             }
             Label {
                 color: Theme.second
-                size: 12
+                size: 11
                 text: hint.label
                 weight: 500
             }
@@ -76,8 +76,8 @@ Item {
     Row {
         spacing: 4
         visible: footer.pause < 0 && footer.hasClips
-        x: 10
-        y: 10
+        x: 8
+        y: 6
 
         Hint {
             keyName: "Enter"
@@ -103,42 +103,44 @@ Item {
 
         Rectangle {
             color: Theme.pink
-            height: 20
-            radius: 3
-            width: 6
-            x: 18
-            y: 17
+            height: 18
+            radius: 2.5
+            width: 5
+            x: 16
+            y: 13
         }
         Label {
             height: 16
-            size: 12
+            size: 11
             text: footer.pause > 0 ? `Paused, ${footer.pause} min left` : "Paused, not saving copies"
             weight: 500
-            x: 32
-            y: 19
+            x: 28
+            y: 14
         }
         Pill {
             back: Theme.quiet
-            height: 32
+            height: 28
+            size: 11
             text: "Keep paused"
             visible: footer.pause > 0
             weight: 600
-            width: 96
-            x: 190
-            y: 11
+            width: 86
+            x: 160
+            y: 8
 
             onClicked: footer.keepClicked()
         }
         Pill {
             back: "#ffffff"
             backHover: Theme.fade(Theme.dark, 0.1)
-            height: 32
+            height: 28
             ink: Theme.dark
+            size: 11
             text: "Resume"
             weight: 600
-            width: 76
-            x: 292
-            y: 11
+            width: 68
+            x: 250
+            y: 8
 
             onClicked: footer.resumeClicked()
         }

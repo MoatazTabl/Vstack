@@ -1,17 +1,17 @@
-// The honey drop: the shape of the preview while it opens. From the design, unchanged except for the export.
+// The honey drop: the shape of the preview while it opens. From the design, but for a window of any size.
 // x = 0 is the right edge of the list and y = 0 is 20 px above its top. At p = 1 it is the finished
-// window: x 16 to 432, y 20 to 568, corner radius 28. y0 is the centre of the clip it leaves from.
+// window, from x 16 and y 20. y0 is the centre of the clip it leaves from.
 const mix = (keys, p) => {
   let i = 0; while (i < keys.length - 2 && p > keys[i + 1][0]) i++;
   const slope = (k) => { if (k <= 0 || k >= keys.length - 1) return 0; const a = (keys[k][1] - keys[k - 1][1]) / (keys[k][0] - keys[k - 1][0]), b = (keys[k + 1][1] - keys[k][1]) / (keys[k + 1][0] - keys[k][0]); return a * b <= 0 ? 0 : (2 * a * b) / (a + b); };
   const [x0, y0] = keys[i], [x1, y1] = keys[i + 1], h = x1 - x0, t = Math.max(0, Math.min(1, (p - x0) / h)), t2 = t * t, t3 = t2 * t;
   return y0 * (2 * t3 - 3 * t2 + 1) + slope(i) * h * (t3 - 2 * t2 + t) + y1 * (3 * t2 - 2 * t3) + slope(i + 1) * h * (t3 - t2);
 };
-export const honey = (p, y0) => {
+export const honey = (p, y0, width, height, radius) => {
   const f = (n) => n.toFixed(1);
-  const R = mix([[0, 0], [.24, 78], [.6, 398], [.8, 438], [1, 432]], p), L = mix([[0, -30], [.24, 4], [.48, 66], [.62, 62], [1, 16]], p);
-  const H = mix([[0, 10], [.24, 36], [.56, 205], [.82, 280], [1, 274]], p), cy = y0 + (294 - y0) * mix([[0, 0], [.2, .02], [.58, .9], [.8, 1], [1, 1]], p);
-  const W = Math.max(1, R - L), k = mix([[0, 0], [.5, 0], [1, 1]], p), full = Math.min(H, W / 2), r = full + (28 - full) * k, c = r * .5523;
+  const R = mix([[0, 0], [.24, 78], [.6, width - 18], [.8, width + 22], [1, width + 16]], p), L = mix([[0, -30], [.24, 4], [.48, 66], [.62, 62], [1, 16]], p);
+  const H = mix([[0, 10], [.24, 36], [.56, .374 * height], [.82, height / 2 + 6], [1, height / 2]], p), cy = y0 + (20 + height / 2 - y0) * mix([[0, 0], [.2, .02], [.58, .9], [.8, 1], [1, 1]], p);
+  const W = Math.max(1, R - L), k = mix([[0, 0], [.5, 0], [1, 1]], p), full = Math.min(H, W / 2), r = full + (radius - full) * k, c = r * .5523;
   const T = cy - H, B = cy + H;
   let d = `M${f(L + r)} ${f(T)}L${f(R - r)} ${f(T)}C${f(R - r + c)} ${f(T)} ${f(R)} ${f(T + r - c)} ${f(R)} ${f(T + r)}L${f(R)} ${f(B - r)}C${f(R)} ${f(B - r + c)} ${f(R - r + c)} ${f(B)} ${f(R - r)} ${f(B)}L${f(L + r)} ${f(B)}C${f(L + r - c)} ${f(B)} ${f(L)} ${f(B - r + c)} ${f(L)} ${f(B - r)}L${f(L)} ${f(T + r)}C${f(L)} ${f(T + r - c)} ${f(L + r - c)} ${f(T)} ${f(L + r)} ${f(T)}Z`;
   const ya = Math.max(cy - H + r, Math.min(cy + H - r, y0)), snap = .64, e = mix([[0, 14], [.24, 64], [.5, 56], [.64, 40], [.86, 0], [1, 0]], p);

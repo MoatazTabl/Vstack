@@ -33,29 +33,27 @@ Found by trying everyday cases after milestone 3.
 
 ## Milestone 4, part A: better search, undo and pasting in order
 
-**Search typed in the wrong keyboard layout**
+**Search typed in the wrong keyboard layout** (done)
 - `lvpfh` typed with the English layout finds "مرحبا", and `اثممخ` finds "hello".
 - Order: exact matches first. If there are none, the same keys in the other layout. If there are still none, similar words.
 - Covers the US and standard Arabic layouts.
 
-**Show where the match is**
+**Show where the match is** (done on GNOME, the KDE popup still has to show it)
 - When the match is outside the start of the text, the card shows the lines around it.
 - The matching words are highlighted.
 - Only the card changes. Pasting still gives the full, exact copy.
 
-**Undo delete**
+**Undo delete** (done on GNOME, the KDE popup still needs the key)
 - Ctrl+Z brings back the last delete or "Clear all" for 10 seconds, with pins and order.
 - It uses the physical key, so it works with the Arabic layout.
 - Deleted copies are wiped from the database when the 10 seconds end. If the daemon stops before that, it wipes them on the next start. They never come back by themselves.
 
-**Paste several in order**
+**Paste several in order** (started for KDE)
 - Select a few copies in the popup. Each paste then gives the next one, for example to fill in a form.
 - The popup shows what is left, and Esc cancels the rest.
 
 **Fixes**
-- The first typo search after a new copy takes about 10 ms. Target: under 5 ms.
-- "Clear all" can't be reached with the keyboard.
-- The "paste as plain text" icon has no tooltip.
+- "Clear all" can't be reached with the keyboard on KDE.
 
 ## Milestone 4, part B: images, files and full view
 
@@ -105,13 +103,13 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 **Timeline**
 - Scroll back through the history by day, with a heading for each day.
-- Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind.
+- Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind. Done on KDE.
 - The KDE version already saves the app's name and the time of each copy. Copies from before that have no app.
 
 **Copy feedback**
-- A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused.
-- It never takes the focus or a click, and it stays away if animations are turned off in the system.
-- First step: check where it can appear. On Wayland an app only learns where the pointer is while its own window is under it.
+- A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused. Done on KDE.
+- It never takes the focus or a click, and it doesn't move if animations are turned off in the system.
+- On KDE a small KWin script tells where the pointer is. On Wayland an app only learns that while its own window is under it, so other systems need their own way.
 
 ## Milestone 5: ready for daily use
 
