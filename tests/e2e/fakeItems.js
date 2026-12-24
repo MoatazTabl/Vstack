@@ -1,5 +1,5 @@
 export const fakeItems = () => [
-    {kind: 'text', text: 'Latest copy: press Enter to paste this one', rich: true},
+    {kind: 'text', text: 'Latest copy: press Enter to paste it', rich: true},
     {kind: 'text', text: 'function greet(name) {\n    if (!name)\n        return null;\n\treturn `Hello ${name}`;\n}'},
     {kind: 'text', text: 'مرحبا بالعالم، هذا نص عربي طويل للتأكد من أن المحاذاة تبدأ من اليمين وأن النص يلتف على أكثر من سطر ثم ينتهي بعلامة الحذف عندما يتجاوز ثلاثة أسطر كاملة داخل البطاقة الواحدة'},
     {kind: 'text', text: 'https://gjs.guide/extensions/', pinned: true},

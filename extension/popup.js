@@ -56,10 +56,17 @@ class VstackCard extends St.Button {
             ellipsize: Pango.EllipsizeMode.END,
         });
 
-        this._actions = new St.BoxLayout({
-            style_class: 'vstack-actions',
-            orientation: Clutter.Orientation.VERTICAL,
+        this._actions = new St.BoxLayout({style_class: 'vstack-actions'});
+        this._order = new St.Button({
+            style_class: 'vstack-order',
+            can_focus: false,
+            y_align: Clutter.ActorAlign.CENTER,
         });
+        this._order.connect('clicked', () => popup.toggleOrder(this.index));
+        this._order.connect('notify::hover', () => popup.showTip(this._order.hover ? this._order : null));
+        this._actions.add_child(this._order);
+        const column = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+        this._actions.add_child(column);
         const action = (iconName, name, run) => {
             const button = new St.Button({
                 style_class: 'vstack-action',
@@ -69,7 +76,7 @@ class VstackCard extends St.Button {
             });
             button.connect('clicked', () => run(this.index));
             button.connect('notify::hover', () => popup.showTip(button.hover ? button : null));
-            this._actions.add_child(button);
+            column.add_child(button);
             return button;
         };
         this._pin = action('view-pin-symbolic', 'Pin', i => popup.togglePin(i));
@@ -92,12 +99,14 @@ class VstackCard extends St.Button {
 
     /**
      * Show an item and return the card height for the given width.
+     * `place` is its place in the paste order, or 0.
      * `excerpt` is the part of the text to show and what to mark in it, or missing to show the start.
      */
-    setItem(item, index, selected, width, excerpt) {
+    setItem(item, index, selected, width, place, excerpt) {
         this.index = index;
         this._item = item;
         this._selected = selected;
+        this._place = place;
 
         const full = excerpt?.text ?? item.text.slice(0, PREVIEW_CHARS);
         const text = full.replace(/^(\s*\n)+/, '');
@@ -123,6 +132,12 @@ class VstackCard extends St.Button {
         else
             this._pin.remove_style_class_name('pinned');
         this._pin.accessible_name = item.pinned ? 'Unpin' : 'Pin';
+        this._order.label = place ? `${place}` : '+';
+        this._order.accessible_name = place ? 'Take out of the paste order' : 'Add to the paste order';
+        if (place)
+            this._order.add_style_class_name('placed');
+        else
+            this._order.remove_style_class_name('placed');
         this._syncActions();
 
         // Added up by hand: Clutter keeps stale size requests while the popup is hidden.
@@ -155,8 +170,9 @@ class VstackCard extends St.Button {
     // Opacity, not visibility: hovering must not reflow the card.
     _syncActions() {
         const active = this.hover || this._selected;
-        for (const button of [this._delete, this._pin, this._plain]) {
-            const shown = active || (button === this._pin && this._item?.pinned);
+        for (const button of [this._delete, this._pin, this._plain, this._order]) {
+            const shown = active || (button === this._pin && this._item?.pinned) ||
+                (button === this._order && this._place);
             button.opacity = shown ? 255 : 0;
             button.reactive = active;
         }
@@ -166,11 +182,13 @@ class VstackCard extends St.Button {
 export class Popup {
     /**
      * @param {History} history
+     * @param {Sequence} sequence the paste order
      * @param {Function} onActivate called with the chosen item and whether to paste it as plain text
      * @param {Function} onSearch called with the query, resolves to matches from the full history
      */
-    constructor(history, onActivate, onSearch) {
+    constructor(history, sequence, onActivate, onSearch) {
         this._history = history;
+        this._sequence = sequence;
         this._onActivate = onActivate;
         this._onSearch = onSearch;
         this._found = [];  // matches from the full history
@@ -229,6 +247,14 @@ export class Popup {
         this._frame.add_child(this._header);
         this._frame.add_child(this._empty);
         this._frame.add_child(this._list);
+        this._footer = new St.BoxLayout({style_class: 'vstack-footer', visible: false});
+        this._start = new St.Button({style_class: 'vstack-start', can_focus: false, x_expand: true});
+        this._start.connect('clicked', () => this._startOrder());
+        const forget = new St.Button({label: 'Clear', style_class: 'vstack-forget', can_focus: false});
+        forget.connect('clicked', () => this._sequence.cancel());
+        this._footer.add_child(this._start);
+        this._footer.add_child(forget);
+        this._frame.add_child(this._footer);
         Main.uiGroup.add_child(this.panel);
         this._tip = new St.Label({style_class: 'vstack-tip', visible: false});
         Main.uiGroup.add_child(this._tip);
@@ -290,6 +316,7 @@ export class Popup {
         this._tip.visible = button !== null && this.isOpen;
         if (!this._tip.visible)
             return;
+        this._tipButton = button;
         this._tip.text = button.accessible_name;
         const [x, y] = button.get_transformed_position();
         const [width, height] = this._tip.get_size();
@@ -420,6 +447,8 @@ export class Popup {
         Main.popModal(this._grab);
         this._grab = null;
         this.showTip(null);
+        if (!this._sequence.running)
+            this._sequence.cancel();
         this._reset();  // lay out now, so the next open only has to show
     }
 
@@ -446,6 +475,16 @@ export class Popup {
             this._searchAll();
     }
 
+    /** Add an item to the paste order, or take it out. */
+    toggleOrder(index) {
+        this._sequence.toggle(this._items[index]);
+    }
+
+    _startOrder() {
+        this._sequence.start();
+        this.close();
+    }
+
     togglePin(index) {
         this._history.togglePin(this._items[index]);
     }
@@ -470,6 +509,8 @@ export class Popup {
         const width = WIDTH * this._scale;
         this._empty.visible = this._items.length === 0;
         this._list.visible = this._items.length > 0;
+        this._footer.visible = this._sequence.length > 0;
+        this._start.label = `Paste ${this._sequence.length} in order`;
 
         this._list.height = 0;
         const [, chrome] = this._frame.get_preferred_height(width);
@@ -478,6 +519,11 @@ export class Popup {
         const listHeight = Math.min(this._render(), this._viewport);
         this._list.height = listHeight;
         this.panel.set_size(width, chrome + listHeight);
+        // The icon under the pointer may be gone now, or do something else.
+        if (this._tip.visible && !this._tipButton.mapped)
+            this.showTip(null);
+        else if (this._tip.visible)
+            this._tip.text = this._tipButton.accessible_name;
     }
 
     /** Draw the cards from this._top down and return their total height. */
@@ -511,7 +557,7 @@ export class Popup {
             if (!card.visible)
                 return;
             y += card.setItem(this._items[index], index, index === this._selected, this._cardWidth,
-                this._excerpts.get(this._items[index].id));
+                this._sequence.place(this._items[index].id), this._excerpts.get(this._items[index].id));
             if (y <= this._viewport)
                 this._lastFull = index;
             y += spacing;
@@ -601,8 +647,14 @@ export class Popup {
             break;
         case Clutter.KEY_Return:
         case Clutter.KEY_KP_Enter:
-            if (this._items.length)
+            if (state & Clutter.ModifierType.CONTROL_MASK) {
+                if (this._items.length)
+                    this.toggleOrder(this._selected);
+            } else if (this._sequence.length && !(state & Clutter.ModifierType.SHIFT_MASK)) {
+                this._startOrder();
+            } else if (this._items.length) {
                 this.activate(this._selected, !!(state & Clutter.ModifierType.SHIFT_MASK));
+            }
             break;
         default:
             return this._startSearch(event, state);
