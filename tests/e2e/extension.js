@@ -251,6 +251,13 @@ export default class E2E extends Extension {
         await sleep(150);
         check(popup._top === 1, `wheel moves one card at a time (top ${popup._top})`);
         await this._shot('hover', monitor);
+        const plain = popup._cards.find(card => card.visible && card.index === 1)._delete;
+        const [px, py] = plain.get_transformed_position();
+        await this._move(px + plain.width / 2, py + plain.height / 2);
+        check(popup._tip.visible && popup._tip.text === 'Delete', 'an icon tells its name');
+        await this._shot('tip', monitor);
+        await this._move(panel.x + 100, panel.y + 150);
+        check(!popup._tip.visible, 'the name goes away again');
         await this._click();
         check(!popup.isOpen && activated.length === 1, 'clicking a card pastes it');
 

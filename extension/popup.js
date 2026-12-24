@@ -68,6 +68,7 @@ class VstackCard extends St.Button {
                 can_focus: false,
             });
             button.connect('clicked', () => run(this.index));
+            button.connect('notify::hover', () => popup.showTip(button.hover ? button : null));
             this._actions.add_child(button);
             return button;
         };
@@ -229,6 +230,8 @@ export class Popup {
         this._frame.add_child(this._empty);
         this._frame.add_child(this._list);
         Main.uiGroup.add_child(this.panel);
+        this._tip = new St.Label({style_class: 'vstack-tip', visible: false});
+        Main.uiGroup.add_child(this._tip);
 
         this.panel.connect('captured-event', (_actor, event) => this._onCapturedEvent(event));
         this.panel.connect('scroll-event', (_actor, event) => this._onScroll(event));
@@ -279,6 +282,23 @@ export class Popup {
         this._stSettings.disconnectObject(this.panel);
         this._themeContext.disconnectObject(this.panel);
         this.panel.destroy();
+        this._tip.destroy();
+    }
+
+    /** Name an icon while the pointer is on it, or none. */
+    showTip(button) {
+        this._tip.visible = button !== null && this.isOpen;
+        if (!this._tip.visible)
+            return;
+        this._tip.text = button.accessible_name;
+        const [x, y] = button.get_transformed_position();
+        const [width, height] = this._tip.get_size();
+        const {index} = Main.layoutManager.currentMonitor;
+        const area = Main.layoutManager.getWorkAreaForMonitor(index);
+        const left = Math.min(x + (button.width - width) / 2, area.x + area.width - width);
+        const below = y + button.height;
+        this._tip.set_position(Math.round(Math.max(area.x, left)),
+            Math.round(below + height <= area.y + area.height ? below : y - height));
     }
 
     /** Show the current history. While open, keep the selected item selected. */
@@ -399,6 +419,7 @@ export class Popup {
         this.panel.x = PARKED_X;
         Main.popModal(this._grab);
         this._grab = null;
+        this.showTip(null);
         this._reset();  // lay out now, so the next open only has to show
     }
 
