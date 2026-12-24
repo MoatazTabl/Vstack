@@ -89,6 +89,30 @@ Found by trying everyday cases after milestone 3.
 **Less memory**
 - The daemon takes over formatted pasting from the separate helper process, which uses about 21 MB.
 
+## The new design
+
+Tinted glass, one color per kind of copy, and a preview that drips out of the list like honey. KDE comes first; GNOME keeps its current look until then.
+
+**Done on KDE:** the list with its tabs, search, actions, and the preview for text, code, links and colors.
+
+**Still to do, in this order**
+- Images and files: their tabs, cards and previews. Needs milestone 4, part B.
+- Paste several in order, by clicking the icons of the copies.
+- Hide what looks like a key or password, and delete it after a minute.
+- Settings, tray menu and first start.
+- Send a copy to a phone with LocalSend.
+- A light version. It isn't designed yet.
+
+**Timeline**
+- Scroll back through the history by day, with a heading for each day.
+- Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind.
+- The KDE version already saves the app's name and the time of each copy. Copies from before that have no app.
+
+**Copy feedback**
+- A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused.
+- It never takes the focus or a click, and it stays away if animations are turned off in the system.
+- First step: check where it can appear. On Wayland an app only learns where the pointer is while its own window is under it.
+
 ## Milestone 5: ready for daily use
 
 - Settings page, including the shortcut, excluded apps and limits.
@@ -110,7 +134,6 @@ KDE, then Windows, then macOS. They reuse the Rust core and get their own popup,
 - Typing with input methods in the search field.
 - Copies that carry only HTML.
 - The shortcut in keyboard layouts where the V key gives neither V nor ر, which is what Arabic gives.
-- Icons, and following KDE's accent color and font.
 
 Windows and macOS are only a plan so far. The shortcut is Super+V everywhere, which is Win+V on Windows. macOS needs another one, because Cmd+V pastes there.
 
@@ -124,6 +147,6 @@ Windows and macOS are only a plan so far. The shortcut is Super+V everywhere, wh
 ## Decided against
 
 - Quick paste with Ctrl+1 to 9
-- Syncing between devices: Vstack doesn't use the network
+- Syncing between devices in the background: Vstack only sends a copy when you ask it to
 - AI features
-- Tags, tabs, scripting and themes: pins and good search cover most of it
+- Tags, scripting and themes: pins, tabs for each kind and good search cover most of it

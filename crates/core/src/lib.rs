@@ -6,7 +6,7 @@ mod store;
 
 pub use damage::{is_damage, set_aside};
 pub use rusqlite::Error;
-pub use store::{Limits, Store};
+pub use store::{Limits, Origin, Store};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

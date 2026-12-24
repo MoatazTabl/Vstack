@@ -297,3 +297,29 @@ fn the_oldest_items_go_when_they_use_too_much_space() {
     assert!(store.used_bytes().unwrap() <= limit);
     assert!(store.get(&texts[0]).unwrap().is_none() && store.get(&texts[259]).unwrap().is_some());
 }
+
+#[test]
+fn knows_which_app_an_item_came_from() {
+    let mut store = store(&["a", "b"]);
+    store.set_app("a", "Kate").unwrap();
+    let ids = ["b", "gone", "a"].map(String::from);
+    let origins = store.origins(&ids).unwrap();
+    let origins: Vec<_> = origins.iter().map(|origin| (origin.id.as_str(), origin.app.as_str())).collect();
+    assert_eq!(origins, [("b", ""), ("a", "Kate")]);
+    assert!((now() - store.origins(&ids).unwrap()[0].used_at).abs() < 5);
+}
+
+#[test]
+fn opens_a_history_from_before_apps_were_saved() {
+    let folder = std::env::temp_dir().join(format!("vstack-old-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("history.db");
+    Store::open(&path).unwrap().add(&item("a", "kept")).unwrap();
+    let old = "ALTER TABLE items DROP COLUMN app; PRAGMA user_version = 1;";
+    rusqlite::Connection::open(&path).unwrap().execute_batch(old).unwrap();
+    let mut store = Store::open(&path).unwrap();
+    store.set_app("a", "Kate").unwrap();
+    assert_eq!(store.origins(&["a".into()]).unwrap()[0].app, "Kate");
+    assert_eq!(order(&store), ["a"]);
+    std::fs::remove_dir_all(folder).unwrap();
+}

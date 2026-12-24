@@ -134,6 +134,17 @@ impl History {
         self.run(|store| store.set_pinned(id, pinned))
     }
 
+    /// Remember the name of the app that an item was copied from.
+    fn set_app(&self, id: &str, app: &str) -> fdo::Result<()> {
+        self.run(|store| store.set_app(id, app))
+    }
+
+    /// The id, the app, and when it was last used in seconds since 1970. Unknown ids are left out.
+    fn origins(&self, ids: Vec<String>) -> fdo::Result<Vec<(String, String, i64)>> {
+        let origins = self.run(|store| store.origins(&ids))?;
+        Ok(origins.into_iter().map(|origin| (origin.id, origin.app, origin.used_at)).collect())
+    }
+
     fn clear(&self) -> fdo::Result<()> {
         self.run(Store::clear)
     }
