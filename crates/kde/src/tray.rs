@@ -152,9 +152,9 @@ impl Item {
     #[zbus(property)]
     fn icon_name(&self) -> &str {
         if lock(&self.pause).left().is_some() {
-            "media-playback-pause-symbolic"
+            "io.github.MoatazTabl.Vstack-paused-symbolic"
         } else {
-            "edit-paste-symbolic"
+            "io.github.MoatazTabl.Vstack-symbolic"
         }
     }
 

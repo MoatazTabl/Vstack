@@ -213,7 +213,8 @@ pub fn notify(text: impl Into<String>) {
     let text = text.into();
     thread::spawn(move || {
         let (actions, hints): (&[&str], HashMap<&str, Variant>) = (&[], HashMap::new());
-        let body = ("Vstack", 0u32, "edit-paste", "Vstack", text.as_str(), actions, hints, -1i32);
+        let body =
+            ("Vstack", 0u32, "io.github.MoatazTabl.Vstack", "Vstack", text.as_str(), actions, hints, -1i32);
         let sent = zbus::block_on(async {
             let (name, path) = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications");
             Connection::session().await?.call_method(Some(name), path, Some(name), "Notify", &body).await
