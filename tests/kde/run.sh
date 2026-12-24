@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tries the installed KDE version in a hidden KWin on Wayland, with its own settings and history:
 #     cargo build -p vstack-kde --example press && tests/kde/run.sh target/debug/examples/press
-# With SCREENS=2 it only tries what is different with two screens.
+# With SCREENS=2 it only tries what is different with two screens, and with PART=order only undo and
+# pasting in order.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
 set -u
 if [ -z "${VSTACK_TEST_HOME:-}" ]; then
@@ -86,6 +87,43 @@ if [ "${SCREENS:-1}" = 2 ]; then
     exit $failed
 fi
 for text in one two three; do printf $text | wl-copy; sleep 0.4; done
+if [ "${PART:-}" = order ]; then
+    found() { vstack Search su "$1" 9 | cut -d' ' -f2; }
+    paste='key 29+47 wait 600'
+    press move 640,360 click wait 300 $open wait 500 key 111 wait 500
+    expect 'a deleted copy is gone' 0 "$(found three)"
+    press key 29+44 wait 500 key 1 wait 200 $open wait 400 key 28 wait 500
+    check 'Ctrl+Z brings it back to its place' three
+    expect 'and to the saved history' 1 "$(found three)"
+    press $open wait 400 key 29+42+111 wait 700 key 1 wait 300
+    expect 'Ctrl+Shift+Delete deletes everything that is not pinned' '0 1' "$(found filler205) $(found 'old pin')"
+    press $open wait 400 key 29+44 wait 700 key 1 wait 200 $open wait 400 key 108 key 28 wait 500
+    check 'Ctrl+Z also undoes that, after the popup was closed' threetwo
+    expect 'in the saved history too' '1 1' "$(found filler205) $(found one)"
+    # The list is now: two three one filler205 ...
+    press $open wait 400 key 29+28 key 108 key 108 key 29+28 key 103 key 29+28 wait 300 key 28 wait 500
+    check 'nothing is pasted when an order starts' threetwo
+    press $paste $paste
+    check 'each paste gives the next copy' threetwotwoone
+    press $paste
+    check 'up to the last one' threetwotwoonethree
+    press wait 1500 $paste
+    check 'which then stays on the clipboard' threetwotwoonethreethree
+    press key 29+30 key 28 wait 200 $open wait 400 key 29+28 key 108 key 29+28 wait 300 key 28 wait 500 $paste
+    printf fresh | wl-copy; sleep 0.5
+    press $paste $paste
+    check 'a new copy ends the order' threefreshfresh
+    # The button is on the pill at the top of the screen.
+    press key 29+30 key 28 wait 200 $open wait 400 key 29+28 key 108 key 29+28 wait 300 key 28 wait 500
+    press move 767,41 wait 200 click wait 300 $paste $paste
+    check 'the button on the pill ends it too' freshfresh
+    # A click on the icon of a copy. The popup is at 648,288.
+    press key 29+30 key 28 wait 200 move 640,360 wait 100 $open wait 400 move 676,432 wait 100 click wait 200 move 676,388 wait 100 click wait 200
+    press key 28 wait 500 $paste $paste
+    check 'a click on an icon adds that copy to the order' "$(printf 'threefresh')"
+    [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    exit $failed
+fi
 printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
 press move 640,360 click wait 300 $open wait 500 key 28 wait 500
 check 'Enter pastes the latest copy, not a password' three
@@ -107,7 +145,7 @@ check 'the shortcut closes the popup' threetwoxx
 press key 14 key 14 key 45 key 21 wait 100
 # It opens at 648,288, then at 208,68. After the second move it is at 664,288, left of the pointer.
 press $open wait 400 key 108 move 200,60 wait 200 $open wait 400 move 260,224 wait 100 move 1000,500 wait 100 $open wait 400
-press move 700,388 wait 200 click wait 500 move 640,360 wait 100
+press move 760,388 wait 200 click wait 500 move 640,360 wait 100
 check 'the shortcut moves the popup to the pointer' threetwoxytwo
 press key 14 key 14 key 14 wait 100
 press $open wait 400 key 108 wait 100 down 28 wait 2000 up 28 wait 500

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Shapes
 import Vstack
 
-// A drop of honey that falls from the mouse pointer when something was copied. It takes 0.4 seconds.
+// A drop of honey that falls from the mouse pointer when something was copied. It takes 0.5 seconds.
 Item {
     id: root
 
@@ -99,14 +99,14 @@ Item {
 
         ParallelAnimation {
             NumberAnimation {
-                duration: Theme.time(100)
+                duration: Theme.time(120)
                 easing.type: Easing.InQuad
                 property: "y"
                 target: drop
                 to: 16
             }
             NumberAnimation {
-                duration: Theme.time(100)
+                duration: Theme.time(120)
                 easing.type: Easing.OutQuad
                 property: "scale"
                 target: drop
@@ -115,14 +115,14 @@ Item {
         }
         ParallelAnimation {
             NumberAnimation {
-                duration: Theme.time(80)
+                duration: Theme.time(100)
                 easing.type: Easing.OutBack
                 property: "length"
                 target: tip
                 to: 0
             }
             NumberAnimation {
-                duration: Theme.time(80)
+                duration: Theme.time(100)
                 easing.type: Easing.OutQuad
                 property: "shown"
                 target: tick
@@ -130,17 +130,17 @@ Item {
             }
         }
         PauseAnimation {
-            duration: Theme.calm ? 400 : 130
+            duration: Theme.calm ? 500 : 170
         }
         ParallelAnimation {
             NumberAnimation {
-                duration: Theme.time(90)
+                duration: Theme.time(110)
                 property: "opacity"
                 target: drop
                 to: 0
             }
             NumberAnimation {
-                duration: Theme.time(90)
+                duration: Theme.time(110)
                 easing.type: Easing.InQuad
                 property: "scale"
                 target: drop

@@ -32,6 +32,8 @@ const FOCUS_DELAY: Duration = Duration::from_millis(50);
 pub enum Order {
     /// Put this on the clipboard, or only its text.
     Offer(Item, bool),
+    /// Put this on the clipboard, and tell when the offer with this number was pasted.
+    OfferNext(Item, u64),
     /// Remember which window has the focus, before the popup takes it.
     Remember,
     /// Give it back.
@@ -100,6 +102,9 @@ impl Desktop {
     fn follow(&mut self, order: Order, qh: &QueueHandle<Self>, events: &LoopHandle<'static, Self>) {
         match order {
             Order::Offer(item, plain) => self.clipboard.offer(&item, plain, qh),
+            Order::OfferNext(item, number) => {
+                self.clipboard.offer_next(&item, number, self.news.clone(), qh);
+            }
             Order::ExpectPutBack => self.clipboard.expect_put_back(),
             Order::Remember => self.paster.remember(),
             Order::Restore => {

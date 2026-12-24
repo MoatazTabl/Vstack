@@ -1,11 +1,11 @@
 //! The latest items, and which of them the popup shows. Same rules as `extension/history.js`.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use vstack_ipc::Item;
+use vstack_ipc::{Item, UNDO};
 
-use crate::bus::{MAX_ITEMS, Origin};
+use crate::bus::{Found, MAX_ITEMS, Origin};
 use crate::kind::{Kind, Tab};
 use crate::queue::Change;
 
@@ -18,6 +18,8 @@ pub struct List {
     items: Vec<Item>,
     /// Matches from the full history that aren't in `items`. Without formats: the daemon has them.
     found: Vec<Item>,
+    /// Where the daemon found the query, in recent items too.
+    excerpts: HashMap<String, Excerpt>,
     query: String,
     tab: Tab,
     rows: Vec<Row>,
@@ -27,6 +29,21 @@ pub struct List {
     origins: HashMap<String, (String, i64)>,
     /// Removed here, but the daemon may not know yet.
     removed: HashSet<String>,
+    /// The latest removals, which can still be undone.
+    removals: Vec<Removal>,
+}
+
+/// The part of a text with a match, and what matched: the first character and the one after the last.
+pub type Excerpt = (String, Vec<(u32, u32)>);
+
+struct Removal {
+    /// The ids of all items before it, in order.
+    before: Vec<String>,
+    gone: Vec<Item>,
+    /// Also of matches that weren't in the list.
+    ids: Vec<String>,
+    undo: Change,
+    time: Instant,
 }
 
 #[derive(Clone, Copy)]
@@ -51,6 +68,10 @@ impl List {
         (0..self.len()).find(|&index| self.get(index).is_some_and(|item| item.id == id))
     }
 
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
     pub fn tab(&self) -> Tab {
         self.tab
     }
@@ -67,6 +88,16 @@ impl List {
 
     pub fn kind(&self, item: &Item) -> Kind {
         self.kinds.get(&item.id).copied().unwrap_or_else(|| Kind::of(&item.text))
+    }
+
+    /// The whole text of an item is known now, not only a part.
+    pub fn recognise(&mut self, item: &Item) {
+        self.kinds.insert(item.id.clone(), Kind::of(&item.text));
+    }
+
+    /// What to show of an item instead of its start.
+    pub fn excerpt(&self, id: &str) -> Option<&Excerpt> {
+        self.excerpts.get(id)
     }
 
     /// The app that an item was copied from and when it was last used, as far as that is known.
@@ -101,12 +132,17 @@ impl List {
     pub fn search(&mut self, query: String) {
         self.query = query;
         self.found.clear();
+        self.excerpts.clear();
         self.filter();
     }
 
     /// Matches from the full history.
-    pub fn found(&mut self, items: Vec<Item>) {
-        self.found = items;
+    pub fn found(&mut self, found: Vec<Found>) {
+        self.excerpts = found
+            .iter()
+            .map(|found| (found.item.id.clone(), (found.item.text.clone(), found.marks.clone())))
+            .collect();
+        self.found = found.into_iter().map(|found| found.item).collect();
         self.filter();
     }
 
@@ -143,11 +179,39 @@ impl List {
 
     pub fn remove(&mut self, index: usize) -> Option<Change> {
         let id = self.get(index)?.id.clone();
-        self.items.retain(|item| item.id != id);
-        self.found.retain(|item| item.id != id);
-        self.removed.insert(id.clone());
-        self.filter();
+        self.take_out(|item| item.id == id, Change::restore(id.clone()));
         Some(Change::remove(id))
+    }
+
+    fn take_out(&mut self, test: impl Fn(&Item) -> bool, undo: Change) {
+        self.removals.retain(|removal| removal.time.elapsed() <= UNDO);
+        let before = self.items.iter().map(|item| item.id.clone()).collect();
+        let gone: Vec<Item> = self.items.extract_if(.., |item| test(item)).collect();
+        let found = self.found.extract_if(.., |item| test(item));
+        let ids: Vec<String> =
+            gone.iter().map(|item| item.id.clone()).chain(found.map(|item| item.id)).collect();
+        self.removed.extend(ids.iter().cloned());
+        self.removals.push(Removal { before, gone, ids, undo, time: Instant::now() });
+        self.filter();
+    }
+
+    /// How many the last removal took away, and how long it can still be undone.
+    pub fn undoable(&self) -> Option<(usize, Duration)> {
+        let last = self.removals.last()?;
+        let left = UNDO.checked_sub(last.time.elapsed())?;
+        Some((last.ids.len(), left))
+    }
+
+    /// Bring back what was removed last, if that was only seconds ago.
+    pub fn undo(&mut self) -> Option<Change> {
+        self.removals.retain(|removal| removal.time.elapsed() <= UNDO);
+        let Removal { before, gone, ids, undo, .. } = self.removals.pop()?;
+        self.removed.retain(|id| !ids.contains(id));
+        self.items.extend(gone);
+        // What came since then stays at the top.
+        self.items.sort_by_key(|item| before.iter().position(|id| *id == item.id).map(|place| place + 1));
+        self.filter();
+        Some(undo)
     }
 
     /// The daemon removed these. One that is pinned by now is kept here, and can still be pasted.
@@ -176,11 +240,7 @@ impl List {
 
     /// Remove everything that isn't pinned.
     pub fn clear(&mut self) -> Change {
-        let gone = self.items.iter().chain(&self.found).filter(|item| !item.pinned);
-        self.removed.extend(gone.map(|item| item.id.clone()));
-        self.items.retain(|item| item.pinned);
-        self.found.retain(|item| item.pinned);
-        self.filter();
+        self.take_out(|item| !item.pinned, Change::UNCLEAR);
         Change::CLEAR
     }
 
@@ -250,13 +310,14 @@ impl List {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::Lasting;
 
     fn item(id: &str, text: &str) -> Item {
         Item { id: id.into(), text: text.into(), pinned: false, formats: vec![("t".into(), text.into())] }
     }
 
-    fn match_of(id: &str, text: &str) -> Item {
-        Item { formats: Vec::new(), ..item(id, text) }
+    fn match_of(id: &str, text: &str) -> Found {
+        Found { item: Item { formats: Vec::new(), ..item(id, text) }, marks: vec![(0, 4)] }
     }
 
     fn shown(list: &List) -> String {
@@ -302,6 +363,7 @@ mod tests {
         list.search("احمد".into());
         assert_eq!(shown(&list), "");
         list.found(vec![match_of("b", "أحمد"), match_of("z", "احمد علي")]);
+        assert_eq!(list.excerpt("b").unwrap().1, [(0, 4)]);
         assert_eq!(shown(&list), "b z");
         assert!(!list.get(0).unwrap().formats.is_empty() && list.get(1).unwrap().formats.is_empty());
         list.toggle_pin(1);
@@ -360,5 +422,31 @@ mod tests {
         // What the daemon had before it heard of all this.
         list.load(vec![item("a", "one"), item("b", "two"), item("c", "three"), item("d", "older, pinned")]);
         assert_eq!(shown(&list), "c d");
+    }
+
+    #[test]
+    fn removals_can_be_undone() {
+        let mut list = List::default();
+        list.load(["a", "b", "c", "d"].map(|id| item(id, id)).into());
+        list.toggle_pin(1);
+        list.remove(1);
+        list.remove(1);
+        list.add(item("new", "new"));
+        assert_eq!(shown(&list), "new a d");
+        assert_eq!(list.undoable().unwrap().0, 1);
+        assert!(matches!(list.undo(), Some(Change::Lasting(Lasting::Restore { id })) if id == "c"));
+        assert_eq!(shown(&list), "new a c d");
+        list.undo();
+        assert_eq!(shown(&list), "new a b c d");
+        assert!(list.get(2).unwrap().pinned && list.undo().is_none());
+        list.clear();
+        assert_eq!(shown(&list), "b");
+        assert!(matches!(list.undo(), Some(Change::Lasting(Lasting::Unclear))));
+        assert_eq!(shown(&list), "new a b c d");
+        list.load(vec![item("e", "older")]);
+        assert_eq!(shown(&list), "new a b c d e");
+        list.remove(5);
+        list.removals[0].time -= UNDO * 2;
+        assert!(list.undoable().is_none() && list.undo().is_none(), "too late");
     }
 }

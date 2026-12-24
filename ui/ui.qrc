@@ -10,6 +10,7 @@
     <file>Preview.qml</file>
     <file>Glass.qml</file>
     <file>Drop.qml</file>
+    <file>Next.qml</file>
     <file>Label.qml</file>
     <file>Icon.qml</file>
     <file>Pill.qml</file>

@@ -21,11 +21,14 @@ Item {
     property var info: ({
             tab: 0,
             empty: true,
-            clearable: false
+            clearable: false,
+            ordered: 0
         })
     // When the pause ends, or 0. `pauseLeft` is what the footer shows.
     property real pauseEnd: 0
     property int pauseLeft: -1
+    // How many clips can still be brought back.
+    property int undoable: 0
     property string keptId
     property int keptIndex: 0
     readonly property var current: panel.current
@@ -200,6 +203,13 @@ Item {
         }, more));
         finish();
     }
+    // Add the selected clip to the paste order, or take it out.
+    function order(): void {
+        if (current)
+            tell("order", {
+                id: current.id
+            });
+    }
     function choosePreview(): void {
         if (preview.open && preview.lines.length)
             choose("lines", {
@@ -229,6 +239,11 @@ Item {
             });
         }
     }
+    // Each paste gives the next clip of the order from now on.
+    function start(): void {
+        tell("start");
+        close(false);
+    }
     function setPause(how: string): void {
         tell(how);
     }
@@ -242,6 +257,10 @@ Item {
         }
         function onInterrupted(): void {
             root.close(true);
+        }
+        function onNextClicked(): void {
+            if (!root.open)
+                root.toggle();
         }
         function onWarm(): void {
             root.warming = 2;
@@ -278,6 +297,13 @@ Item {
                     panel.acting = false;
                 }
             }
+            if (message.undo !== undefined) {
+                root.undoable = message.undo?.count ?? 0;
+                undoEnds.interval = message.undo?.left ?? 0;
+                undoEnds.restart();
+            }
+            if (message.next !== undefined)
+                Ui.showNext(message.next);
             if (message.pause !== undefined) {
                 root.pauseEnd = message.pause > 0 ? Date.now() + message.pause * 1000 : 0;
                 root.pauseLeft = message.pause > 0 ? Math.ceil(message.pause / 60) : message.pause;
@@ -357,10 +383,17 @@ Item {
         }
     }
 
+    Timer {
+        id: undoEnds
+
+        onTriggered: root.undoable = 0
+    }
+
     Item {
         id: keys
 
         readonly property int physicalP: 33
+        readonly property int physicalZ: 52
 
         function isPin(event: var): bool {
             return (event.modifiers & Qt.ControlModifier) && event.nativeScanCode === physicalP;
@@ -386,6 +419,11 @@ Item {
                     });
                 return true;
             }
+            if (control && !shift && event.nativeScanCode === physicalZ && root.undoable > 0) {
+                if (!event.isAutoRepeat)
+                    root.tell("undo");
+                return true; // otherwise it undoes typing
+            }
             // Holding Enter would paste more than was meant.
             if (enter && event.isAutoRepeat)
                 return true;
@@ -401,12 +439,21 @@ Item {
                 return true;
             case Qt.Key_Return:
             case Qt.Key_Enter:
-                if (shift)
+                if (control)
+                    root.order();
+                else if (root.info.ordered > 0 && !shift)
+                    root.start();
+                else if (shift)
                     root.choose("plain");
                 else
                     root.choosePreview();
                 return true;
             case Qt.Key_Delete:
+                if (control && shift) {
+                    if (root.info.clearable)
+                        root.tell("clear");
+                    return true;
+                }
                 if (!panel.isAtEnd())
                     return false;
                 if (!event.isAutoRepeat && root.current)
@@ -563,6 +610,7 @@ Item {
             live: root.placed
             pause: root.pauseLeft
             previewed: preview.open
+            undoable: root.undoable
             x: root.corner.x
             y: Math.round(Math.max(0, Math.min(root.corner.y, root.height - height)))
 
@@ -575,7 +623,9 @@ Item {
                 if (part === "clip" && preview.open && !same)
                     return root.select(index); // the first click only shows it there
                 root.select(index);
-                if (part === "clip")
+                if (part === "order")
+                    root.order();
+                else if (part === "clip")
                     root.choose(Ui.shiftDown() ? "plain" : "rich");
                 else if (part === "preview")
                     root.showPreview(!(preview.open && same));
@@ -592,7 +642,10 @@ Item {
                     text: text
                 })
             onSelectedChanged: root.reveal()
+            onStartClicked: root.start()
             onTabPicked: tab => root.showTab(tab)
+            onUndoClicked: root.tell("undo")
+            onUnorderClicked: root.tell("unorder")
         }
         WheelHandler {
             property real rest: 0

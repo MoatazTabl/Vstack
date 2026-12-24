@@ -14,7 +14,7 @@ void coverScreen(QWindow *window, bool keys);
 void takeKeys(QWindow *window, bool keys);
 /// Cover this screen. Without one, the screen that is in use.
 void moveToScreen(QWindow *window, QScreen *screen);
-/// Put a small window at this place of a screen, above everything else. Keys and clicks go past it.
+/// Put a small window at this place of a screen, above everything else. It never gets the keys.
 void placeOnScreen(QWindow *window, QScreen *screen, QPoint place);
 bool canBlur();
 /// Blur what is behind this part of the window.

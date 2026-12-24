@@ -89,8 +89,9 @@ Press Super+V inside that window.
 | Ctrl+P | Pin |
 | Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
 | Delete | Remove. On KDE only while the cursor is at the end of the search |
-| Ctrl+Z | Bring back what you removed in the last 10 seconds, also after "Clear all" (GNOME only for now) |
-| Ctrl+Shift+Delete | "Clear all" (GNOME only for now) |
+| Ctrl+Z | Bring back what you removed in the last 10 seconds, also after "Clear all" |
+| Ctrl+Shift+Delete | "Clear all" |
+| Ctrl+Enter, or a click on the icon | Add the copy to the paste order, or take it out. Enter then starts: each Ctrl+V gives the next copy |
 | Esc or click outside | Close |
 
 ## How it works

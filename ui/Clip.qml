@@ -7,6 +7,8 @@ Item {
     required property var copy
     property bool chosen: false
     property bool previewed: false
+    // Whether the mouse is on the icon, which adds it to the paste order.
+    property bool adding: false
     readonly property color solid: Theme.solid(copy)
     readonly property color ink: chosen ? Theme.inkOn(solid) : "#ffffff"
     readonly property bool isColor: copy.kind === "color"
@@ -55,16 +57,41 @@ Item {
         height: 18
         source: root.copy.icon ? "image://app/" + encodeURIComponent(root.copy.icon) : ""
         sourceSize: Qt.size(Math.ceil(18 * Screen.devicePixelRatio), Math.ceil(18 * Screen.devicePixelRatio))
-        visible: status === Image.Ready && implicitWidth > 1
+        visible: status === Image.Ready && implicitWidth > 1 && !order.visible
         width: 18
         x: 20
         y: 20
+    }
+    // The place in the paste order.
+    Rectangle {
+        id: order
+
+        border.color: Theme.dark
+        border.width: 2
+        color: "#ffffff"
+        height: 32
+        radius: 16
+        visible: root.copy.place > 0 || root.adding
+        width: 32
+        x: 4
+        y: 4
+
+        Label {
+            anchors.fill: parent
+            color: Theme.dark
+            horizontalAlignment: Text.AlignHCenter
+            size: 14
+            text: root.copy.place || "+"
+            weight: 600
+        }
     }
     Label {
         color: root.ink
         font.family: root.copy.kind === "code" ? Theme.mono : Theme.sans
         height: 16
-        text: root.copy.title
+        // What matched the search has a line under it.
+        text: !root.copy.styled ? root.copy.title : root.chosen ? root.copy.styled : root.copy.styled.split("<u>").join(`<font color="${Theme.code}"><u>`).split("</u>").join("</u></font>")
+        textFormat: root.copy.styled ? Text.StyledText : Text.PlainText
         weight: 500
         width: 202
         x: 45

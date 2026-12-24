@@ -267,6 +267,27 @@ public:
     }
     Q_INVOKABLE void hideDrop() { m_drop->hide(); }
 
+    /// Show what the next paste gives, or `{done: count}` for a moment, or nothing if it is null.
+    Q_INVOKABLE void showNext(const QVariant &next) {
+        const QVariantMap shown = next.toMap();
+        if (shown.isEmpty()) {
+            if (m_next)
+                m_next->hide();
+            return;
+        }
+        if (!m_next) {
+            m_next = new QQuickView(m_view->engine(), nullptr);
+            m_next->setColor(Qt::transparent);
+            m_next->setSource(QUrl(QStringLiteral("qrc:/Next.qml")));
+        }
+        m_next->rootObject()->setProperty("next", shown);
+        if (m_next->isVisible())
+            return;
+        QScreen *screen = m_view->screen(); // where it was started
+        placeOnScreen(m_next, screen, QPoint((screen->size().width() - m_next->width()) / 2, 16));
+        m_next->show();
+    }
+
     /// Whether no key is down. Keys that are would reach the app that is pasted into.
     Q_INVOKABLE bool keysUp() const {
         return m_held.isEmpty() && QGuiApplication::queryKeyboardModifiers() == Qt::NoModifier;
@@ -317,6 +338,8 @@ signals:
     void interrupted();
     /// The user clicked on another screen.
     void dismissed();
+    /// The user clicked on what the next paste gives.
+    void nextClicked();
     /// The mouse is at this point of another screen, or not any more if there is no name.
     void elsewhere(const QString &screen, QPointF point);
 
@@ -336,7 +359,7 @@ private:
         other->show();
     }
 
-    QQuickView *m_view, *m_drop = nullptr;
+    QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
     Rows m_rows;
     QList<OtherScreen *> m_others;
     QRegion m_region;
