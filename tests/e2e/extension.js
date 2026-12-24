@@ -99,8 +99,13 @@ export default class E2E extends Extension {
         const {panel} = popup;
         const hotkey = () => this._press(LEFTMETA, V);
         const open = async () => {
+            popup.lastPaintMs = null;
             await hotkey();
+            // A busy computer may need longer than hotkey() waits. The latency part checks the speed.
+            for (let i = 0; i < 40 && (!popup.isOpen || popup.lastPaintMs === null); i++)
+                await sleep(50);
             check(popup.isOpen, 'hotkey opens');
+            check(popup.lastPaintMs !== null, 'the popup is drawn');
         };
 
         const part = GLib.getenv('E2E_PART');
