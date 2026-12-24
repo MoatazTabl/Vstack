@@ -238,6 +238,13 @@ if [ "${PART:-}" = days ]; then
     pick 7
     press wait 500 key 15 key 57 wait 500 # Tab and space: 7 days
     expect 'the settings change the limits' 'uuu 5000 7 500' "$(vstack Limits)"
+    tabs=$(printf 'key 15 %.0s' {1..14})
+    press $tabs key 57 wait 500 # over the other limits to Undo, which is only there after a lower limit
+    expect 'and take it back' 'uuu 5000 0 500' "$(vstack Limits)"
+    press move 884,112 wait 100 click wait 500 key 57 wait 300 # the cross. Undo doesn't get this space any more
+    pick 7
+    press wait 500 key 15 key 57 wait 500
+    expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
     press key 42+15 key 57 wait 400 key 1 wait 500 # back to the last one, and Esc
     printf 'no drop' | wl-copy; sleep 0.6
     expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"

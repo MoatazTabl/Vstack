@@ -38,6 +38,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 input.pointer_motion_absolute(x.parse()?, y.parse()?);
             }
             "click" => [1, 0].iter().for_each(|&state| input.button(BTN_LEFT, state)),
+            "hold" => input.button(BTN_LEFT, 1),
+            "release" => input.button(BTN_LEFT, 0),
             "menu" => [1, 0].iter().for_each(|&state| input.button(BTN_RIGHT, state)),
             "scroll" => input.axis(0, value()?.parse()?),
             "wait" => {
