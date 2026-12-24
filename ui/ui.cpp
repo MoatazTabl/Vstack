@@ -238,6 +238,18 @@ protected:
     }
 };
 
+/// Regions only have straight edges, so the corners are made of thin strips.
+static QRegion rounded(const QRect &area, int r) {
+    QRegion region = area.adjusted(0, r, 0, -r);
+    for (int row = 0; row < r; ++row) {
+        const qreal up = r - row - 0.5;
+        const int inset = std::ceil(r - std::sqrt(r * r - up * up));
+        region += QRect(area.x() + inset, area.y() + row, area.width() - 2 * inset, 1);
+        region += QRect(area.x() + inset, area.bottom() - row, area.width() - 2 * inset, 1);
+    }
+    return region;
+}
+
 class Ui : public QObject {
     Q_OBJECT
     Q_PROPERTY(Rows *rows READ rows CONSTANT)
@@ -341,15 +353,7 @@ public:
         for (const QVariant &panel : panels) {
             const QVariantList values = panel.toList();
             const auto number = [&](int index) { return qRound(values.value(index).toReal()); };
-            const int x = number(0), y = number(1), w = number(2), h = number(3), r = number(4);
-            // Regions only have straight edges, so the corners are made of thin strips.
-            region += QRect(x, y + r, w, h - 2 * r);
-            for (int row = 0; row < r; ++row) {
-                const qreal up = r - row - 0.5;
-                const int inset = std::ceil(r - std::sqrt(r * r - up * up));
-                region += QRect(x + inset, y + row, w - 2 * inset, 1);
-                region += QRect(x + inset, y + h - 1 - row, w - 2 * inset, 1);
-            }
+            region += rounded(QRect(number(0), number(1), number(2), number(3)), number(4));
         }
         if (region != m_region) {
             m_region = region;
@@ -425,10 +429,17 @@ public:
             return;
         if (!m_settings) {
             m_settings = new QQuickView(m_view->engine(), nullptr);
+            m_settings->setColor(Qt::transparent);
+            m_settings->setFlag(Qt::FramelessWindowHint, true);
             m_settings->setTitle(QStringLiteral("Vstack settings"));
             m_settings->setSource(QUrl(QStringLiteral("qrc:/Settings.qml")));
             m_settings->setMinimumSize(m_settings->size());
             m_settings->setMaximumSize(m_settings->size());
+            // The window is larger than the panel, for the shadow. Clicks there go to what is below.
+            const auto *root = m_settings->rootObject();
+            const QRect panel = root->property("area").toRectF().toRect();
+            m_settings->setMask(panel);
+            blurBehind(m_settings, rounded(panel, root->property("radius").toInt()));
             connect(m_settings, &QQuickWindow::closing, m_settings, &QObject::deleteLater);
         }
         if (!token.toString().isEmpty())
@@ -437,6 +448,11 @@ public:
         m_settings->requestActivate();
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
             qInfo("vstack-kde: settings shown");
+    }
+    /// While the mouse button is down.
+    Q_INVOKABLE void moveSettings() {
+        if (m_settings)
+            m_settings->startSystemMove();
     }
     Q_INVOKABLE void closeSettings() {
         if (m_settings)

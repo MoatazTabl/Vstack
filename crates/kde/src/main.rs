@@ -179,6 +179,8 @@ enum Call {
     Limits {
         limits: Limits,
     },
+    /// Tell the settings how much is used now.
+    Refresh,
 }
 
 fn main() -> ExitCode {
@@ -498,6 +500,7 @@ impl App {
                 }
                 self.messages.push(json!({"calm": self.is_calm()}));
             }
+            Call::Refresh => drop(self.requests.send(Request::Limits(Showing::Update))),
             Call::Limits { limits } => drop(self.requests.send(Request::SetLimits(limits))),
         }
         Value::Null
@@ -532,13 +535,22 @@ impl App {
             Showing::Open(token) => Some(token),
             Showing::Update => None,
         };
-        let used = known.map(|(_, (count, bytes))| {
-            let copies = if count == 1 { "1 copy".into() } else { format!("{count} copies") };
-            format!("{copies}, {}", files::size(bytes))
+        let count = known.map(|(_, (count, _))| match count {
+            1 => "1 copy".into(),
+            0..1000 => format!("{count} copies"),
+            _ => format!("{},{:03} copies", count / 1000, count % 1000),
         });
+        let space = |megabytes| match megabytes {
+            0..1000 => format!("{megabytes} MB"),
+            _ => format!("{} GB", f64::from(megabytes) / 1e3),
+        };
+        let used = known.map(|((.., most), (_, bytes))| format!("{} of {}", files::size(bytes), space(most)));
+        let full = known.map(|((.., most), (_, bytes))| bytes as f64 / (f64::from(most) * 1e6));
         self.messages.push(json!({"settings": {
             "limits": known.map(|(limits, _)| limits),
+            "count": count,
             "used": used,
+            "full": full,
             "chosen": self.settings,
             "token": token,
         }}));
