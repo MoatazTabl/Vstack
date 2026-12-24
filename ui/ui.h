@@ -1,0 +1,19 @@
+// What the window needs from each system. Everything else in this folder is the same everywhere.
+#pragma once
+#include <QRegion>
+#include <QScreen>
+#include <QWindow>
+
+/// Before Qt starts.
+void prepareSystem();
+/// Once Qt runs.
+void startSystem();
+/// Make a window cover a whole screen, above everything else. Only one of them gets the keys.
+void coverScreen(QWindow *window, bool keys);
+/// The next time it is shown.
+void takeKeys(QWindow *window, bool keys);
+/// Cover this screen. Without one, the screen that is in use.
+void moveToScreen(QWindow *window, QScreen *screen);
+bool canBlur();
+/// Blur what is behind this part of the window.
+void blurBehind(QWindow *window, const QRegion &region);

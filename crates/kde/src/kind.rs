@@ -56,16 +56,6 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Self; 5] = [Self::All, Self::Text, Self::Code, Self::Links, Self::Pinned];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Text => "Text",
-            Self::Code => "Code",
-            Self::Links => "Links",
-            Self::Pinned => "Pinned",
-        }
-    }
-
     pub fn shows(self, kind: Kind, pinned: bool) -> bool {
         match self {
             Self::All => true,

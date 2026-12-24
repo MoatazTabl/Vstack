@@ -1,0 +1,65 @@
+pragma Singleton
+import QtQuick
+
+// Sizes and colours of the design. All sizes are logical pixels.
+QtObject {
+    readonly property color dark: "#15191f"
+    readonly property color main: "#f3f5f7"
+    readonly property color second: "#c9d0d9"
+    readonly property color hint: "#b9c1cc"
+    readonly property color glass: "#11151b"
+    readonly property color code: "#f6dc6b"
+    readonly property color link: "#a9d0ee"
+    readonly property color text: "#f8f9fc"
+    readonly property color pink: "#f5b5c6"
+    readonly property color quiet: white(0.13)
+    readonly property color hover: white(0.08)
+    readonly property string sans: "Inter Variable"
+    readonly property string mono: "JetBrains Mono"
+
+    readonly property int panelWidth: 380
+    readonly property int previewWidth: 416
+    readonly property int previewGap: 16
+    readonly property int panelHeight: 548  // with all 8 clips
+    readonly property int radius: 28
+    readonly property int visibleClips: 8
+    readonly property int pitch: 50
+    readonly property int clipsY: 94
+
+    // Whether the user turned animations off.
+    property bool calm: false
+
+    readonly property var panelCurve: [0.24, 1.22, 0.36, 1, 1, 1]
+    readonly property var clipCurve: [0.24, 1.2, 0.36, 1, 1, 1]
+    readonly property var highlightCurve: [0.24, 1.3, 0.36, 1, 1, 1]
+    readonly property var ease: [0.25, 0.1, 0.25, 1, 1, 1]
+
+    function white(amount: real): color {
+        return Qt.rgba(1, 1, 1, amount);
+    }
+    function fade(color: color, amount: real): color {
+        return Qt.rgba(color.r, color.g, color.b, amount);
+    }
+    function time(milliseconds: int): int {
+        return calm ? 0 : milliseconds;
+    }
+    function solid(clip: var): color {
+        switch (clip?.kind) {
+        case "code": return code;
+        case "link": return link;
+        case "color": return clip.color;
+        }
+        return text;
+    }
+    function tint(clip: var): color {
+        const amount = {text: 0.12, code: 0.2, link: 0.22, color: 0.5};
+        return fade(solid(clip), amount[clip?.kind] ?? 0.12);
+    }
+    // Text on a solid colour: white or dark, whichever is easier to read.
+    function inkOn(color: color): color {
+        const part = value => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+        const light = 0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b);
+        // Where both have the same contrast. The dark ink isn't quite black.
+        return light > 0.2 ? dark : "#ffffff";
+    }
+}

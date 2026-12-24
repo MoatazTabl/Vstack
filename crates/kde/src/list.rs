@@ -51,10 +51,6 @@ impl List {
         (0..self.len()).find(|&index| self.get(index).is_some_and(|item| item.id == id))
     }
 
-    pub fn query(&self) -> &str {
-        &self.query
-    }
-
     pub fn tab(&self) -> Tab {
         self.tab
     }

@@ -36,7 +36,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it.
 - **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
-- **Differences from GNOME:** copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
+- **Differences from GNOME:** copies that carry only HTML are skipped.
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
 - **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
 
@@ -82,20 +82,21 @@ Press Super+V inside that window.
 | Up, Down, mouse wheel | Move through the list |
 | Enter or click | Paste with formatting |
 | Shift+Enter or Shift+click | Paste as plain text |
-| Any letter | Search |
+| Any letter | Search. On KDE you can also move the cursor, select and correct what you typed |
 | Right, Left | Open or close the preview, while the search is empty (KDE only) |
 | Tab | Actions, such as pasting code on one line (KDE only) |
 | Ctrl+Tab | Next tab (KDE only) |
 | Ctrl+P | Pin |
 | Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
-| Delete | Remove |
+| Delete | Remove. On KDE only while the cursor is at the end of the search |
 | Esc or click outside | Close |
 
 ## How it works
 
 - **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies and all pinned ones in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
-- **KDE version** (`crates/kde`): does the extension's job on KDE Plasma, in Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
+- **KDE version** (`crates/kde`): does the extension's job on KDE Plasma. The clipboard, the list and pasting are Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
+- **Interface** (`ui`): the popup, made with Qt. Only KDE uses it so far; it is meant for every system. `kde.cpp` is the only file that is just for KDE.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
 Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it looks for similar words, so small typos still find something.
