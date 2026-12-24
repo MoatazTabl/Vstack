@@ -1,4 +1,4 @@
-//! Search over 10,000 short items, then clear them. Run: cargo bench -p vstack-core
+//! Search over as many short items as are kept, then clear them. Run: cargo bench -p vstack-core
 use std::time::Instant;
 use vstack_core::{Item, Store};
 
@@ -6,6 +6,9 @@ const WORDS: &str = "invoice meeting server deploy password customer report budg
     return error message window browser history clipboard project update version release branch \
     commit review design layout button colour picture folder document address phone number \
     تقرير اجتماع مشروع عميل فاتورة ملف صورة رسالة تحديث نسخة";
+
+/// The limit in the daemon.
+const ITEMS: usize = 5000;
 
 fn main() {
     let words: Vec<&str> = WORDS.split_whitespace().collect();
@@ -18,7 +21,7 @@ fn main() {
         random as usize % max
     };
     let start = Instant::now();
-    for i in 0..10_000 {
+    for i in 0..ITEMS {
         // Every item also has two words of its own, so the word list is realistically long.
         let mut text: Vec<String> = (0..8).map(|_| words[next(words.len())].to_string()).collect();
         text.push(format!("{:x}", next(usize::MAX >> 34)));
@@ -27,23 +30,28 @@ fn main() {
         let formats = vec![("text/plain;charset=utf-8".to_string(), text.clone().into_bytes())];
         store.add(&Item { id: i.to_string(), text, pinned: false, formats }).unwrap();
     }
-    println!("add: {:.3} ms each", start.elapsed().as_secs_f64() * 1000.0 / 10_000.0);
+    println!("add: {:.3} ms each", start.elapsed().as_secs_f64() * 1000.0 / ITEMS as f64);
 
+    let mut words_time: f64 = 0.0;
     for (name, query) in [
         ("common word", "report"),
         ("part of a word", "atabas"),
         ("two words", "report server"),
         ("Arabic", "فاتورة"),
-        ("rare", "item7777"),
+        ("rare", "item3777"),
         ("one letter", "a"),
         ("two letters, no match", "qq"),
         ("typo", "databsae"),
         ("two typos", "databsae custmer"),
         ("no match", "zzzzzzzz"),
+        ("other layout", "thj,vm"),
     ] {
-        // A new copy, so "first" includes reading the word list again.
+        // A new copy changes the word list. The daemon reads it again right after that.
         let formats = vec![("text/plain".to_string(), query.into())];
         store.add(&Item { id: "new".into(), text: "copy".into(), pinned: false, formats }).unwrap();
+        let start = Instant::now();
+        store.read_words().unwrap();
+        words_time = words_time.max(start.elapsed().as_secs_f64() * 1000.0);
         let mut times: Vec<f64> = (0..200)
             .map(|_| {
                 let start = Instant::now();
@@ -60,10 +68,15 @@ fn main() {
         );
     }
 
+    println!("reading the words: at most {words_time:.2} ms");
+
     let start = Instant::now();
-    store.clear().unwrap();
+    let batch = store.clear().unwrap();
+    println!("hide all: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+    let start = Instant::now();
+    store.wipe(batch).unwrap();
     let clear = start.elapsed();
-    println!("clear: {:.0} ms", clear.as_secs_f64() * 1000.0);
-    // The extension waits for it, so it must never go back to taking many seconds.
+    println!("wipe all: {:.0} ms", clear.as_secs_f64() * 1000.0);
+    // Everything else waits for it, so it must never go back to taking many seconds.
     assert!(clear.as_secs() < 3, "clearing is too slow");
 }

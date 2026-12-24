@@ -89,7 +89,7 @@ for text in one two three; do printf $text | wl-copy; sleep 0.4; done
 printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
 press move 640,360 click wait 300 $open wait 500 key 28 wait 500
 check 'Enter pastes the latest copy, not a password' three
-expect 'what Plasma put back at login is not saved' 'a(ssbas) 0' "$(vstack Search su restored 9)"
+expect 'what Plasma put back at login is not saved' 'a(ssa(uu)bas) 0' "$(vstack Search su restored 9)"
 meta_v="*4 $((0x10000056)) 0 0 0*" meta_y="*4 $((0x10000059)) 0 0 0*"
 expect "Meta+V was KDE's own at first" "$meta_v" "$klipper_before"
 klipper_after=$(accel shortcutKeys as "${klipper[@]}")
@@ -177,14 +177,14 @@ kill $kde; wait $kde 2> /dev/null; login
 printf 'hidden two' | wl-copy; sleep 0.5
 press $open wait 400 key 29+42+25 wait 200 key 1 wait 200
 printf visible | wl-copy; sleep 0.5
-expect 'copies made while paused are not saved, not after a restart either' 'a(ssbas) 0' "$(vstack Search su hidden 9)"
-expect 'copies are saved again after resuming' 'a(ssbas) 1 *' "$(vstack Search su visible 9)"
+expect 'copies made while paused are not saved, not after a restart either' 'a(ssa(uu)bas) 0' "$(vstack Search su hidden 9)"
+expect 'copies are saved again after resuming' 'a(ssa(uu)bas) 1 *' "$(vstack Search su visible 9)"
 kill $kde; wait $kde 2> /dev/null
 echo $(($(date +%s) + 5)) > ~/.local/state/vstack/paused
 login
 printf 'hidden three' | wl-copy; sleep 5
 printf 'pause over' | wl-copy; sleep 0.5
-expect 'a pause ends by itself' 'a(ssbas) 0 a(ssbas) 1 *' "$(vstack Search su hidden 9) $(vstack Search su 'pause over' 9)"
+expect 'a pause ends by itself' 'a(ssa(uu)bas) 0 a(ssa(uu)bas) 1 *' "$(vstack Search su hidden 9) $(vstack Search su 'pause over' 9)"
 rm ~/.local/state/vstack/paused
 
 # Let every request to the daemon fail as if it was gone, then remove a copy and log out.
@@ -198,7 +198,7 @@ kill -9 "$daemon"; sleep 0.3
 VSTACK_DEBUG=1 vstack-kde 2>> ~/vstack.log &
 kde=$!
 sleep 2
-expect 'it is done after the next login' 'a(ssbas) 0' "$(vstack Search su unwanted 9)"
+expect 'it is done after the next login' 'a(ssa(uu)bas) 0' "$(vstack Search su unwanted 9)"
 expect 'and nothing is left waiting' shortcut-taken "$(ls ~/.local/state/vstack)"
 
 # Give Meta+V back to KDE, like in System Settings. Vstack must not take it again at the next login.

@@ -1,16 +1,19 @@
 // Changes on their way to the daemon, in order. While it is down they wait here.
 const MAX_OPS = 1000;
 const RETRY_MS = 60 * 1000;
+/** How long a removal can be undone. The daemon waits a little longer before it wipes the contents. */
+export const UNDO_MS = 10 * 1000;
+const UNDOES = {restore: 'remove', unclear: 'clear'};
 
 /** Changes that must survive a logout, or removed items would come back. They hold no clipboard contents. */
-export const lasting = op => ['remove', 'pin', 'clear'].includes(op.type);
+export const lasting = op => ['remove', 'restore', 'pin', 'clear', 'unclear'].includes(op.type);
 
 /** The daemon is running but can't apply this change. Others may still work. */
 export class Rejected extends Error {}
 
 /** Whether `later` would do something else if it overtook `earlier`. */
-const blocks = (earlier, later) => earlier.type === 'clear' || earlier.id === later.id ||
-    (later.type === 'clear' && earlier.type === 'pin');
+const blocks = (earlier, later) => ['clear', 'unclear'].includes(earlier.type) || earlier.id === later.id ||
+    (later.type === 'clear' && ['pin', 'restore'].includes(earlier.type));
 
 export class Queue {
     /**
@@ -20,6 +23,7 @@ export class Queue {
     constructor(ops, now = Date.now) {
         this.ops = ops;
         this._now = now;
+        this._removals = [];  // the latest ones, with the changes that they made pointless
         this.retry();
     }
 
@@ -29,12 +33,20 @@ export class Queue {
     }
 
     push(op) {
-        if (op.type === 'remove')
-            this._drop(other => other.id === op.id);
-        else if (op.type === 'clear')
-            this._drop(other => other.type === 'add' && !other.item.pinned);
+        const time = this._now();
+        this._removals = this._removals.filter(removal => time - removal.time <= UNDO_MS);
         this.ops.push(op);
-        if (this.ops.length > MAX_OPS) {
+        if (op.type === 'remove') {
+            this._removals.push({op, time, dropped: this._drop(other => other !== op && other.id === op.id)});
+        } else if (op.type === 'clear') {
+            this._removals.push({op, time, dropped: this._drop(other => other.type === 'add' && !other.item.pinned)});
+        } else if (UNDOES[op.type]) {
+            // The daemon may never have heard of an item that was removed right after it was copied.
+            const index = this._removals.findLastIndex(({op: other}) =>
+                other.type === UNDOES[op.type] && other.id === op.id);
+            this.ops.push(...this._removals.splice(index, index < 0 ? 0 : 1).flatMap(({dropped}) => dropped));
+        }
+        while (this.ops.length > MAX_OPS) {
             const oldest = this.ops.findIndex(other => !lasting(other));
             this.ops.splice(Math.max(oldest, 0), 1);
         }
@@ -71,7 +83,11 @@ export class Queue {
 
     /** What the daemon's items, newest first, will be once it has the waiting changes too. */
     apply(items) {
-        for (const op of this.ops) {
+        const undone = (op, index) => this.ops.slice(index).some(later =>
+            UNDOES[later.type] === op.type && later.id === op.id);
+        for (const [index, op] of this.ops.entries()) {
+            if (UNDOES[op.type] || undone(op, index))
+                continue;
             const item = op.item ?? items.find(({id}) => id === op.id);
             if (op.type === 'clear')
                 items = items.filter(({pinned}) => pinned);
@@ -85,11 +101,14 @@ export class Queue {
         return items;
     }
 
+    /** Returns what was dropped, oldest first. */
     _drop(test) {
+        const dropped = [];
         // In place: the array outlives this queue when the screen locks.
         for (let i = this.ops.length - 1; i >= 0; i--) {
             if (test(this.ops[i]))
-                this.ops.splice(i, 1);
+                dropped.unshift(...this.ops.splice(i, 1));
         }
+        return dropped;
     }
 }

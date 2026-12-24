@@ -1,8 +1,9 @@
 use rusqlite::{Row, ToSql, params_from_iter};
 
+use crate::excerpt::{EXCERPT_CHARS, Wanted, excerpt, excerpt_at_start};
+use crate::layout::other_layout;
 use crate::{Match, Result, Store};
 
-const PREVIEW_CHARS: u32 = 400;
 /// The trigram index can't find anything shorter.
 const MIN_INDEXED_CHARS: usize = 3;
 const MAX_SPELLINGS: usize = 50;
@@ -11,15 +12,20 @@ const MAX_WORD_CHARS: usize = 40;
 
 /// Lower case, and Arabic without the marks and letter variants people leave out when typing.
 pub(crate) fn fold(text: impl Iterator<Item = char>) -> String {
-    text.filter(|c| !matches!(c, '\u{640}' | '\u{64b}'..='\u{65f}' | '\u{670}'))
-        .map(|c| match c {
-            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
-            'ى' => 'ي',
-            'ة' => 'ه',
-            _ => c,
-        })
-        .flat_map(char::to_lowercase)
-        .collect()
+    text.flat_map(fold_char).collect()
+}
+
+pub(crate) fn fold_char(c: char) -> impl Iterator<Item = char> {
+    let (first, second) = match c {
+        '\u{640}' | '\u{64b}'..='\u{65f}' | '\u{670}' => (None, None),
+        'أ' | 'إ' | 'آ' | 'ٱ' => (Some('ا'), None),
+        'ى' => (Some('ي'), None),
+        'ة' => (Some('ه'), None),
+        // Lam and alef as one character, which is what the B key types with some layouts.
+        '\u{fef5}'..='\u{fefc}' => (Some('ل'), Some('ا')),
+        _ => (Some(c), None),
+    };
+    first.into_iter().chain(second).flat_map(char::to_lowercase)
 }
 
 /// A GLOB pattern for "contains this". GLOB is several times faster than instr() on Arabic.
@@ -46,14 +52,22 @@ fn quote(term: &str) -> String {
 
 impl Store {
     /// Items that contain every term of the query, whole phrase first, then newest first.
-    /// If there are none, items with similar words, so typos still find something.
+    /// If there are none, the same for what these keys type in the other layout, US or Arabic.
+    /// If there are still none, items with similar words, so typos find something.
     pub fn search(&mut self, query: &str, limit: u32) -> Result<Vec<Match>> {
-        let query = fold(query.trim().chars());
-        if query.is_empty() {
-            return Ok(Vec::new());
+        let typed = query.trim();
+        for query in std::iter::once(typed.to_string()).chain(other_layout(typed)) {
+            let query = fold(query.chars());
+            // What is left of vowel marks alone is nothing.
+            if query.trim().is_empty() {
+                continue;
+            }
+            let found = self.search_exact(&query, limit)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
         }
-        let exact = self.search_exact(&query, limit)?;
-        if exact.is_empty() { self.search_similar(&query, limit) } else { Ok(exact) }
+        self.search_similar(&fold(typed.chars()), limit)
     }
 
     fn search_exact(&self, query: &str, limit: u32) -> Result<Vec<Match>> {
@@ -74,7 +88,8 @@ impl Store {
             order = "folded GLOB ? DESC,";
             values.push(contains(query));
         }
-        self.matches(&filters, order, &values, limit)
+        let wanted = Wanted::Parts(query.split_whitespace().map(String::from).collect());
+        self.matches(&filters, order, &values, limit, query, &wanted)
     }
 
     fn search_similar(&mut self, query: &str, limit: u32) -> Result<Vec<Match>> {
@@ -89,19 +104,7 @@ impl Store {
             return Ok(Vec::new());
         }
 
-        if self.vocabulary.is_none() {
-            let mut all = String::new();
-            let mut query = self.db.prepare_cached("SELECT term FROM vocabulary")?;
-            let mut rows = query.query([])?;
-            while let Some(row) = rows.next()? {
-                let term = row.get_ref(0)?.as_str()?;
-                if term.chars().nth(MAX_WORD_CHARS).is_none() {
-                    all += term;
-                    all.push('\n');
-                }
-            }
-            self.vocabulary = Some(all);
-        }
+        self.read_words()?;
         let mut spellings: Vec<Vec<(usize, &str)>> = vec![Vec::new(); words.len()];
         let mut candidate = Vec::new();
         for term in self.vocabulary.as_deref().unwrap_or_default().lines() {
@@ -119,36 +122,75 @@ impl Store {
             }
         }
 
-        let groups: Vec<String> = spellings
-            .into_iter()
-            .map(|mut found| {
-                found.sort();
-                found.truncate(MAX_SPELLINGS);
-                let terms: Vec<_> = found.iter().map(|(_, term)| quote(term)).collect();
-                format!("({})", terms.join(" OR "))
-            })
-            .collect();
-        if groups.iter().any(|group| group == "()") {
+        for found in &mut spellings {
+            found.sort();
+            found.truncate(MAX_SPELLINGS);
+        }
+        if spellings.iter().any(Vec::is_empty) {
             return Ok(Vec::new());
         }
+        let either = |found: &Vec<(usize, &str)>| {
+            let terms: Vec<_> = found.iter().map(|(_, term)| quote(term)).collect();
+            format!("({})", terms.join(" OR "))
+        };
+        let groups: Vec<String> = spellings.iter().map(either).collect();
+        let terms = |found: &Vec<(usize, &str)>| found.iter().map(|(_, term)| term.to_string()).collect();
+        let wanted = Wanted::Words(spellings.iter().map(terms).collect());
         let filter = " AND n IN (SELECT rowid FROM words WHERE words MATCH ?)";
-        self.matches(filter, "", &[groups.join(" AND ")], limit)
+        self.matches(filter, "", &[groups.join(" AND ")], limit, query, &wanted)
+    }
+
+    /// The first search with a typo after a change needs every word there is. Do this ahead of it.
+    pub fn read_words(&mut self) -> Result<()> {
+        if self.vocabulary.is_some() {
+            return Ok(());
+        }
+        let mut all = String::new();
+        let mut query = self.db.prepare_cached("SELECT term FROM vocabulary")?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let term = row.get_ref(0)?.as_str()?;
+            if term.chars().nth(MAX_WORD_CHARS).is_none() {
+                all += term;
+                all.push('\n');
+            }
+        }
+        self.vocabulary = Some(all);
+        Ok(())
     }
 
     /// `filters` and `order` are fixed SQL. Everything the user typed goes through `values`.
-    fn matches(&self, filters: &str, order: &str, values: &[String], limit: u32) -> Result<Vec<Match>> {
+    /// `phrase` and `wanted` are what to show of each item.
+    fn matches(
+        &self,
+        filters: &str,
+        order: &str,
+        values: &[String],
+        limit: u32,
+        phrase: &str,
+        wanted: &Wanted,
+    ) -> Result<Vec<Match>> {
         let sql = format!(
-            "SELECT id, substr(text, 1, {PREVIEW_CHARS}), pinned, n FROM items
+            "SELECT id, substr(text, 1, {EXCERPT_CHARS}), pinned, n FROM kept
              WHERE true{filters} ORDER BY {order} seq DESC LIMIT ?"
         );
         let mut mimes =
             self.db.prepare_cached("SELECT mime FROM formats WHERE item = ? ORDER BY position")?;
+        let mut whole = self.db.prepare_cached("SELECT text, folded FROM items WHERE n = ?")?;
         let to_match = |row: &Row| {
+            let n: i64 = row.get(3)?;
+            let (preview, marks) = match excerpt_at_start(row.get_ref(1)?.as_str()?, phrase, wanted) {
+                Some(excerpt) => excerpt,
+                None => whole.query_row([n], |row| {
+                    Ok(excerpt(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?, phrase, wanted))
+                })?,
+            };
             Ok(Match {
                 id: row.get(0)?,
-                preview: row.get(1)?,
+                preview,
+                marks,
                 pinned: row.get(2)?,
-                mimes: mimes.query_map([row.get::<_, i64>(3)?], |row| row.get(0))?.collect::<Result<_>>()?,
+                mimes: mimes.query_map([n], |row| row.get(0))?.collect::<Result<_>>()?,
             })
         };
         let values = values.iter().map(|value| value as &dyn ToSql).chain([&limit as &dyn ToSql]);
