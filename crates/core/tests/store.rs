@@ -430,6 +430,7 @@ fn opens_a_history_from_before_apps_were_saved() {
     store.set_app("a", "Kate").unwrap();
     assert_eq!(store.origins(&["a".into()]).unwrap()[0].app, "Kate");
     assert_eq!(order(&store), ["a"]);
+    drop(store); // Windows deletes no open files
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -486,6 +487,7 @@ fn large_contents_come_back_unchanged() {
     // Less than promised is an error, and leaves nothing behind.
     assert!(store.add_large(&image("d", 2_000_000), &[&source]).is_err());
     assert_eq!((order(&store).len(), saved_files(&folder)), (2, 2));
+    drop(store); // Windows deletes no open files
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -521,6 +523,22 @@ fn large_contents_are_deleted_with_their_item() {
 }
 
 #[test]
+fn large_contents_survive_if_a_damaged_file_is_only_half_set_aside() {
+    let folder = folder("large-half");
+    let path = folder.join("history.db");
+    let mut store = Store::open(&path).unwrap();
+    store.add_large(&image("a", 5), &[&file(&folder, b"img a")]).unwrap();
+    drop(store);
+    // Renaming the database fails, as if we were stopped just before.
+    std::fs::rename(&path, folder.join("elsewhere")).unwrap();
+    assert!(set_aside(&path).is_err());
+    drop(Store::open(&path).unwrap());
+    let kept = std::fs::read_dir(folder.join("history-damaged-1.files")).unwrap().next().unwrap().unwrap();
+    assert_eq!(std::fs::read(kept.path()).unwrap(), b"img a");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn the_oldest_large_items_go_when_they_use_too_much_space() {
     let folder = folder("large-limit");
     let mut store = Store::open(&folder.join("history.db")).unwrap();
@@ -535,5 +553,6 @@ fn the_oldest_large_items_go_when_they_use_too_much_space() {
     assert!(store.get("text").unwrap().is_some() && store.get("i0").unwrap().is_none());
     expire(&mut store, &Limits { bytes: 0, ..NO_LIMITS }, now());
     assert_eq!((order(&store).len(), saved_files(&folder)), (21, 20), "the latest always stay");
+    drop(store); // Windows deletes no open files
     std::fs::remove_dir_all(folder).unwrap();
 }

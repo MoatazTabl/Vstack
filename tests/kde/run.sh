@@ -176,6 +176,7 @@ if [ "${PART:-}" = images ]; then
     same 'images can be pasted in order' image/png ~/image.png
     press $open wait 400 key 29+42+111 wait 300 key 1 wait 12500
     expect 'their files are deleted with them' 0 "$(saved)"
+    same 'but what is on the clipboard stays whole' image/png ~/image.png
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi

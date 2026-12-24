@@ -115,7 +115,17 @@ impl Clipboard {
         qh: &QueueHandle<Desktop>,
     ) {
         let Some(device) = &self.device else { return };
-        let mut formats = contents(item, files, plain);
+        let detached = files.iter().map(|(mime, file)| {
+            let copy = large::detach(file).map_or_else(
+                |error| {
+                    eprintln!("vstack-kde: a large copy only lasts until it is deleted: {error}");
+                    file.clone()
+                },
+                Arc::new,
+            );
+            (mime.clone(), copy)
+        });
+        let mut formats = contents(item, &detached.collect(), plain);
         formats.push((MARKER.into(), Contents::Bytes(Arc::default())));
         if watch.is_some() {
             // KDE's own clipboard doesn't read these.
