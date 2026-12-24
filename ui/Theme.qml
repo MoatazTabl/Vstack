@@ -8,6 +8,7 @@ QtObject {
     readonly property color second: "#c9d0d9"
     readonly property color hint: "#b9c1cc"
     readonly property color glass: "#11151b"
+    readonly property real glassOpacity: 0.84  // where what is behind it is blurred
     readonly property color code: "#f6dc6b"
     readonly property color link: "#a9d0ee"
     readonly property color text: "#f8f9fc"
