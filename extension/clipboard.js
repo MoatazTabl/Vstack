@@ -7,6 +7,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {HTML, RTF, TEXT, htmlToText, makeItem} from './history.js';
+import {REST_MS, isPaste} from './sequence.js';
 
 Gio._promisify(Meta.Selection.prototype, 'transfer_async');
 Gio._promisify(Gio.OutputStream.prototype, 'write_all_async');
@@ -24,6 +25,7 @@ const SOURCES = [
     [RTF, [RTF, 'application/rtf']],
 ];
 const HELPER_TIMEOUT_MS = 500;
+const ORDER_TIMEOUT_MS = 3000;  // nobody waits for this one with a key pressed
 const RELEASE_TIMEOUT_MS = 1000;
 const HELD_MODIFIERS = Clutter.ModifierType.SHIFT_MASK | Clutter.ModifierType.CONTROL_MASK |
     Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK;
@@ -42,10 +44,15 @@ export class Clipboard {
     /**
      * @param {string} helperPath
      * @param {Function} onCopy called with each new item
+     * @param {Function} onPasted called with the number of an offer() once an app pasted it
+     * @param {Function} onReplaced called with its number if something else is on the clipboard now
      */
-    constructor(helperPath, onCopy) {
+    constructor(helperPath, onCopy, onPasted, onReplaced) {
         this._helperPath = helperPath;
         this._onCopy = onCopy;
+        this._onPasted = onPasted;
+        this._onReplaced = onReplaced;
+        this._watched = null;  // the last offer(): its number, and since when it is on the clipboard
         this._timeouts = new Set();
         this._selection = global.display.get_selection();
         this._selection.connectObject('owner-changed', (_selection, type, source) => {
@@ -64,6 +71,7 @@ export class Clipboard {
         this._cancelCapture();
         this._timeouts.forEach(id => GLib.source_remove(id));
         this._timeouts.clear();
+        this._watched = null;
         this._helper?.force_exit();
         this._helper = null;
         this._keyboard = null;
@@ -91,9 +99,12 @@ export class Clipboard {
         if (source === this._ownSource)
             return;
         if (this._selection.get_mimetypes(CLIPBOARD).includes(MARKER)) {
+            if (this._watched)
+                this._watched.since = GLib.get_monotonic_time();
             this._helperReady?.();
             return;
         }
+        this._stopWatching();
         // When an app quits, GNOME offers its last copy again as plain text. That is not a new copy.
         if (GLib.get_monotonic_time() - (this._ownerLostAt ?? 0) < 50000 && source instanceof Meta.SelectionSourceMemory)
             return;
@@ -185,33 +196,70 @@ export class Clipboard {
         keys.reverse().forEach(key => press(key, Clutter.KeyState.RELEASED));
     }
 
+    /** Put an item on the clipboard for the user to paste. False if that didn't work. */
+    offer(item, number) {
+        this._watched = {number, since: Infinity};
+        return this._offerAll(item, number);
+    }
+
+    /** Get ready for offer(), which is slower the first time. */
+    prepare() {
+        this._startHelper();
+    }
+
+    _onRead(number) {
+        const watched = this._watched;
+        if (watched?.number !== number || watched.read || !isPaste((GLib.get_monotonic_time() - watched.since) / 1000))
+            return;
+        watched.read = true;
+        this._sleep(REST_MS).then(() => {
+            if (this._watched !== watched)
+                return;
+            this._watched = null;
+            this._onPasted(number);
+        });
+    }
+
+    _stopWatching() {
+        const watched = this._watched;
+        this._watched = null;
+        if (watched)
+            this._onReplaced(watched.number);
+    }
+
     _offerText(item) {
         const bytes = item.formats.get(TEXT) ?? new GLib.Bytes(new TextEncoder().encode(item.text));
         this._ownSource = Meta.SelectionSourceMemory.new(TEXT, bytes);
         this._selection.set_owner(CLIPBOARD, this._ownSource);
     }
 
-    /** Offer every saved format through the helper. False if it didn't take over in time. */
-    async _offerAll(item) {
+    /**
+     * Offer every saved format through the helper. False if it didn't take over in time.
+     * With a number, the helper tells when it is read.
+     */
+    async _offerAll(item, number) {
         this._startHelper();
         if (!this._helper)
             return false;
 
-        const data = {[MARKER]: ''};
+        const formats = {[MARKER]: ''};
         for (const [mime, bytes] of item.formats)
-            data[mime] = GLib.base64_encode(bytes.toArray());
-        data[TEXT] ??= GLib.base64_encode(new TextEncoder().encode(item.text));
+            formats[mime] = GLib.base64_encode(bytes.toArray());
+        formats[TEXT] ??= GLib.base64_encode(new TextEncoder().encode(item.text));
 
-        const ready = new Promise(resolve => (this._helperReady = () => resolve(true)));
+        let onReady;
+        const ready = new Promise(resolve => (onReady = () => resolve(true)));
+        this._helperReady = onReady;
         try {
             await this._helper.get_stdin_pipe().write_all_async(
-                new TextEncoder().encode(`${JSON.stringify(data)}\n`), GLib.PRIORITY_DEFAULT, null);
-            return await Promise.race([ready, this._sleep(HELPER_TIMEOUT_MS).then(() => false)]);
+                new TextEncoder().encode(`${JSON.stringify({number, formats})}\n`), GLib.PRIORITY_DEFAULT, null);
+            return await Promise.race([ready, this._sleep(number ? ORDER_TIMEOUT_MS : HELPER_TIMEOUT_MS).then(() => false)]);
         } catch (error) {
             console.warn(`Vstack: clipboard helper failed: ${error.message}`);
             return false;
         } finally {
-            this._helperReady = null;
+            if (this._helperReady === onReady)
+                this._helperReady = null;
         }
     }
 
@@ -219,16 +267,35 @@ export class Clipboard {
         if (this._helper)
             return;
         try {
-            const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDIN_PIPE});
+            const launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE,
+            });
             launcher.setenv('GDK_BACKEND', 'x11', true);
             const helper = launcher.spawnv(['gjs', '-m', this._helperPath]);
             helper.wait_async(null, () => {
-                if (this._helper === helper)
-                    this._helper = null;
+                if (this._helper !== helper)
+                    return;
+                this._helper = null;
+                this._stopWatching();
             });
             this._helper = helper;
+            this._listen(new Gio.DataInputStream({base_stream: helper.get_stdout_pipe()}));
         } catch (error) {
             console.warn(`Vstack: clipboard helper did not start: ${error.message}`);
         }
+    }
+
+    /** The helper writes a line with the number of an offer each time it is read. */
+    _listen(stream) {
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, null, (_stream, result) => {
+            let line = null;
+            try {
+                [line] = stream.read_line_finish_utf8(result);
+            } catch {}
+            if (line === null)
+                return;
+            this._onRead(Number(line));
+            this._listen(stream);
+        });
     }
 }
