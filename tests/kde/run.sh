@@ -11,18 +11,23 @@ if [ -z "${VSTACK_TEST_HOME:-}" ]; then
     env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
         VSTACK_TEST_HOME="$VSTACK_TEST_HOME" HOME="$VSTACK_TEST_HOME" XDG_RUNTIME_DIR="$VSTACK_TEST_HOME/run" \
         XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LANG=C.UTF-8 \
-        timeout 170 dbus-run-session -- bash "$(realpath "$0")" "$press"
-    exit
+        timeout 185 dbus-run-session -- bash "$(realpath "$0")" "$press"
+    exit $?
 fi
 
 press=$1
 note=$HOME/note.txt
-open='key 125+42+47' # Meta+Shift+V, by position
+trap 'kill $(jobs -p) 2> /dev/null' EXIT
+open='key 125+47' # Meta+V, by position
 failed=0
 mkdir -p ~/.config ~/.local/share/applications
 printf '[Layout]\nUse=true\nLayoutList=us,ara\n' > ~/.config/kxkbrc
 printf '[Desktop Entry]\nType=Application\nName=press\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' \
     "$press" > ~/.local/share/applications/press.desktop
+
+# As it was with an earlier version of Vstack: KDE's own clipboard history has Meta+V.
+printf '[plasmashell]\nshow-on-mouse-pos=Meta+V\\tMeta+Y,Meta+V,Show Clipboard Items at Mouse Position\n
+[vstack]\nopen=Meta+{\\tMeta+Shift+V,Meta+{\\tMeta+Shift+V,Open clipboard history\n' > ~/.config/kglobalshortcutsrc
 
 kwin_wayland --version
 kwin_wayland --virtual --width 1280 --height 720 --no-lockscreen --socket vstack-test > ~/kwin.log 2>&1 &
@@ -41,6 +46,13 @@ busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.g
 for n in $(seq 205); do seed "filler$n" "filler$n"; done
 # Plasma puts its latest copy back at login. It may have been removed from the history, so it isn't saved.
 printf restored | wl-copy
+accel() { # method, signature and values
+    busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel "$@"
+}
+klipper=(4 plasmashell show-on-mouse-pos plasmashell 'Show Clipboard Items at Mouse Position')
+accel doRegister as "${klipper[@]}" > /dev/null
+accel setShortcutKeys 'asa(ai)u' "${klipper[@]}" 1 4 $((0x10000056)) 0 0 0 2 > /dev/null
+klipper_before=$(accel shortcutKeys as "${klipper[@]}")
 VSTACK_DEBUG=1 vstack-kde 2> ~/vstack.log &
 kde=$!
 echo start > "$note"
@@ -65,12 +77,26 @@ printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
 press move 640,360 click wait 300 $open wait 500 key 28 wait 500
 check 'Enter pastes the latest copy, not a password' three
 expect 'what Plasma put back at login is not saved' 'a(ssbas) 0' "$(vstack Search su restored 9)"
+meta_v="*4 $((0x10000056)) 0 0 0*" meta_y="*4 $((0x10000059)) 0 0 0*"
+expect "Meta+V was KDE's own at first" "$meta_v" "$klipper_before"
+klipper_after=$(accel shortcutKeys as "${klipper[@]}")
+expect 'Vstack took Meta+V over' "$meta_v" "$(accel shortcutKeys as 4 vstack open Vstack 'Open clipboard history')"
+[[ "$klipper_after" != $meta_v ]]
+expect "and KDE's own only lost that one" "0$meta_y" "$?$klipper_after"
 press $open wait 400 key 108 wait 100 key 28 wait 500
 check 'Down and Enter paste an older copy' threetwo
 press $open wait 400 key 1 wait 300 key 45 wait 200
 check 'Esc closes without pasting' threetwox
 press $open wait 400 move 5,5 click wait 300 move 640,360 wait 100 key 21 wait 200
 check 'a click outside closes without pasting' threetwoxy
+press $open wait 400 $open wait 300 key 14 key 45 wait 200
+check 'the shortcut closes the popup' threetwoxx
+press key 14 key 14 key 45 key 21 wait 100
+# It opens at 648,282. After the second move it is at 632,282, left of the pointer.
+press $open wait 400 key 108 move 200,60 wait 200 $open wait 400 move 260,170 wait 100 move 1000,500 wait 100 $open wait 400
+press move 700,352 wait 200 click wait 500 move 640,360 wait 100
+check 'the shortcut moves the popup to the pointer' threetwoxytwo
+press key 14 key 14 key 14 wait 100
 press $open wait 400 key 108 wait 100 down 28 wait 2000 up 28 wait 500
 check 'a held Enter pastes once' threetwoxythree
 dbus-send --session --print-reply --dest=org.kde.keyboard /Layouts org.kde.KeyboardLayouts.setLayout uint32:1 > /dev/null
@@ -133,7 +159,14 @@ VSTACK_DEBUG=1 vstack-kde 2>> ~/vstack.log &
 kde=$!
 sleep 2
 expect 'it is done after the next login' 'a(ssbas) 0' "$(vstack Search su unwanted 9)"
-expect 'and nothing is left waiting' '' "$(ls ~/.local/state/vstack)"
+expect 'and nothing is left waiting' shortcut-taken "$(ls ~/.local/state/vstack)"
+
+# Give Meta+V back to KDE, like in System Settings. Vstack must not take it again at the next login.
+accel setForeignShortcutKeys 'asa(ai)' 4 vstack open Vstack 'Open clipboard history' 1 4 $((0x10000059)) 0 0 0 > /dev/null
+accel setForeignShortcutKeys 'asa(ai)' "${klipper[@]}" 1 4 $((0x10000056)) 0 0 0 > /dev/null
+kill $kde; wait $kde 2> /dev/null; login
+expect "KDE's own keeps Meta+V if the user wants that" "$meta_v" "$(accel shortcutKeys as "${klipper[@]}")"
+expect 'and Vstack keeps the shortcut that was picked' "$meta_y" "$(accel shortcutKeys as 4 vstack open Vstack 'Open clipboard history')"
 
 # Damage the file behind the daemon's back. The latest copies must end up in the new one.
 printf before | wl-copy; sleep 0.6

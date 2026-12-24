@@ -97,7 +97,7 @@ Found by trying everyday cases after milestone 3.
 ## Milestone 5: ready for daily use
 
 - Settings page, including the shortcut, excluded apps and limits.
-- A default shortcut that doesn't clash: Copyous, another GNOME clipboard manager, also uses Super+Shift+V. Pick another one, or notice the clash and say so.
+- Notice when another GNOME extension uses Super+V too, and say so.
 - Top bar icon: pause capture, clear history, settings.
 - Start at login.
 - A `.deb` package for Ubuntu.
@@ -114,10 +114,10 @@ KDE, then Windows, then macOS. They reuse the Rust core and get their own popup,
 
 - Typing with input methods in the search field.
 - Copies that carry only HTML.
-- The shortcut in keyboard layouts where Shift+V gives neither V nor {, which is what Arabic gives.
+- The shortcut in keyboard layouts where the V key gives neither V nor ر, which is what Arabic gives.
 - Icons, and following KDE's accent color and font.
 
-Windows and macOS are only a plan so far.
+Windows and macOS are only a plan so far. The shortcut is Super+V everywhere, which is Win+V on Windows. macOS needs another one, because Cmd+V pastes there.
 
 ## Milestone 7: search text inside screenshots
 

@@ -13,6 +13,7 @@ import {placePopup} from './position.js';
 const WIDTH = 360;
 const MAX_HEIGHT = 420;
 const POINTER_GAP = 12;
+const MOVED = 24;  // how far the pointer may go before the hotkey moves the popup instead of closing it
 const POOL_SIZE = 10;
 const PREVIEW_CHARS = 400;
 const PREVIEW_LINES = 3;
@@ -326,10 +327,12 @@ export class Popup {
     }
 
     toggle() {
-        if (this.isOpen)
-            this.close();
-        else
+        if (!this.isOpen)
             this.open();
+        else if (this._pointerIsAway())
+            this._place();  // what was typed and selected stays
+        else
+            this.close();
     }
 
     open() {
@@ -338,15 +341,29 @@ export class Popup {
         this._cancelWarmUp();
         this._grab = Main.pushModal(this.panel, {actionMode: Shell.ActionMode.POPUP});
 
+        this._place();
+        this.panel.grab_key_focus();
+
+        this._logFirstPaint(start);
+    }
+
+    /** Put the panel beside the pointer. */
+    _place() {
         const [x, y] = global.get_pointer();
         const {index} = Main.layoutManager.currentMonitor;
         const [width, height] = this.panel.get_size();
         const position = placePopup({x, y}, {width, height},
             Main.layoutManager.getWorkAreaForMonitor(index), POINTER_GAP * this._scale);
         this.panel.set_position(position.x, position.y);
-        this.panel.grab_key_focus();
+        this._origin = [x, y];
+    }
 
-        this._logFirstPaint(start);
+    /** Whether the pointer left the place that the panel was put beside, and isn't on the panel. */
+    _pointerIsAway() {
+        const [x, y] = global.get_pointer();
+        const {x: left, y: top, width, height} = this.panel;
+        const onPanel = x >= left && x < left + width && y >= top && y < top + height;
+        return !onPanel && Math.hypot(x - this._origin[0], y - this._origin[1]) > MOVED * this._scale;
     }
 
     close() {
