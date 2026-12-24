@@ -1,4 +1,5 @@
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
@@ -7,7 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Clipboard} from './clipboard.js';
 import {Daemon} from './daemon.js';
-import {History} from './history.js';
+import {History, TEXT, makeItem} from './history.js';
 import {Pill} from './pill.js';
 import {Popup} from './popup.js';
 import {Sequence} from './sequence.js';
@@ -28,11 +29,13 @@ export default class VstackExtension extends Extension {
         this._sequence = new Sequence(() => this._onSequenceChanged());
         this._pill = new Pill(() => this._popup.toggle(), () => this._sequence.cancel());  // below the popup
         this._popup = new Popup(this._history, this._sequence, (item, plain) => this._paste(item, plain).catch(logError),
-            query => this._daemon.search(query));
+            query => this._daemon.search(query), item => this._load(item),
+            (item, text) => this._pasteEdited(item, text).catch(logError));
         this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
             () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'),
-            path => this._onDamaged(path), ids => this._history.expire(ids));
-        this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item),
+            path => this._onDamaged(path), ids => this._history.expire(ids),
+            (certain, guessed) => this._history.setSecrets(certain, guessed));
+        this._clipboard = new Clipboard(`${this.path}/helper.js`, (item, source) => this._history.add(item, source),
             number => this._onPasted(number), number => {
                 if (this._sequence.isWaiting(number))
                     this._sequence.cancel();
@@ -95,6 +98,20 @@ export default class VstackExtension extends Extension {
         await this._clipboard.paste(item, plain);
     }
 
+    /** Paste what the user made of an item, which stays as it was. */
+    async _pasteEdited(item, text) {
+        if (text === item.text) {
+            await this._paste(item, false);
+            return;
+        }
+        this._sequence.cancel();
+        this._history.add(makeItem(text, new Map([[TEXT, new GLib.Bytes(new TextEncoder().encode(text))]])));
+        const [edited] = this._history.items;
+        if (this._history.secrets.get(item.id))
+            this._history.mark(edited, true);  // what became of a password is one too
+        await this._clipboard.paste(edited, true);
+    }
+
     // Pasting in order
 
     _onSequenceChanged() {
@@ -108,7 +125,7 @@ export default class VstackExtension extends Extension {
         }
         if (!next.item)
             return;  // the last one was pasted
-        this._pill.showNext(next);
+        this._pill.showNext(next, this._history.secrets.has(next.item.id));
         if (this._sequence.needsOffer)
             this._offerNext().catch(logError);
     }

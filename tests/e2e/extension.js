@@ -364,7 +364,7 @@ export default class E2E extends Extension {
                 await this._press(key);
             await sleep(150);
         };
-        const [A, B, E, R, Z] = [30, 48, 18, 19, 44];
+        const [A, B, E, F, H, L, R, Z] = [30, 48, 18, 33, 35, 38, 19, 44];
 
         await until(() => pid() > 0, 'D-Bus starts the daemon');
         const data = `${GLib.get_user_data_dir()}/vstack`;
@@ -383,6 +383,17 @@ export default class E2E extends Extension {
         await type(Z, E, B, A, R);  // typo for "zebra"
         check(popup._items.length === 1 && popup._items[0].text.includes('zebra'), `finds an old copy despite a typo, got ${popup._items.length}`);
         await this._shot('search-full', Main.layoutManager.primaryMonitor);
+        await this._press(ESC);
+        await open();
+        await type(L, V, P, F, H);  // the keys of the Arabic word
+        check(popup._items.length === 1 && popup._items[0].text.includes('zebra'), `finds it in the wrong layout, got ${popup._items.length}`);
+
+        const {monitors: [monitor]} = Main.layoutManager;
+        await this._press(LEFTCTRL, E);
+        await until(() => popup._editor.visible, 'an old copy is loaded into the editor');
+        check(popup._field.text === exact && !popup._list.visible && !popup._header.visible, `with its whole text: ${popup._field.text}`);
+        await this._press(ESC);
+        check(popup.isOpen && !popup._editor.visible && popup._items.length === 1 && popup._entry.visible, 'Esc goes back to the search');
         await this._press(ENTER);
         await until(() => texts()[0] === exact, 'an old copy is loaded and moves to the top');
         check(new TextDecoder().decode(vstack._history.items[0].formats.get(TEXT).toArray()) === exact, 'its bytes are exact');
@@ -404,6 +415,41 @@ export default class E2E extends Extension {
         this._log(`daemon idle: ${proc('status').match(/VmRSS:\s+(.*)/)[1]} RSS, ${proc('smaps_rollup').match(/Pss:\s+(.*)/)[1]} Pss, ` +
             `${used} CPU ticks in 5 s`);
         check(used <= 1, 'the daemon does nothing when idle');
+
+        // Passwords and keys
+        const {_popup: shown} = vstack;  // the one from before the lock is gone
+        copy('Summer2024!');
+        const secret = vstack._history.items[0];
+        await until(() => vstack._history.secrets.has(secret.id), 'the daemon finds a password');
+        await this._press(LEFTMETA, V);
+        const [card] = shown._cards;
+        check(!card._label.text.includes('Summer') && !card.accessible_name.includes('Summer') && card._label.text.includes('••••'),
+            `it is hidden: ${card._label.text}`);
+        check(card.height <= 90, `compact, got ${card.height}`);
+        await this._shot('secret', monitor);
+        await this._press(LEFTCTRL, E);
+        await until(() => shown._editor.visible && shown._field.text === 'Summer2024!', 'the editor shows it');
+        check(card._label.text.includes('Looks like'), `it is only a guess: ${card._label.text}`);
+        const mark = async label => {
+            check(shown._mark.label === label, `the button says ${shown._mark.label}`);
+            const [mx, my] = shown._mark.get_transformed_position();
+            await this._move(mx + shown._mark.width / 2, my + shown._mark.height / 2);
+            await this._click();
+            await until(() => !shown._editor.visible, 'back to the list');
+        };
+        await mark('Not a password');
+        check(card._label.text === 'Summer2024!', `it is shown again: ${card._label.text}`);
+        await sleep(300);
+        check(!vstack._history.secrets.has(secret.id), 'the daemon knows that too');
+        await this._press(LEFTCTRL, E);
+        await until(() => shown._editor.visible, 'the editor opens again');
+        await mark('It\'s a password');
+        await until(() => card._label.text.includes('deleted soon'), 'now it is certain');
+        await sleep(300);
+        check(vstack._history.secrets.get(secret.id) === true, 'for the daemon too');
+        await this._press(ESC);
+        vstack._history.remove(secret);
+        await until(idle, 'stored');
 
         // Down, and it can't come back.
         const link = GLib.getenv('E2E_DAEMON');
@@ -646,6 +692,13 @@ export default class E2E extends Extension {
 
         await start(['gjs', '-m', `${this.path}/app.js`], 'test app opens');
         const app = global.display.focus_window;
+        // Leaving the corner where the pointer starts can open the overview.
+        await this._move(960, 540);
+        await this._move(700, 300);
+        await sleep(500);
+        Main.overview.hide();
+        await until(() => !Main.overview.visible, 'the overview is closed');
+        await sleep(500);
         await this._press(F5);
         await until(() => history.items.length === 1, 'a copy is captured');
         check(history.items[0].text === text && history.items[0].rich && history.items[0].formats.size === 3, 'captured with all formats');
@@ -664,7 +717,36 @@ export default class E2E extends Extension {
             check(history.items.some(i => i.text === `hunter2 ${hint}`) === saved, `password marker "${hint}"`);
             check(read_[0] === 'x-kde-passwordManagerHint' && (saved || read_.length === 1), 'a secret itself is never read');
         }
+        // What Chromium offers for a copy from Bitwarden's extension, and from its web page
+        for (const [text_, address, secret] of [
+            ['moonlight', 'chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html', true],
+            ['daylight', 'https://example.com/nngceckbapebfimnlniiiahkandclblb', false],
+        ]) {
+            vstack._clipboard._selection = {
+                get_mimetypes: () => ['text/plain;charset=utf-8', 'chromium/x-source-url'],
+                transfer_async: async (_type, mime, size, stream) => {
+                    const bytes = new TextEncoder().encode(mime.startsWith('chromium') ? address : text_);
+                    stream.write_all(size < 0 ? bytes : bytes.slice(0, size), null);
+                },
+            };
+            await vstack._clipboard._capture();
+            await sleep(500);
+            check(history.items[0].text === text_ && history.secrets.has(history.items[0].id) === secret, `${text_}: a password is ${secret}`);
+            history.remove(history.items[0]);
+        }
+        await until(() => history.secrets.size === 0, 'they are gone');
         vstack._clipboard._selection = selection;
+        check(vstack._clipboard._focus.includes('io.github.vstack.TestApp'), `the app of a copy: ${vstack._clipboard._focus}`);
+        check(history.secrets.size === 0, 'nothing is a password so far');
+        // The same app under the name of a password manager
+        await start(['env', 'E2E_APP=org.keepassxc.KeePassXC', 'gjs', '-m', `${this.path}/app.js`], 'password manager opens');
+        await this._press(F7);
+        await until(() => history.items[0].text === 'only & html', 'its copy is noticed');
+        await until(() => history.secrets.get(history.items[0].id), 'and is a password');
+        global.display.focus_window.delete(global.get_current_time());
+        await until(() => global.display.focus_window === app, 'it is closed');
+        history.remove(history.items[0]);
+        await sleep(700);
         history.remove(history.items[0]);
         await this._press(F8);
         await sleep(300);
@@ -695,6 +777,35 @@ export default class E2E extends Extension {
             await sleep(200);
             check(history.items.length === 2, 'plain paste adds nothing');
         }
+
+        // Changed before it is pasted
+        getInputSourceManager().inputSources[0].activate(true);
+        await sleep(300);
+        await open();
+        await this._press(LEFTCTRL, 18);
+        await until(() => popup._editor.visible, 'Ctrl+E opens the editor');
+        check(popup._field.text === text, `with the text: ${popup._field.text}`);
+        for (const key of [45, 21])  // x and y
+            await this._press(key);
+        await this._press(LEFTSHIFT, ENTER);
+        const monitor = Main.layoutManager.primaryMonitor;
+        await this._shot('editor', monitor);
+        await this._press(ENTER);
+        await until(() => read('app.json'), 'the edited text is pasted');
+        const got = JSON.parse(read('app.json'));
+        GLib.unlink(`${out}/app.json`);
+        check(got['text/plain;charset=utf-8'] === `xy\n${text}` && !got['text/html'], `as text: ${JSON.stringify(got)}`);
+        check(history.items.length === 3 && history.items[0].text === `xy\n${text}` && history.items[1].text === text, 'and saved beside the original');
+        history.remove(history.items[0]);
+        await open();
+        const edit = popup._cards[0]._edit;
+        const [ex, ey] = edit.get_transformed_position();
+        await this._move(ex + edit.width / 2, ey + edit.height / 2);
+        await this._click();
+        await until(() => popup._editor.visible, 'the icon opens it too');
+        await this._press(ENTER);
+        await pasted('without a change', true);
+        check(history.items.length === 2, 'nothing new without a change');
 
         // The helper is gone: formatted items still paste, as text.
         const helper = vstack._clipboard._helper;

@@ -2,8 +2,9 @@
 # Tries the installed KDE version in a hidden KWin on Wayland, with its own settings and history:
 #     cargo build -p vstack-kde --example press && tests/kde/run.sh target/debug/examples/press
 # With SCREENS=2 it only tries what is different with two screens, with PART=order only undo and
-# pasting in order, with PART=images only images, files and long text, and with PART=days only older
-# copies, links, the menu in the system tray and the settings. That one also needs sqlite3 or python3.
+# pasting in order, with PART=images only images, files and long text, with PART=edit only changing a copy
+# before it is pasted, and passwords and keys, and with PART=days only older copies, links, the menu in the
+# system tray and the settings. That one also needs sqlite3 or python3.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
 set -u
 if [ -z "${VSTACK_TEST_HOME:-}" ]; then
@@ -40,10 +41,12 @@ sleep 2
 # More than the popup keeps in memory. The oldest one can only be found by the daemon.
 seed() {
     busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
-        Add 'ssba(say)' "$1" "$2" false 1 'text/plain;charset=utf-8' ${#2} $(printf %s "$2" | od -An -tu1) > /dev/null
+        Add 'ssba(say)' "$1" "$2" false 1 'text/plain;charset=utf-8' $(printf %s "$2" | wc -c) \
+        $(printf %s "$2" | od -An -v -tu1) > /dev/null
 }
 seed oldest zebra
 [ "${PART:-}" = days ] && seed link 'https://example.com/?utm_source=a&id=1'
+[ "${PART:-}" = edit ] && seed arabic مرحبا
 seed pin 'old pin'
 busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
     SetPinned sb pin true > /dev/null
@@ -140,6 +143,62 @@ if [ "${PART:-}" = order ]; then
     press key 29+30 key 28 wait 200 move 640,360 wait 100 $open wait 400 move 676,432 wait 100 click wait 200 move 676,388 wait 100 click wait 200
     press key 28 wait 500 $paste $paste
     check 'a click on an icon adds that copy to the order' "$(printf 'threefresh')"
+    [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = edit ]; then
+    clean='key 29+30 key 28 wait 200' # empty the editor
+    count() { vstack Search su "$1" 9 | cut -d' ' -f2; }
+    # The list is: three two one filler205 ... The keys 45 and 21 are x and y.
+    press move 640,360 click wait 300 $open wait 500 key 29+18 wait 700 key 45 wait 100 key 28 wait 600
+    check 'Ctrl+E changes a copy before it is pasted' xthree
+    expect 'and saves that beside the original' '1 a(ssba(say)a(st)) 2 "*" "xthree" * "*" "three" *' "$(count xthree) $(vstack Recent uu 0 2)"
+    press $clean $open wait 400 key 108 wait 100 key 29+18 wait 600 key 107 key 42+28 key 21 wait 100 key 28 wait 600
+    check 'Shift+Enter starts a new line' "$(printf 'three\ny')"
+    press $clean $open wait 400 key 29+18 wait 600 key 45 key 1 wait 300 key 28 wait 600
+    check 'Esc goes back without a change' "$(printf 'three\ny')"
+    press $clean $open wait 400 key 29+18 wait 600 key 28 wait 600
+    check 'and Enter without one pastes the copy' "$(printf 'three\ny')"
+    expect 'which is still saved once' 1 "$(count $'three\ny')"
+    press $clean $open wait 400 key 44 key 18 key 48 key 19 wait 500 key 29+18 wait 800 key 45 key 28 wait 700
+    check 'a copy older than the latest 200 can be changed too' xzebra
+    # l v p f h, with the Arabic layout in mind
+    press $clean $open wait 400 key 38 key 47 key 25 key 33 key 35 wait 600 key 28 wait 700
+    check 'a search in the wrong keyboard layout finds it' مرحبا
+    press $clean $open wait 400 key 28 wait 600 key 29+30 wait 100
+
+    # How many are deleted soon, and how many are only hidden
+    hidden() { vstack Secrets | sed -E 's/"[^"]*"//g; s/[a-z]//g' | xargs; }
+    printf 'Summer2024!' | wl-copy; sleep 0.6
+    expect 'what looks like a password is hidden, but kept' '0 1' "$(hidden)"
+    press $clean $open wait 500 key 106 wait 900 key 28 wait 600
+    check 'and can be pasted' 'Summer2024!'
+    expect "without ending up in KDE's own history" '*x-kde-passwordManagerHint*' "$(wl-paste --list-types)"
+    press $clean $open wait 400 key 29+18 wait 600 key 107 key 14 wait 100 key 28 wait 600
+    check 'and changed' Summer2024
+    press $clean $open wait 400 key 108 wait 100 key 15 wait 300 key 108 key 108 wait 100 key 28 wait 400 key 1 wait 200
+    expect 'the menu says that it is none' '0 0' "$(hidden)"
+    printf 'Summer2024!' | wl-copy; sleep 0.6
+    expect 'also if it is copied again' '0 0' "$(hidden)"
+    printf sunshine | wl-copy; sleep 0.6
+    press $open wait 400 key 15 wait 300 key 108 key 108 key 108 wait 100 key 28 wait 400 key 1 wait 200
+    expect 'and that a simple word is one' '1 0' "$(hidden)"
+    echo moonlight > ~/vault.txt
+    kwrite --desktopfile org.keepassxc.KeePassXC ~/vault.txt > ~/vault.log 2>&1 &
+    vault=$!
+    sleep 2.5
+    press key 29+30 wait 100 key 29+46 wait 500
+    expect 'a copy from a password manager is one' '2 0' "$(hidden)"
+    kill $vault; sleep 0.5
+    press move 640,360 click wait 200
+    printf 'Winter2022!' | wl-copy; sleep 0.6
+    expect 'and a copy after that is not' '2 1' "$(hidden)"
+    busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
+    sleep 0.6
+    press $(printf 'key 42+15 %.0s' {1..3}) key 57 wait 600 key 1 wait 300 # back over the other two switches
+    expect 'the settings turn that off' '0 0' "$(hidden)"
+    printf 'Winter2023!' | wl-copy; sleep 0.6
+    expect 'for new copies too' '0 0' "$(hidden)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi
@@ -241,7 +300,7 @@ if [ "${PART:-}" = days ]; then
     tabs=$(printf 'key 15 %.0s' {1..14})
     press $tabs key 57 wait 500 # over the other limits to Undo, which is only there after a lower limit
     expect 'and take it back' 'uuu 5000 0 500' "$(vstack Limits)"
-    press move 884,112 wait 100 click wait 500 key 57 wait 300 # the cross. Undo doesn't get this space any more
+    press move 884,86 wait 100 click wait 500 key 57 wait 300 # the cross. Undo doesn't get this space any more
     pick 7
     press wait 500 key 15 key 57 wait 500
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"

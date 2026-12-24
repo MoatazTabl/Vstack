@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use limits::Picked;
-use vstack_core::{Store, is_damage, set_aside};
+use vstack_core::{Mark, Store, is_damage, is_key, is_like_password, is_password_app, set_aside};
 use vstack_ipc::{APP_ID, Item, MAX_BYTES, Match, OBJECT_PATH, UNDO};
 use zbus::OwnedFd;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
@@ -43,6 +43,8 @@ struct History {
     on_add: Sender<()>,
     /// Hears about what was removed, by its number, and when.
     on_remove: Sender<(Instant, i64)>,
+    /// Hears when a password or key may have to be deleted earlier than was known.
+    on_secret: Sender<()>,
 }
 
 #[derive(Default)]
@@ -79,8 +81,18 @@ impl History {
         on_damage: Sender<()>,
         on_add: Sender<()>,
         on_remove: Sender<(Instant, i64)>,
+        on_secret: Sender<()>,
     ) -> Self {
-        Self { path, state: Mutex::default(), on_damage, on_add, on_remove }
+        Self { path, state: Mutex::default(), on_damage, on_add, on_remove, on_secret }
+    }
+
+    /// Exists if passwords and keys are treated like everything else.
+    fn keep_secrets(&self) -> PathBuf {
+        self.path.with_file_name("keep-secrets")
+    }
+
+    fn look_for_secrets(&self) {
+        let _ = self.on_secret.send(()); // nobody listens while quitting
     }
 
     fn wipe_later(&self, removed: Option<i64>) {
@@ -143,7 +155,23 @@ impl History {
             return Err(fdo::Error::InvalidArgs("an item needs an id and a format".into()));
         }
         let item = vstack_core::Item { id, text, pinned, formats, large: Vec::new() };
-        let pinned = self.run(|store| store.add(&item))?;
+        let is_text =
+            item.formats.iter().all(|(mime, _)| mime.starts_with("text/") && mime != "text/uri-list");
+        let mark = match &item.text {
+            _ if !is_text || !self.hide_secrets() => None,
+            text if is_key(text) => Some(Mark::Certain),
+            text => is_like_password(text).then_some(Mark::Guess),
+        };
+        let pinned = self.run(|store| {
+            let pinned = store.add(&item)?;
+            if let Some(mark) = mark {
+                store.mark(&item.id, mark)?;
+            }
+            Ok(pinned)
+        })?;
+        if mark == Some(Mark::Certain) {
+            self.look_for_secrets();
+        }
         let _ = self.on_add.send(()); // nobody listens while quitting
         Ok(pinned)
     }
@@ -197,16 +225,40 @@ impl History {
 
     /// Undo `remove`. Too late is no error.
     fn restore(&self, id: &str) -> fdo::Result<()> {
-        self.run(|store| store.restore(id))
+        self.run(|store| store.restore(id))?;
+        self.look_for_secrets();
+        Ok(())
     }
 
     fn set_pinned(&self, id: &str, pinned: bool) -> fdo::Result<()> {
-        self.run(|store| store.set_pinned(id, pinned))
+        self.run(|store| store.set_pinned(id, pinned))?;
+        if !pinned {
+            self.look_for_secrets();
+        }
+        Ok(())
     }
 
-    /// Remember the name of the app that an item was copied from.
-    fn set_app(&self, id: &str, app: &str) -> fdo::Result<()> {
-        self.run(|store| store.set_app(id, app))
+    /// Remember the name of the app that an item was copied from, unless it is empty. `source` is its id, or
+    /// several. What comes from a password manager is a password.
+    fn set_app(&self, id: &str, app: &str, source: &str) -> fdo::Result<()> {
+        let secret = is_password_app(source) && self.hide_secrets();
+        self.run(|store| {
+            if !app.is_empty() {
+                store.set_app(id, app)?;
+            }
+            if secret { store.mark(id, Mark::Certain) } else { Ok(()) }
+        })?;
+        if secret {
+            self.look_for_secrets();
+        }
+        Ok(())
+    }
+
+    /// The user says whether this is a password or key.
+    fn set_secret(&self, id: &str, secret: bool) -> fdo::Result<()> {
+        self.run(|store| store.mark(id, if secret { Mark::Yes } else { Mark::No }))?;
+        self.look_for_secrets();
+        Ok(())
     }
 
     /// The id, the app, and when it was last used in seconds since 1970. Unknown ids are left out.
@@ -229,7 +281,9 @@ impl History {
     /// Undo the last `clear`. Too late is no error.
     fn restore_cleared(&self) -> fdo::Result<()> {
         let Some(cleared) = self.state().cleared else { return Ok(()) };
-        self.run(|store| store.restore_batch(cleared))
+        self.run(|store| store.restore_batch(cleared))?;
+        self.look_for_secrets();
+        Ok(())
     }
 
     /// Newest first. May return fewer than `limit`: ask again from there until nothing comes back.
@@ -278,6 +332,32 @@ impl History {
         self.run(|store| Ok((store.count()?, store.used_bytes()? as u64)))
     }
 
+    /// The ids of what shouldn't be shown: passwords and keys, which are deleted a minute after their last use
+    /// unless they are pinned, and what only looks like one, which is kept.
+    fn secrets(&self) -> fdo::Result<(Vec<String>, Vec<String>)> {
+        self.run(|store| store.secrets())
+    }
+
+    /// Whether to look for those at all.
+    #[zbus(property)]
+    fn hide_secrets(&self) -> bool {
+        !self.keep_secrets().exists()
+    }
+
+    #[zbus(property)]
+    fn set_hide_secrets(&self, hide: bool) -> fdo::Result<()> {
+        let done = if hide {
+            fs::remove_file(self.keep_secrets()).or_else(|error| match error.kind() {
+                io::ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            })
+        } else {
+            File::create(self.keep_secrets()).map(drop)
+        };
+        done.map_err(|error| fdo::Error::Failed(format!("the setting can't be saved: {error}")))?;
+        if hide { Ok(()) } else { self.run(Store::forget_secrets) }
+    }
+
     /// One item, or none.
     fn get(&self, id: &str) -> fdo::Result<Vec<Item>> {
         Ok(self.run(|store| store.get(id))?.into_iter().map(to_ipc).collect())
@@ -291,7 +371,7 @@ impl History {
             .collect())
     }
 
-    /// These items were over a limit and are gone.
+    /// These items were over a limit, or were passwords and keys, and are gone.
     #[zbus(signal)]
     async fn expired(emitter: &SignalEmitter<'_>, ids: Vec<String>) -> zbus::Result<()>;
 
@@ -330,6 +410,41 @@ fn keep_limits(history: &InterfaceRef<History>, added: &Receiver<()>) {
         };
         if added.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
             return;
+        }
+    }
+}
+
+/// Delete passwords and keys when their time is up.
+fn delete_secrets(history: &InterfaceRef<History>, changed: &Receiver<()>) {
+    // After a start, pins that waited for the daemon arrive first.
+    let start = Instant::now();
+    loop {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+        let Ok(next) = zbus::block_on(history.get()).run(|store| store.next_secret(now)) else {
+            thread::sleep(EXPIRE_DELAY); // it is logged
+            continue;
+        };
+        let Some(left) = next else {
+            match changed.recv() {
+                Ok(()) => continue,
+                Err(_) => return,
+            }
+        };
+        let left = Duration::from_secs(left as u64).max(EXPIRE_DELAY.saturating_sub(start.elapsed()));
+        if !left.is_zero() {
+            if changed.recv_timeout(left) == Err(RecvTimeoutError::Disconnected) {
+                return;
+            }
+            continue;
+        }
+        match zbus::block_on(history.get()).run(|store| store.expire_secrets(now)) {
+            Ok(ids) => {
+                if let Err(error) = zbus::block_on(History::expired(history.signal_emitter(), ids)) {
+                    eprintln!("the popup was not told about removed copies: {error}");
+                }
+                prepare_search(history);
+            }
+            Err(_) => thread::sleep(EXPIRE_DELAY),
         }
     }
 }
@@ -374,7 +489,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (on_damage, damage) = channel();
     let (on_add, added) = channel();
     let (on_remove, removed) = channel();
-    let history = History::new(database()?, on_damage, on_add, on_remove);
+    let (on_secret, secret) = channel();
+    let history = History::new(database()?, on_damage, on_add, on_remove, on_secret);
     history.run(|_| Ok(()))?;
     zbus::block_on(async {
         let connection =
@@ -382,6 +498,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let history = connection.object_server().interface::<_, History>(OBJECT_PATH).await?;
         let limited = history.clone();
         thread::spawn(move || keep_limits(&limited, &added));
+        let secrets = history.clone();
+        thread::spawn(move || delete_secrets(&secrets, &secret));
         let wiped = history.clone();
         thread::spawn(move || wipe_removed(&wiped, &removed));
         thread::spawn(move || {

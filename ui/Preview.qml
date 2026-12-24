@@ -23,6 +23,12 @@ Item {
     // Whether an image is shown in its real size.
     property bool zoomed: false
     property bool moves: true
+    // Hears about keys before the editor.
+    property Item keyTarget
+    // Whether the text is changed before it is pasted, and the clip that it was at first.
+    property bool editing: false
+    property string editedId
+    readonly property alias edited: editor.text
     readonly property color accent: Theme.solid(copy)
     readonly property int windowX: mirrored ? -Theme.previewGap - width : Theme.previewGap
     readonly property bool done: progress >= 1
@@ -31,14 +37,27 @@ Item {
 
     signal closeClicked
     signal openClicked
+    signal editClicked
+    signal cancelClicked
+    signal showClicked
     signal pasteClicked
     signal valueClicked(string text)
     signal dragged(real x, real y)
 
+    function edit(id: string, text: string): void {
+        editedId = id;
+        editor.text = text;
+        editor.cursorPosition = 0;
+        field.contentY = 0;
+        editing = true;
+        editor.forceActiveFocus();
+    }
+
     // Close at once.
     function reset(): void {
         moves = false;
-        open = false;
+        open = editing = false;
+        editor.clear();
         progress = 0;
         moves = true;
     }
@@ -201,7 +220,7 @@ Item {
             Label {
                 height: 18
                 size: 14
-                text: preview.shown?.title ?? ""
+                text: preview.editing ? "Edit" : preview.shown?.title ?? ""
                 weight: 600
                 x: 36
                 y: 10
@@ -210,7 +229,7 @@ Item {
                 color: Theme.second
                 height: 15
                 size: 11
-                text: preview.shown?.details ?? ""
+                text: preview.editing ? "Enter pastes it, Shift+Enter starts a line" : preview.shown?.details ?? ""
                 width: 270
                 x: 36
                 y: 28
@@ -234,7 +253,7 @@ Item {
             Rectangle {
                 id: box
 
-                readonly property string kind: preview.shown?.kind ?? ""
+                readonly property string kind: preview.editing ? "edit" : preview.shown?.kind ?? ""
 
                 color: kind === "color" ? preview.accent : Theme.white(0.06)
                 height: Theme.panelHeight - 108
@@ -269,6 +288,52 @@ Item {
                         x: 16
                         y: 16
                     }
+                }
+                Flickable {
+                    id: field
+
+                    anchors.fill: parent
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    contentHeight: editor.height + 32
+                    visible: box.kind === "edit"
+
+                    TextEdit {
+                        id: editor
+
+                        Accessible.name: "Edit"
+                        Keys.forwardTo: [preview.keyTarget]
+                        color: Theme.main
+                        font.family: preview.copy?.kind === "code" ? Theme.mono : Theme.sans
+                        font.pixelSize: preview.copy?.kind === "code" ? 12 : preview.copy?.rtl ? 16 : 14
+                        height: Math.max(implicitHeight, field.height - 32)
+                        selectByMouse: true
+                        selectedTextColor: Theme.dark
+                        selectionColor: Theme.link
+                        textFormat: TextEdit.PlainText
+                        width: box.width - 32
+                        wrapMode: TextEdit.Wrap
+                        x: 16
+                        y: 16
+
+                        // Follow the cursor.
+                        onCursorRectangleChanged: {
+                            const top = cursorRectangle.y, bottom = top + cursorRectangle.height + 32;
+                            field.contentY = Math.max(bottom - field.height, Math.min(field.contentY, top), 0);
+                        }
+                    }
+                }
+                // A password or key
+                Label {
+                    anchors.centerIn: parent
+                    color: Theme.second
+                    height: 40
+                    horizontalAlignment: Text.AlignHCenter
+                    lineHeight: 1.3
+                    size: 12
+                    text: box.kind === "secret" ? preview.shown.text : ""
+                    visible: box.kind === "secret"
+                    width: 300
                 }
                 ListView {
                     id: code
@@ -353,7 +418,7 @@ Item {
                     clip: true
                     contentHeight: Math.max(height, picture.height)
                     contentWidth: Math.max(width, picture.width)
-                    visible: !!preview.shown?.picture
+                    visible: !preview.editing && !!preview.shown?.picture
 
                     // Whether it is larger than what is shown of it.
                     readonly property bool shrunk: picture.implicitWidth >= Math.floor(width * picture.scaling) || picture.implicitHeight >= Math.floor(height * picture.scaling)
@@ -433,13 +498,13 @@ Item {
                 }
                 // How far it is scrolled
                 Rectangle {
-                    readonly property Flickable view: box.kind === "code" ? code : filed.visible ? filed : prose
+                    readonly property Flickable view: box.kind === "code" ? code : filed.visible ? filed : field.visible ? field : prose
                     readonly property real extent: view.contentHeight - view.height
 
                     color: Theme.white(0.45)
                     height: Math.max(30, box.height * box.height / (box.height + extent))
                     radius: 2
-                    visible: box.kind !== "color" && !gallery.visible && extent > 1
+                    visible: box.kind !== "color" && box.kind !== "secret" && !gallery.visible && extent > 1
                     width: 4
                     x: box.width - 9
                     y: 6 + (box.height - 12 - height) * (view.contentY - view.originY) / extent
@@ -498,7 +563,7 @@ Item {
                 size: 13
                 text: ["Paste", "Paste 1 line"][preview.lines.length] ?? `Paste ${preview.lines.length} lines`
                 weight: 600
-                width: preview.lines.length || zoom.visible || link.visible ? 236 : box.width
+                width: box.width - (more.visible ? 104 : 0) - (link.visible ? 104 : 0)
                 x: 10
                 y: Theme.panelHeight - 48
 
@@ -513,25 +578,35 @@ Item {
                 text: "Open"
                 visible: box.kind === "link"
                 width: 98
-                x: 252
+                x: 148
                 y: Theme.panelHeight - 48
 
                 onClicked: preview.openClicked()
             }
+            // What else can be done, if there is something
             Pill {
-                id: zoom
+                id: more
+
+                readonly property bool zooms: gallery.visible && (preview.zoomed || gallery.shrunk)
+                readonly property string name: preview.editing ? "Cancel" : box.kind === "secret" ? "Show" : preview.lines.length ? "Clear lines" : zooms ? (preview.zoomed ? "Fit" : "Zoom in") : ["text", "code", "link", "color"].includes(box.kind) ? "Edit" : ""
 
                 back: Theme.quiet
                 height: 38
                 size: 13
-                text: preview.lines.length ? "Clear lines" : preview.zoomed ? "Fit" : "Zoom in"
-                visible: preview.lines.length > 0 || gallery.visible && (preview.zoomed || gallery.shrunk)
+                text: name
+                visible: name.length > 0
                 width: 98
                 x: 252
                 y: Theme.panelHeight - 48
 
                 onClicked: {
-                    if (preview.lines.length)
+                    if (name === "Cancel")
+                        preview.cancelClicked();
+                    else if (name === "Show")
+                        preview.showClicked();
+                    else if (name === "Edit")
+                        preview.editClicked();
+                    else if (preview.lines.length)
                         preview.lines = [];
                     else
                         preview.zoomed = !preview.zoomed;

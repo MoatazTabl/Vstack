@@ -31,7 +31,7 @@ use std::thread;
 use apps::Icons;
 use bus::{Limits, News, Request, Showing};
 use desktop::Order;
-use face::Around;
+use face::{Around, Secret};
 use files::Known;
 use kind::{Kind, Tab, color_values};
 use large::Files;
@@ -110,6 +110,10 @@ enum Paste {
     Lines {
         lines: Vec<usize>,
     },
+    /// The user changed it. That is a copy of its own.
+    Edited {
+        text: String,
+    },
     /// Something else instead, made from the item.
     Text {
         text: String,
@@ -132,8 +136,14 @@ enum Call {
     Tab {
         tab: usize,
     },
-    /// Returns what the preview shows.
+    /// Returns what the preview shows. A password or key only with `show`.
     Preview {
+        id: String,
+        show: bool,
+    },
+    /// Returns the text to edit, or null if there is none. `loading` if it has to be asked for again
+    /// once the item is loaded.
+    Edit {
         id: String,
     },
     /// Put an item on the clipboard.
@@ -151,6 +161,11 @@ enum Call {
     Paste,
     Pin {
         id: String,
+    },
+    /// The user says whether it is a password or key.
+    Mark {
+        id: String,
+        secret: bool,
     },
     Delete {
         id: String,
@@ -178,6 +193,9 @@ enum Call {
     },
     Limits {
         limits: Limits,
+    },
+    Secrets {
+        hide: bool,
     },
     /// Tell the settings how much is used now.
     Refresh,
@@ -250,7 +268,7 @@ impl App {
                 large::remember(&item.id, &files);
                 let change = self.list.add(item, files);
                 self.change(Some(change));
-                let origin = self.list.copied_from(app);
+                let origin = self.list.copied_from(app.name, app.id);
                 self.change(origin);
                 let _ = self.pointer.send(());
             }
@@ -286,6 +304,7 @@ impl App {
                 self.tray(picked, token);
                 return false;
             }
+            News::Secrets(secrets) => self.list.set_secrets(secrets),
             News::Origins(origins) => self.list.learn(origins),
             News::Expired(ids) => self.list.expire(&ids),
             News::Replaces(id, before) => self.list.replace(&id, &before),
@@ -350,7 +369,7 @@ impl App {
 
     fn around<'a>(&'a self, id: &str) -> Around<'a> {
         let (app, used_at) = self.list.origin(id);
-        Around { app, icon: self.icons.get(app), used_at, files: &self.known }
+        Around { app, icon: self.icons.get(app), used_at, files: &self.known, secret: self.list.secret(id) }
     }
 
     /// Pass a change on to the daemon.
@@ -430,7 +449,8 @@ impl App {
                 self.list.show_tab(Tab::ALL.get(tab).copied().unwrap_or_default());
                 self.show(true);
             }
-            Call::Preview { id } => return self.preview(&id),
+            Call::Preview { id, show } => return self.preview(&id, show),
+            Call::Edit { id } => return self.edit(&id),
             Call::Choose { id, how } => self.choose(&id, how),
             Call::Link { id, token } => {
                 if let Some(address) = self.item(&id).and_then(|item| links::address(&item.text)) {
@@ -441,6 +461,11 @@ impl App {
             Call::Pin { id } => {
                 let change = self.list.position(&id).and_then(|index| self.list.toggle_pin(index));
                 self.change(change);
+                self.show(false);
+            }
+            Call::Mark { id, secret } => {
+                let change = self.list.mark(id, secret);
+                self.change(Some(change));
                 self.show(false);
             }
             Call::Delete { id } => {
@@ -501,6 +526,7 @@ impl App {
                 self.messages.push(json!({"calm": self.is_calm()}));
             }
             Call::Refresh => drop(self.requests.send(Request::Limits(Showing::Update))),
+            Call::Secrets { hide } => drop(self.requests.send(Request::HideSecrets(hide))),
             Call::Limits { limits } => drop(self.requests.send(Request::SetLimits(limits))),
         }
         Value::Null
@@ -530,12 +556,12 @@ impl App {
         }
     }
 
-    fn show_settings(&mut self, showing: Showing, known: Option<(Limits, (u32, u64))>) {
+    fn show_settings(&mut self, showing: Showing, known: Option<(Limits, (u32, u64), bool)>) {
         let token = match showing {
             Showing::Open(token) => Some(token),
             Showing::Update => None,
         };
-        let count = known.map(|(_, (count, _))| match count {
+        let count = known.map(|(_, (count, _), _)| match count {
             1 => "1 copy".into(),
             0..1000 => format!("{count} copies"),
             _ => format!("{},{:03} copies", count / 1000, count % 1000),
@@ -544,10 +570,12 @@ impl App {
             0..1000 => format!("{megabytes} MB"),
             _ => format!("{} GB", f64::from(megabytes) / 1e3),
         };
-        let used = known.map(|((.., most), (_, bytes))| format!("{} of {}", files::size(bytes), space(most)));
-        let full = known.map(|((.., most), (_, bytes))| bytes as f64 / (f64::from(most) * 1e6));
+        let used =
+            known.map(|((.., most), (_, bytes), _)| format!("{} of {}", files::size(bytes), space(most)));
+        let full = known.map(|((.., most), (_, bytes), _)| bytes as f64 / (f64::from(most) * 1e6));
         self.messages.push(json!({"settings": {
-            "limits": known.map(|(limits, _)| limits),
+            "limits": known.map(|(limits, ..)| limits),
+            "secrets": known.map(|(.., hides)| hides),
             "count": count,
             "used": used,
             "full": full,
@@ -624,8 +652,11 @@ impl App {
     }
 
     /// If only the start of the item is known, ask for the rest.
-    fn preview(&mut self, id: &str) -> Value {
+    fn preview(&mut self, id: &str, show: bool) -> Value {
         let Some(item) = self.item(id) else { return Value::Null };
+        if let Some(secret) = self.list.secret(id).filter(|_| !show) {
+            return face::covered(item, secret, self.around(id));
+        }
         let full = self.full.as_ref().filter(|full| full.id == id);
         // Nothing is missing of an image: Qt asks for the picture by itself.
         let partial = full.is_none() && item.formats.is_empty() && item.large.is_empty();
@@ -637,8 +668,58 @@ impl App {
         face::preview(&shown, self.list.kind(item), self.around(id), partial)
     }
 
-    fn choose(&mut self, id: &str, how: Paste) {
+    fn edit(&self, id: &str) -> Value {
+        let Some(item) = self.item(id) else { return Value::Null };
+        if matches!(self.list.kind(item), Kind::Image | Kind::Files) {
+            return Value::Null;
+        }
+        let item = self.full.as_ref().filter(|full| full.id == id).unwrap_or(item);
+        if !item.large.is_empty() {
+            bus::notify("That copy is too long to be edited.");
+            return Value::Null;
+        }
+        if is_complete(item) {
+            return json!({"text": item.text});
+        }
+        let _ = self.requests.send(Request::Get(id.to_string()));
+        json!({"loading": true})
+    }
+
+    /// Paste what the user made of an item, which stays as it was.
+    fn offer_edited(&mut self, id: &str, text: &str) {
+        let (item, files) = match clipboard::text_item(text) {
+            Ok(item) => item,
+            Err(error) => {
+                eprintln!("vstack-kde: an edited copy can't be pasted: {error}");
+                bus::notify("The edited copy could not be pasted.");
+                return self.messages.push(json!({"close": true}));
+            }
+        };
+        let (app, secret) = (self.list.origin(id).0.to_string(), self.list.secret(id));
+        let _ = self.orders.send(Order::Offer(item.clone(), files.clone(), true, secret.is_some()));
+        large::remember(&item.id, &files);
+        let change = self.list.add(item, files);
+        self.change(Some(change));
+        let origin = self.list.copied_from(app, String::new());
+        self.change(origin);
+        if secret == Some(Secret::Certain)
+            && let Some(id) = self.list.get(0).map(|item| item.id.clone())
+        {
+            let change = self.list.mark(id, true); // what became of a password is one too
+            self.change(Some(change));
+        }
+        self.messages.push(json!({"offered": true}));
+    }
+
+    fn choose(&mut self, id: &str, mut how: Paste) {
         self.unorder();
+        if let Paste::Edited { text } = &how {
+            let item = self.full.as_ref().filter(|full| full.id == id).or(self.item(id));
+            if !item.is_some_and(|item| as_edited(&item.text) == *text) {
+                return self.offer_edited(id, text);
+            }
+            how = Paste::Rich; // nothing was changed
+        }
         let Some(item) = self.item(id).cloned() else {
             return self.messages.push(json!({"close": true}));
         };
@@ -663,12 +744,13 @@ impl App {
                 Err(error) => eprintln!("vstack-kde: a long copy can't be read: {error}"),
             }
         }
+        let secret = self.list.secret(&item.id).is_some();
         let order = match changed(&whole, kind, how) {
             Some(text) => {
                 let only = Item { text, formats: Vec::new(), large: Vec::new(), ..whole };
-                Order::Offer(only, Files::new(), true)
+                Order::Offer(only, Files::new(), true, secret)
             }
-            None => Order::Offer(whole, files, *how == Paste::Plain),
+            None => Order::Offer(whole, files, *how == Paste::Plain, secret),
         };
         let _ = self.orders.send(order);
         let change = self.list.touch(item);
@@ -705,6 +787,11 @@ fn is_complete(item: &Item) -> bool {
     !item.formats.is_empty() && item.large.is_empty()
 }
 
+/// The way a text comes back from Qt's editor if nothing was changed.
+fn as_edited(text: &str) -> String {
+    text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}'], "\n").replace('\u{a0}', " ")
+}
+
 /// How many are the same at the start, and then how many at the end.
 fn common(old: &[Value], new: &[Value]) -> (usize, usize) {
     let before = old.iter().zip(new).take_while(|(old, new)| old == new).count();
@@ -718,7 +805,7 @@ fn changed(item: &Item, kind: Kind, how: &Paste) -> Option<String> {
     match how {
         _ if kind == Kind::Image => None,
         Paste::Rich | Paste::Plain => None,
-        Paste::Text { text } => Some(text.clone()),
+        Paste::Text { text } | Paste::Edited { text } => Some(text.clone()),
         Paste::Clean => Some(links::clean(text)),
         Paste::Lines { lines } => {
             let all: Vec<&str> = text.lines().collect();

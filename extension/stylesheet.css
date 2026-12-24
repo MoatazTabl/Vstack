@@ -39,6 +39,9 @@
 .vstack-order:hover { background-color: #4f4f4f; }
 .vstack-order.placed { background-color: #ffffff; color: #1b1b1b; font-size: 11px; font-weight: bold; }
 .vstack-order.placed:hover { background-color: #dcdcdc; }
+.vstack-editor { background-color: #2d2d2d; border-radius: 6px; }
+.vstack-field { padding: 8px 10px; border: none; background-color: transparent; color: #f2f2f2; caret-color: #f2f2f2; selected-color: #202020; selection-background-color: #ffc247; font-weight: normal; }
+.vstack-field:focus { box-shadow: none; }  /* replaces the theme's coloured ring */
 .vstack-footer { padding-top: 8px; spacing: 6px; }
 .vstack-start, .vstack-forget { padding: 7px 14px; border-radius: 6px; }
 .vstack-start { background-color: #ffffff; color: #1b1b1b; font-weight: bold; }
@@ -73,6 +76,8 @@
 .light .vstack-action:hover { background-color: #d4d4d4; }
 .light .vstack-action:active { background-color: #c4c4c4; }
 .light .vstack-search { background-color: #ffffff; color: #1b1b1b; border-color: #b0b0b0; caret-color: #1b1b1b; selected-color: #ffffff; selection-background-color: #1d2b64; }
+.light .vstack-editor { background-color: #ffffff; }
+.light .vstack-field { color: #1b1b1b; caret-color: #1b1b1b; selected-color: #ffffff; selection-background-color: #1d2b64; }
 .light .vstack-search:focus { border-color: #6a6a6a; }
 
 .vstack-tip {

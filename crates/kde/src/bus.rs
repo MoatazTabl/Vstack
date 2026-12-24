@@ -16,6 +16,7 @@ use zbus::{Fd, OwnedFd};
 
 use crate::files::Known;
 use crate::large::{self, Files};
+use crate::paste::App;
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
 use crate::{Mailbox, state, tray};
 
@@ -54,6 +55,7 @@ pub enum Request {
     /// The limits, and how much is used.
     Limits(Showing),
     SetLimits(Limits),
+    HideSecrets(bool),
 }
 
 /// How many items are kept, for how many days (0 is forever), and how many megabytes.
@@ -70,7 +72,7 @@ pub enum Showing {
 
 pub enum News {
     /// Something was copied, probably in this app.
-    Copied(Item, Files, String),
+    Copied(Item, Files, App),
     /// Where items were copied from, and when they were last used. Sent before the items themselves.
     Origins(Vec<Origin>),
     /// The latest items, newest first, and after this many of them the other pinned ones. Sent at the start
@@ -78,8 +80,11 @@ pub enum News {
     Recent(Vec<Item>, usize),
     /// The items after the one with this id. Of their contents only the types.
     Older(String, Vec<Item>),
-    /// The limits, and how many items and bytes there are. Nothing if the daemon can't tell.
-    Limits(Showing, Option<(Limits, (u32, u64))>),
+    /// The limits, how many items and bytes there are, and whether passwords and keys are hidden. Nothing
+    /// if the daemon can't tell.
+    Limits(Showing, Option<(Limits, (u32, u64), bool)>),
+    /// The ids of all items that look like passwords and keys.
+    Secrets(Secrets),
     /// Something was picked in the menu of the system tray. The token lets a window come to the front.
     Tray(tray::Picked, String),
     /// Matches for the search with this number, without formats.
@@ -94,7 +99,7 @@ pub enum News {
     Damaged(String),
     /// An added item turned out to be pinned already.
     Pinned(String),
-    /// The daemon removed these, because they were over a limit.
+    /// The daemon removed these: they were over a limit, or passwords and keys.
     Expired(Vec<String>),
     /// The shortcut was pressed.
     Open,
@@ -116,6 +121,9 @@ pub struct Found {
     pub mimes: Vec<String>,
 }
 
+/// The ids of what is a password or key and deleted soon, and of what only looks like one.
+pub type Secrets = (HashSet<String>, HashSet<String>);
+
 /// The id, the name of the app, and seconds since 1970.
 pub type Origin = (String, String, i64);
 
@@ -135,7 +143,8 @@ trait History {
     fn remove(&self, id: &str) -> zbus::Result<()>;
     fn restore(&self, id: &str) -> zbus::Result<()>;
     fn set_pinned(&self, id: &str, pinned: bool) -> zbus::Result<()>;
-    fn set_app(&self, id: &str, app: &str) -> zbus::Result<()>;
+    fn set_app(&self, id: &str, app: &str, source: &str) -> zbus::Result<()>;
+    fn set_secret(&self, id: &str, secret: bool) -> zbus::Result<()>;
     fn origins(&self, ids: &[&str]) -> zbus::Result<Vec<Origin>>;
     fn clear(&self) -> zbus::Result<()>;
     fn restore_cleared(&self) -> zbus::Result<()>;
@@ -147,6 +156,11 @@ trait History {
     fn set_limits(&self, items: u32, days: u32, megabytes: u32) -> zbus::Result<()>;
     fn usage(&self) -> zbus::Result<(u32, u64)>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
+    fn secrets(&self) -> zbus::Result<Secrets>;
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn hide_secrets(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_hide_secrets(&self, hide: bool) -> zbus::Result<()>;
     #[zbus(signal)]
     fn expired(&self, ids: Vec<String>) -> zbus::Result<()>;
     // Asked for after every change instead: the daemon only finds damage while it does something.
@@ -395,6 +409,14 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
                 }
                 daemon.limits(Showing::Update).await;
             }
+            Ok(Request::HideSecrets(hide)) => {
+                if let Err(error) = daemon.history.set_hide_secrets(hide).await {
+                    eprintln!("vstack-kde: {error}");
+                    notify("The setting could not be saved.");
+                }
+                daemon.secrets().await;
+                daemon.limits(Showing::Update).await;
+            }
             Ok(Request::Change(change)) => {
                 daemon.queue.push(change);
                 daemon.queue.save(); // before it is sent, because that may take until after a logout
@@ -470,6 +492,9 @@ impl Daemon<'_> {
                 Err(error) => return Err(error),
             }
         }
+        if sent || self.stale {
+            self.secrets().await;
+        }
         if self.stale {
             let (items, count) = self.recent().await?;
             self.origins(&items).await;
@@ -521,8 +546,10 @@ impl Daemon<'_> {
     }
 
     async fn limits(&self, showing: Showing) {
-        let limits =
-            async { Ok::<_, zbus::Error>((self.history.limits().await?, self.history.usage().await?)) };
+        let limits = async {
+            let hides = self.history.hide_secrets().await?;
+            Ok::<_, zbus::Error>((self.history.limits().await?, self.history.usage().await?, hides))
+        };
         let limits =
             limits.await.inspect_err(|error| eprintln!("vstack-kde: the limits are not known: {error}"));
         self.news.send(News::Limits(showing, limits.ok()));
@@ -548,6 +575,13 @@ impl Daemon<'_> {
         });
         self.news.send(News::Found(number, found.collect()));
         let _ = self.check_damage().await;
+    }
+
+    async fn secrets(&self) {
+        match self.history.secrets().await {
+            Ok(secrets) => self.news.send(News::Secrets(secrets)),
+            Err(error) => eprintln!("vstack-kde: passwords and keys may be visible: {error}"),
+        }
     }
 
     /// The list also works without them.
@@ -599,7 +633,8 @@ async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<(boo
             return history.add_large(&item.id, &item.text, item.pinned, &item.formats, &files).await;
         }
         Change::Touch(id) => history.touch(id).await?,
-        Change::App { id, app } => history.set_app(id, app).await?,
+        Change::App { id, app, source } => history.set_app(id, app, source).await?,
+        Change::Lasting(Lasting::Secret { id, secret }) => history.set_secret(id, *secret).await?,
         Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,
         Change::Lasting(Lasting::Pin { id, pinned }) => history.set_pinned(id, *pinned).await?,
         Change::Lasting(Lasting::Clear) => history.clear().await?,

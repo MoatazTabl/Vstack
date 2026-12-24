@@ -6,6 +6,7 @@ export const TEXT = 'text/plain;charset=utf-8';
 export const HTML = 'text/html';
 export const RTF = 'text/rtf';
 export const MAX_ITEMS = 200;
+export const HIDDEN = '•'.repeat(12);  // instead of a password or key
 
 /** Readable text for a copy that came with HTML only. */
 export function htmlToText(html) {
@@ -48,15 +49,20 @@ const identical = (a, b) => a.formats.size === b.formats.size &&
 export class History {
     constructor(onChange, now = Date.now) {
         this.items = [];
+        /** What shouldn't be shown: the ids of passwords and keys, and whether that is certain. Then it is deleted soon. */
+        this.secrets = new Map();
         this._onChange = onChange;
         this._now = now;
         this._removals = [];
     }
 
-    add(item) {
+    /** `source` is the ids of the app it comes from, if that matters. */
+    add(item, source = '') {
         item = this.items.find(old => identical(old, item)) ?? item;
         this._toTop(item);
         this._onChange({type: 'add', id: item.id, item});
+        if (source)
+            this._onChange({type: 'source', id: item.id, source});
     }
 
     touch(item) {
@@ -110,6 +116,24 @@ export class History {
         const known = new Map(this.items.map(item => [item.id, item]));
         this.items = items.map(item => Object.assign(known.get(item.id) ?? item, {pinned: item.pinned}));
         this._onChange(null);
+    }
+
+    /** The daemon knows which items these are. */
+    setSecrets(certain, guessed) {
+        const secrets = new Map([...guessed.map(id => [id, false]), ...certain.map(id => [id, true])]);
+        if (secrets.size === this.secrets.size && [...secrets].every(([id, sure]) => this.secrets.get(id) === sure))
+            return;
+        this.secrets = secrets;
+        this._onChange(null);
+    }
+
+    /** The user says whether an item is a password or key. */
+    mark(item, secret) {
+        if (secret)
+            this.secrets.set(item.id, true);
+        else
+            this.secrets.delete(item.id);
+        this._onChange({type: 'secret', id: item.id, secret});
     }
 
     /** The daemon removed these. One that is pinned by now is kept here, and can still be pasted. */

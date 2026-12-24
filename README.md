@@ -37,7 +37,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Older copies:** scroll down to go back through the whole history. Each day before today has a heading.
 - **Links:** open one in your browser from its actions, or paste it without the tracking codes that Vstack knows, such as `utm_source`. The saved copy stays as it was.
 - **Tray icon:** a click opens Vstack. Its menu can pause or resume saving, clear the history, and open the settings.
-- **Settings:** how much history to keep, animations, and the drop beside the pointer.
+- **Settings:** how much history to keep, whether to hide passwords and keys, animations, and the drop beside the pointer.
 - **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it. Images can be shown in their real size.
 - **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
@@ -93,6 +93,7 @@ Press Super+V inside that window.
 | Ctrl+O | Open the selected link in the browser (KDE only) |
 | Tab | Actions, such as pasting code on one line (KDE only) |
 | Ctrl+Tab | Next tab (KDE only) |
+| Ctrl+E | Change the text before pasting it. Enter pastes, Shift+Enter starts a new line, Esc goes back. The changed text is saved as a copy of its own; the original stays |
 | Ctrl+P | Pin |
 | Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
 | Delete | Remove. On KDE only while the cursor is at the end of the search |
@@ -114,7 +115,13 @@ Search looks for each word you type, also inside longer words, in the full histo
 ## Privacy
 
 - The history is in `~/.local/share/vstack/history.db`. Only your user can read it, but it is **not encrypted**.
-- Passwords are skipped only if the app marks them (`x-kde-passwordManagerHint`). Others are saved like any text.
+- Passwords are skipped if the app marks them (`x-kde-passwordManagerHint`).
+- Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`) or from its extension in Chromium, Chrome and similar browsers, keys in a form that only keys have, such as those of GitHub, and whatever you call a password.
+- Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess.
+- **You decide:** "It's a password" and "Not a password" are in the actions (Tab) on KDE, and in the editor (Ctrl+E) on GNOME. "Not a password" stays, also if you copy the same thing again.
+- **What Vstack can't know:** a simple password, such as `sunshine`, that you copy from a note, from an extension in Firefox, or from a password field after making it visible. Say that it's a password, or pause Vstack first. While a password field shows dots, browsers copy nothing from it, and the password managers built into Chromium and Firefox mark what they copy.
+- To turn all this off, use the settings on KDE, or `gnome-extensions prefs vstack@moataztabl.github.io` on GNOME.
+- Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
 - Vstack itself never uses the network. Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
@@ -127,6 +134,7 @@ Search looks for each word you type, also inside longer words, in the full histo
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.
+- Text over 64 KB can't be edited before pasting.
 - A copy over 50 MB (100 KB on GNOME) is not saved, and you get a notice.
 - Anything over 64 KB, and every image, is a file of its own in `~/.local/share/vstack/history.files`. It is passed on as an open file, so it never has to fit in the memory of Vstack. It is overwritten and deleted together with its copy.
 - GNOME doesn't show images and long text that the KDE version saved.

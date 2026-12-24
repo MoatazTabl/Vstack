@@ -26,6 +26,7 @@ use crate::bus::News;
 use crate::desktop::{Desktop, Quiet};
 use crate::files::{self, GNOME_FILES, URI_LIST};
 use crate::large::{self, Files, is_image};
+use crate::paste::App;
 use crate::{Mailbox, bus, lock};
 
 /// Of a long text. The rest can be pasted, but not found.
@@ -35,6 +36,10 @@ const MAX_LIST: u64 = 1_000_000;
 pub const TEXT: &str = "text/plain;charset=utf-8";
 const HTML: &str = "text/html";
 const HINT: &str = "x-kde-passwordManagerHint";
+/// Chromium tells which page or extension a copy comes from.
+const PAGE: &str = "chromium/x-source-url";
+const EXTENSION: &str = "chrome-extension://";
+const EXTENSION_ID: usize = 32;
 const MARKER: &str = "application/x-vstack"; // recognises our own copies
 /// KDE's own clipboard puts its latest copy back when the app that offered it closes. Saving that
 /// would bring back copies that were removed here.
@@ -62,7 +67,7 @@ const IMAGES: [&str; 6] =
 pub struct Clipboard {
     manager: ExtDataControlManagerV1,
     device: Option<ExtDataControlDeviceV1>,
-    copies: Sender<(Item, Files)>,
+    copies: Sender<(Item, Files, App)>,
     /// Counts the copies, so one that was replaced while it was read can be dropped.
     latest: Arc<AtomicU64>,
     /// Until when the first copy may be one that was put back at login.
@@ -73,7 +78,7 @@ impl Clipboard {
     pub fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Desktop>,
-        copies: Sender<(Item, Files)>,
+        copies: Sender<(Item, Files, App)>,
     ) -> Result<Self, BindError> {
         let manager = globals.bind(qh, 1..=1, Quiet)?;
         Ok(Self {
@@ -90,8 +95,8 @@ impl Clipboard {
     }
 
     /// Put an item on the clipboard, in every saved format or as plain text only.
-    pub fn offer(&self, item: &Item, files: &Files, plain: bool, qh: &QueueHandle<Desktop>) {
-        self.offer_as(item, files, plain, None, qh);
+    pub fn offer(&self, item: &Item, files: &Files, plain: bool, secret: bool, qh: &QueueHandle<Desktop>) {
+        self.offer_as(item, files, plain, secret, None, qh);
     }
 
     /// The same, but tell when it was pasted or replaced.
@@ -103,7 +108,7 @@ impl Clipboard {
         news: Mailbox,
         qh: &QueueHandle<Desktop>,
     ) {
-        self.offer_as(item, files, false, Some(Watch { number, start: Instant::now(), news }), qh);
+        self.offer_as(item, files, false, true, Some(Watch { number, start: Instant::now(), news }), qh);
     }
 
     fn offer_as(
@@ -111,6 +116,7 @@ impl Clipboard {
         item: &Item,
         files: &Files,
         plain: bool,
+        secret: bool,
         watch: Option<Watch>,
         qh: &QueueHandle<Desktop>,
     ) {
@@ -127,7 +133,7 @@ impl Clipboard {
         });
         let mut formats = contents(item, &detached.collect(), plain);
         formats.push((MARKER.into(), Contents::Bytes(Arc::default())));
-        if watch.is_some() {
+        if secret {
             // KDE's own clipboard doesn't read these.
             formats.push((HINT.into(), Contents::Bytes(b"secret".as_slice().into())));
         }
@@ -142,7 +148,7 @@ impl Clipboard {
         self.login = Some(Instant::now() + LOGIN);
     }
 
-    fn capture(&mut self, offer: ExtDataControlOfferV1, paused: bool, conn: &Connection) {
+    fn capture(&mut self, offer: ExtDataControlOfferV1, mut app: App, paused: bool, conn: &Connection) {
         let now = Instant::now();
         if mimes(&offer).iter().any(|mime| mime == PUT_BACK) {
             self.login = self.login.map(|end| end.min(now + LOGIN_REST));
@@ -156,8 +162,11 @@ impl Clipboard {
         // A thread, because the other app decides how long this takes.
         thread::spawn(move || {
             match read(&offer, &conn) {
-                Ok(Some(item)) if latest.load(Ordering::Relaxed) == number => {
-                    let _ = copies.send(item);
+                Ok(Some((item, files))) if latest.load(Ordering::Relaxed) == number => {
+                    if let Some(extension) = extension(&offer, &conn) {
+                        app.id = format!("{} {extension}", app.id);
+                    }
+                    let _ = copies.send((item, files, app));
                 }
                 Ok(_) => {}
                 Err(error) => eprintln!("vstack-kde: could not read a copy: {error}"),
@@ -166,6 +175,15 @@ impl Clipboard {
             let _ = conn.flush();
         });
     }
+}
+
+/// The browser extension that this was copied from. Not the page: that is nobody's business.
+fn extension(offer: &ExtDataControlOfferV1, conn: &Connection) -> Option<String> {
+    if !mimes(offer).iter().any(|mime| mime == PAGE) {
+        return None;
+    }
+    let address = transfer(offer, PAGE, (EXTENSION.len() + EXTENSION_ID) as u64, conn).ok()?;
+    String::from_utf8(address).ok().filter(|address| address.starts_with(EXTENSION))
 }
 
 /// What to offer for an item: every saved format, or only its text.
@@ -249,6 +267,19 @@ fn read(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<(
         None => "Image".into(),
     };
     item(text, copy.formats, copy.files)
+}
+
+/// A new item that is only this text.
+pub fn text_item(text: &str) -> io::Result<(Item, Files)> {
+    let (mut formats, mut files) = (Vec::new(), Files::new());
+    if text.len() <= LARGE {
+        formats.push((TEXT.into(), text.into()));
+    } else {
+        let mut file = large::unnamed()?;
+        file.write_all(text.as_bytes())?;
+        files.push((TEXT.into(), Arc::new(file)));
+    }
+    item(text.chars().take(MAX_TEXT).collect(), formats, files)?.ok_or_else(|| io::ErrorKind::Other.into())
 }
 
 fn item(text: String, formats: Vec<(String, Vec<u8>)>, files: Files) -> io::Result<Option<(Item, Files)>> {
@@ -379,7 +410,8 @@ impl Dispatch2<ExtDataControlDeviceV1, Desktop> for Device {
         match event {
             Event::Selection { id: Some(offer) } => {
                 let paused = lock(&desktop.pause).left().is_some();
-                desktop.clipboard.capture(offer, paused, conn);
+                // Now, because some apps hide right after copying.
+                desktop.clipboard.capture(offer, desktop.paster.source(), paused, conn);
             }
             Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
             _ => {}

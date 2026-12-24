@@ -24,10 +24,12 @@ pub enum Change {
     /// The files are what is too large for the item itself.
     Add(Item, Files),
     Touch(String),
-    /// Tell the name of the app that an item was copied from.
+    /// Tell the name of the app that an item was copied from. The source is its id, or empty if that
+    /// doesn't matter anymore.
     App {
         id: String,
         app: String,
+        source: String,
     },
     Lasting(Lasting),
 }
@@ -47,6 +49,11 @@ pub enum Lasting {
         id: String,
         pinned: bool,
     },
+    /// The user says whether it is a password or key.
+    Secret {
+        id: String,
+        secret: bool,
+    },
     Clear,
     /// Undo the last clear.
     Unclear,
@@ -61,6 +68,10 @@ impl Change {
         Self::Lasting(Lasting::Pin { id, pinned })
     }
 
+    pub fn secret(id: String, secret: bool) -> Self {
+        Self::Lasting(Lasting::Secret { id, secret })
+    }
+
     pub const CLEAR: Self = Self::Lasting(Lasting::Clear);
     pub const UNCLEAR: Self = Self::Lasting(Lasting::Unclear);
 
@@ -73,9 +84,12 @@ impl Change {
             Self::Add(item, _) => Some(&item.id),
             Self::Touch(id)
             | Self::App { id, .. }
-            | Self::Lasting(Lasting::Remove { id } | Lasting::Restore { id } | Lasting::Pin { id, .. }) => {
-                Some(id)
-            }
+            | Self::Lasting(
+                Lasting::Remove { id }
+                | Lasting::Restore { id }
+                | Lasting::Pin { id, .. }
+                | Lasting::Secret { id, .. },
+            ) => Some(id),
             Self::Lasting(Lasting::Clear | Lasting::Unclear) => None,
         }
     }
@@ -236,7 +250,8 @@ impl Queue {
                     known.map(|index| items.remove(index));
                     items.insert(0, item.clone());
                 }
-                Change::App { .. } | Change::Lasting(Lasting::Restore { .. } | Lasting::Unclear) => {}
+                Change::App { .. }
+                | Change::Lasting(Lasting::Restore { .. } | Lasting::Unclear | Lasting::Secret { .. }) => {}
                 Change::Touch(_) => {
                     if let Some(index) = known {
                         items[..=index].rotate_right(1);
@@ -293,6 +308,7 @@ mod tests {
             Change::App { .. } => "app",
             Change::Lasting(Lasting::Remove { .. }) => "remove",
             Change::Lasting(Lasting::Pin { .. }) => "pin",
+            Change::Lasting(Lasting::Secret { .. }) => "secret",
             Change::Lasting(Lasting::Clear) => "clear",
             Change::Lasting(Lasting::Restore { .. }) => "restore",
             Change::Lasting(Lasting::Unclear) => "unclear",
