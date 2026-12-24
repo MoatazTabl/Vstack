@@ -11,6 +11,8 @@ use tiny_skia::{
 };
 use vstack_ipc::Item;
 
+use crate::pause::Left;
+
 pub const WIDTH: i32 = 360;
 pub const VISIBLE: usize = 6;
 const PADDING: i32 = 8;
@@ -21,6 +23,10 @@ const GAP: i32 = 6;
 const CLEAR: i32 = 76;
 /// Pin and delete, above each other at the right edge of a card.
 const ACTION: i32 = 24;
+/// The bar that shows a pause, with the space below it.
+const BAR: i32 = 38;
+const KEEP: i32 = 104;
+const RESUME: i32 = 72;
 const FONT: f32 = 14.0;
 const LINE: f32 = 20.0;
 /// More than two lines can show.
@@ -78,9 +84,13 @@ fn is_dark() -> bool {
     color.is_some_and(|sum| sum < 3 * 128)
 }
 
-pub fn height(items: usize) -> i32 {
+pub fn height(items: usize, pause: Option<Left>) -> i32 {
     let cards = items.clamp(1, VISIBLE) as i32;
-    PADDING + HEADER + cards * CARD + (cards - 1) * GAP + PADDING
+    cards_y(pause) + cards * CARD + (cards - 1) * GAP + PADDING
+}
+
+fn cards_y(pause: Option<Left>) -> i32 {
+    PADDING + HEADER + if pause.is_some() { BAR } else { 0 }
 }
 
 /// What the mouse can be on. Cards count from the first visible one.
@@ -90,14 +100,31 @@ pub enum Target {
     Pin(usize),
     Delete(usize),
     Clear,
+    Pause,
+    /// Keep it paused until it is resumed.
+    Keep,
+    Resume,
 }
 
-pub fn target((x, y): (f64, f64)) -> Option<Target> {
+pub fn target((x, y): (f64, f64), pause: Option<Left>) -> Option<Target> {
     let (x, y) = (x as i32, y as i32);
     if (PADDING..PADDING + ACTION).contains(&y) {
-        return (WIDTH - PADDING - CLEAR..WIDTH - PADDING).contains(&x).then_some(Target::Clear);
+        return match x {
+            _ if (CLEAR_X..WIDTH - PADDING).contains(&x) => Some(Target::Clear),
+            _ if (PAUSE_X..PAUSE_X + ACTION).contains(&x) && pause.is_none() => Some(Target::Pause),
+            _ => None,
+        };
     }
-    let y = y - PADDING - HEADER;
+    if pause.is_some() && (BUTTONS_Y..BUTTONS_Y + ACTION).contains(&y) {
+        return match x {
+            _ if (RESUME_X..RESUME_X + RESUME).contains(&x) => Some(Target::Resume),
+            _ if (KEEP_X..KEEP_X + KEEP).contains(&x) && pause != Some(Left::UntilResumed) => {
+                Some(Target::Keep)
+            }
+            _ => None,
+        };
+    }
+    let y = y - cards_y(pause);
     if y < 0 || !(PADDING..WIDTH - PADDING).contains(&x) || y % (CARD + GAP) >= CARD {
         return None;
     }
@@ -109,6 +136,11 @@ pub fn target((x, y): (f64, f64)) -> Option<Target> {
 }
 
 const ACTIONS_X: i32 = WIDTH - PADDING - 6 - ACTION;
+const CLEAR_X: i32 = WIDTH - PADDING - CLEAR;
+const PAUSE_X: i32 = CLEAR_X - 4 - ACTION;
+const RESUME_X: i32 = WIDTH - PADDING - 4 - RESUME;
+const KEEP_X: i32 = RESUME_X - 4 - KEEP;
+const BUTTONS_Y: i32 = PADDING + HEADER + 4;
 
 /// What to draw.
 pub struct View<'a> {
@@ -118,6 +150,7 @@ pub struct View<'a> {
     pub selected: usize,
     pub query: &'a str,
     pub clearable: bool,
+    pub pause: Option<Left>,
     pub hover: Option<Target>,
 }
 
@@ -129,6 +162,7 @@ const PIN: Lines = &[
     &[(6.0, 2.0), (6.0, 7.0), (4.0, 10.0), (12.0, 10.0), (10.0, 7.0), (10.0, 2.0)],
     &[(8.0, 10.0), (8.0, 14.0)],
 ];
+const PAUSE: Lines = &[&[(5.5, 3.0), (5.5, 13.0)], &[(10.5, 3.0), (10.5, 13.0)]];
 const BIN: Lines = &[
     &[(3.0, 4.0), (13.0, 4.0)],
     &[(6.0, 4.0), (6.0, 2.0), (10.0, 2.0), (10.0, 4.0)],
@@ -148,19 +182,23 @@ impl Painter {
 
     pub fn paint(&mut self, view: &View, scale: f32) -> Option<Pixmap> {
         let theme = if is_dark() { DARK } else { LIGHT };
-        let height = height(view.items.len());
+        let height = height(view.items.len(), view.pause);
+        let cards_y = cards_y(view.pause);
         let size = |logical: i32| (logical as f32 * scale).round() as u32;
         let mut canvas = Pixmap::new(size(WIDTH), size(height))?;
         let whole = (0.0, 0.0, WIDTH as f32, height as f32);
         rounded(&mut canvas, whole, 8.0, theme.panel, Some((theme.edge, 1.0)), scale);
         self.header(&mut canvas, view, &theme, scale);
+        if let Some(left) = view.pause {
+            self.bar(&mut canvas, left, view.hover, &theme, scale);
+        }
         if view.items.is_empty() {
             let text = if view.query.is_empty() { "Nothing copied yet" } else { "No matches" };
-            let place = (PADDING as f32 + 12.0, (PADDING + HEADER + 20) as f32, WIDTH as f32 - 40.0);
+            let place = (PADDING as f32 + 12.0, (cards_y + 20) as f32, WIDTH as f32 - 40.0);
             self.text(&mut canvas, text, place, 1, Weight::NORMAL, theme.muted, scale);
         }
         for (row, item) in view.items.iter().enumerate() {
-            let y = (PADDING + HEADER + row as i32 * (CARD + GAP)) as f32;
+            let y = (cards_y + row as i32 * (CARD + GAP)) as f32;
             let card = (PADDING as f32, y, (WIDTH - 2 * PADDING) as f32, CARD as f32);
             let chosen = row == view.selected;
             let (color, ring) =
@@ -192,7 +230,7 @@ impl Painter {
     /// The title, or what was typed, and the button.
     fn header(&mut self, canvas: &mut Pixmap, view: &View, theme: &Theme, scale: f32) {
         let (left, top) = (PADDING as f32, PADDING as f32);
-        let clear = (WIDTH - PADDING - CLEAR) as f32;
+        let (clear, pause) = (CLEAR_X as f32, PAUSE_X as f32);
         if view.query.is_empty() {
             self.text(
                 canvas,
@@ -204,11 +242,17 @@ impl Painter {
                 scale,
             );
         } else {
-            let field = (left, top - 1.0, clear - left - 8.0, 26.0);
+            let field = (left, top - 1.0, pause - left - 6.0, 26.0);
             rounded(canvas, field, 4.0, theme.field, Some((theme.field_edge, 1.0)), scale);
             let place = (left + 12.0, top + 2.0, field.2 - 24.0);
             let end = self.text(canvas, view.query, place, 0, Weight::NORMAL, theme.text, scale);
             rounded(canvas, (end, top + 3.0, 1.5, 18.0), 0.0, theme.text, None, scale);
+        }
+        if view.pause.is_none() {
+            if view.hover == Some(Target::Pause) {
+                rounded(canvas, (pause, top, ACTION as f32, ACTION as f32), 4.0, theme.hover, None, scale);
+            }
+            draw_icon(canvas, PAUSE, (pause, top), theme.text, scale);
         }
         if view.clearable {
             if view.hover == Some(Target::Clear) {
@@ -223,6 +267,28 @@ impl Painter {
                 theme.text,
                 scale,
             );
+        }
+    }
+
+    /// Tells that copies aren't saved, and for how long.
+    fn bar(&mut self, canvas: &mut Pixmap, left: Left, hover: Option<Target>, theme: &Theme, scale: f32) {
+        let (x, y) = (PADDING as f32, (PADDING + HEADER) as f32);
+        let area = (x, y, (WIDTH - 2 * PADDING) as f32, (BAR - GAP) as f32);
+        rounded(canvas, area, 6.0, theme.selected, Some((theme.ring, 1.0)), scale);
+        let text = match left {
+            Left::UntilResumed => "Paused, not saving copies".into(),
+            Left::Time(left) => format!("Paused, {} min left", left.as_secs().div_ceil(60)),
+        };
+        let y = BUTTONS_Y as f32;
+        self.text(canvas, &text, (x + 12.0, y + 2.0, 240.0), 1, Weight::BOLD, theme.text, scale);
+        let keep = (Target::Keep, "Keep paused", KEEP_X, KEEP);
+        let resume = (Target::Resume, "Resume", RESUME_X, RESUME);
+        let buttons = if left == Left::UntilResumed { vec![resume] } else { vec![keep, resume] };
+        for (target, text, x, width) in buttons {
+            let color = if hover == Some(target) { theme.hover } else { theme.card };
+            rounded(canvas, (x as f32, y, width as f32, ACTION as f32), 4.0, color, None, scale);
+            let place = (x as f32 + 10.0, y + 2.0, width as f32 - 12.0);
+            self.text(canvas, text, place, 1, Weight::NORMAL, theme.text, scale);
         }
     }
 
@@ -357,13 +423,25 @@ mod tests {
 
     #[test]
     fn the_mouse_finds_cards_and_buttons() {
-        assert_eq!(target((50.0, 20.0)), None);
-        assert_eq!(target((300.0, 20.0)), Some(Target::Clear));
-        assert_eq!(target((50.0, 41.0)), Some(Target::Card(0)));
-        assert_eq!(target((50.0, 102.0)), None, "between two cards");
-        assert_eq!(target((50.0, 107.0)), Some(Target::Card(1)));
-        assert_eq!(target((330.0, 110.0)), Some(Target::Pin(1)));
-        assert_eq!(target((330.0, 160.0)), Some(Target::Delete(1)));
-        assert_eq!(target((357.0, 110.0)), None);
+        assert_eq!(target((50.0, 20.0), None), None);
+        assert_eq!(target((300.0, 20.0), None), Some(Target::Clear));
+        assert_eq!(target((50.0, 41.0), None), Some(Target::Card(0)));
+        assert_eq!(target((50.0, 102.0), None), None, "between two cards");
+        assert_eq!(target((50.0, 107.0), None), Some(Target::Card(1)));
+        assert_eq!(target((330.0, 110.0), None), Some(Target::Pin(1)));
+        assert_eq!(target((330.0, 160.0), None), Some(Target::Delete(1)));
+        assert_eq!(target((357.0, 110.0), None), None);
+        assert_eq!(target((260.0, 20.0), None), Some(Target::Pause));
+    }
+
+    #[test]
+    fn a_pause_adds_a_bar_above_the_cards() {
+        let (forever, soon) = (Some(Left::UntilResumed), Some(Left::Time(std::time::Duration::from_secs(5))));
+        assert_eq!(target((260.0, 20.0), soon), None);
+        assert_eq!(target((200.0, 50.0), soon), Some(Target::Keep));
+        assert_eq!(target((200.0, 50.0), forever), None);
+        assert_eq!(target((310.0, 50.0), forever), Some(Target::Resume));
+        assert_eq!(target((50.0, 41.0 + BAR as f64), soon), Some(Target::Card(0)));
+        assert_eq!(height(3, soon), height(3, None) + BAR);
     }
 }

@@ -31,7 +31,7 @@ const MARKER: &str = "application/x-vstack"; // recognises our own copies
 /// KDE's own clipboard puts its latest copy back when the app that offered it closes. Saving that
 /// would bring back copies that were removed here.
 const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
-/// At login it does so twice, with the marker and without, in any order. The first copy without it is
+/// At login, and when Plasma restarts, it does so twice, with the marker and without, in any order. The first copy without it is
 /// not a new one if it comes this soon after the start, or after the one with the marker.
 const LOGIN: Duration = Duration::from_secs(15);
 const LOGIN_REST: Duration = Duration::from_secs(1);
@@ -85,13 +85,18 @@ impl Clipboard {
         device.set_selection(Some(&source));
     }
 
-    fn capture(&mut self, offer: ExtDataControlOfferV1, conn: &Connection) {
+    /// Plasma restarts, and will do the same as at login.
+    pub fn expect_put_back(&mut self) {
+        self.login = Some(Instant::now() + LOGIN);
+    }
+
+    fn capture(&mut self, offer: ExtDataControlOfferV1, paused: bool, conn: &Connection) {
         let now = Instant::now();
         if mimes(&offer).iter().any(|mime| mime == PUT_BACK) {
             self.login = self.login.map(|end| end.min(now + LOGIN_REST));
             return offer.destroy();
         }
-        if self.login.take().is_some_and(|end| now < end) {
+        if self.login.take().is_some_and(|end| now < end) || paused {
             return offer.destroy();
         }
         let number = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
@@ -185,7 +190,10 @@ impl Dispatch2<ExtDataControlDeviceV1, App> for Device {
     ) {
         use ext_data_control_device_v1::Event;
         match event {
-            Event::Selection { id: Some(offer) } => app.clipboard.capture(offer, conn),
+            Event::Selection { id: Some(offer) } => {
+                let paused = app.pause.left().is_some();
+                app.clipboard.capture(offer, paused, conn);
+            }
             Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
             _ => {}
         }
