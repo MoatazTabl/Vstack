@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
-use vstack_ipc::Item;
+use vstack_ipc::{Item, UNDO};
 
 use crate::state;
 
@@ -32,9 +32,20 @@ pub enum Change {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Lasting {
-    Remove { id: String },
-    Pin { id: String, pinned: bool },
+    Remove {
+        id: String,
+    },
+    /// Undo a removal.
+    Restore {
+        id: String,
+    },
+    Pin {
+        id: String,
+        pinned: bool,
+    },
     Clear,
+    /// Undo the last clear.
+    Unclear,
 }
 
 impl Change {
@@ -47,14 +58,21 @@ impl Change {
     }
 
     pub const CLEAR: Self = Self::Lasting(Lasting::Clear);
+    pub const UNCLEAR: Self = Self::Lasting(Lasting::Unclear);
+
+    pub fn restore(id: String) -> Self {
+        Self::Lasting(Lasting::Restore { id })
+    }
 
     fn id(&self) -> Option<&str> {
         match self {
             Self::Add(item) => Some(&item.id),
             Self::Touch(id)
             | Self::App { id, .. }
-            | Self::Lasting(Lasting::Remove { id } | Lasting::Pin { id, .. }) => Some(id),
-            Self::Lasting(Lasting::Clear) => None,
+            | Self::Lasting(Lasting::Remove { id } | Lasting::Restore { id } | Lasting::Pin { id, .. }) => {
+                Some(id)
+            }
+            Self::Lasting(Lasting::Clear | Lasting::Unclear) => None,
         }
     }
 
@@ -66,9 +84,27 @@ impl Change {
         matches!(self, Self::Lasting(Lasting::Pin { .. }))
     }
 
+    fn is_restore(&self) -> bool {
+        matches!(self, Self::Lasting(Lasting::Restore { .. }))
+    }
+
+    /// Whether this undoes that change.
+    fn undoes(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Lasting(Lasting::Restore { id }), Self::Lasting(Lasting::Remove { id: removed })) => {
+                id == removed
+            }
+            (Self::Lasting(Lasting::Unclear), other) => other.is_clear(),
+            _ => false,
+        }
+    }
+
     /// Whether `later` would do something else if it overtook this one.
     fn blocks(&self, later: &Self) -> bool {
-        self.is_clear() || self.id() == later.id() || (later.is_clear() && self.is_pin())
+        // No id: a clear, or the end of one.
+        self.id().is_none()
+            || self.id() == later.id()
+            || (later.is_clear() && (self.is_pin() || self.is_restore()))
     }
 }
 
@@ -77,8 +113,17 @@ struct Waiting {
     refused: Option<Instant>,
 }
 
+/// A removal that can still be undone.
+struct Removal {
+    change: Change,
+    time: Instant,
+    /// The changes that it made pointless. The daemon never heard of them.
+    dropped: Vec<Waiting>,
+}
+
 pub struct Queue {
     waiting: Vec<Waiting>,
+    removals: Vec<Removal>,
     file: Option<PathBuf>,
     /// What the file holds.
     saved: String,
@@ -87,7 +132,7 @@ pub struct Queue {
 impl Queue {
     /// Starts with what the last session left in the file.
     pub fn open(file: Option<PathBuf>) -> Self {
-        let mut queue = Self { waiting: Vec::new(), file, saved: String::new() };
+        let mut queue = Self { waiting: Vec::new(), removals: Vec::new(), file, saved: String::new() };
         match queue.file.as_ref().map(fs::read_to_string) {
             Some(Ok(saved)) => {
                 match serde_json::from_str::<Vec<Lasting>>(&saved) {
@@ -109,17 +154,21 @@ impl Queue {
     }
 
     pub fn push(&mut self, change: Change) {
-        match &change {
-            Change::Lasting(Lasting::Remove { id }) => {
-                self.waiting.retain(|old| old.change.id() != Some(id));
-            }
-            Change::Lasting(Lasting::Clear) => {
-                self.waiting.retain(|old| !matches!(&old.change, Change::Add(item) if !item.pinned));
-            }
-            _ => {}
+        self.removals.retain(|removal| removal.time.elapsed() <= UNDO);
+        let undone = self.removals.iter().rposition(|removal| change.undoes(&removal.change));
+        let again = undone.map(|index| self.removals.remove(index).dropped);
+        let pointless = |old: &mut Waiting| match &change {
+            Change::Lasting(Lasting::Remove { id }) => old.change.id() == Some(id),
+            Change::Lasting(Lasting::Clear) => matches!(&old.change, Change::Add(item) if !item.pinned),
+            _ => false,
+        };
+        let dropped = self.waiting.extract_if(.., pointless).collect();
+        if matches!(change, Change::Lasting(Lasting::Remove { .. } | Lasting::Clear)) {
+            self.removals.push(Removal { change: change.clone(), time: Instant::now(), dropped });
         }
         self.waiting.push(Waiting { change, refused: None });
-        if self.waiting.len() > MAX_WAITING {
+        self.waiting.extend(again.into_iter().flatten());
+        while self.waiting.len() > MAX_WAITING {
             let oldest = self.waiting.iter().position(|old| !matches!(old.change, Change::Lasting(_)));
             self.waiting.remove(oldest.unwrap_or(0));
         }
@@ -153,7 +202,10 @@ impl Queue {
 
     /// What the daemon's items, newest first, will be once it has the waiting changes too.
     pub fn apply(&self, mut items: Vec<Item>) -> Vec<Item> {
-        for Waiting { change, .. } in &self.waiting {
+        for (index, Waiting { change, .. }) in self.waiting.iter().enumerate() {
+            if self.waiting[index..].iter().any(|later| later.change.undoes(change)) {
+                continue;
+            }
             let known = items.iter().position(|item| Some(item.id.as_str()) == change.id());
             match change {
                 Change::Lasting(Lasting::Clear) => items.retain(|item| item.pinned),
@@ -169,7 +221,7 @@ impl Queue {
                     known.map(|index| items.remove(index));
                     items.insert(0, item.clone());
                 }
-                Change::App { .. } => {}
+                Change::App { .. } | Change::Lasting(Lasting::Restore { .. } | Lasting::Unclear) => {}
                 Change::Touch(_) => {
                     if let Some(index) = known {
                         items[..=index].rotate_right(1);
@@ -227,6 +279,8 @@ mod tests {
             Change::Lasting(Lasting::Remove { .. }) => "remove",
             Change::Lasting(Lasting::Pin { .. }) => "pin",
             Change::Lasting(Lasting::Clear) => "clear",
+            Change::Lasting(Lasting::Restore { .. }) => "restore",
+            Change::Lasting(Lasting::Unclear) => "unclear",
         };
         format!("{kind} {}", change.id().unwrap_or_default()).trim().into()
     }
@@ -276,6 +330,26 @@ mod tests {
     }
 
     #[test]
+    fn an_undone_removal_is_as_if_nothing_happened() {
+        let undo = |id: &str| Change::restore(id.into());
+        let mut unsaved = queue([add("u"), touch("u"), Change::remove("u".into()), undo("u")]);
+        assert_eq!(
+            waiting(&unsaved),
+            "remove u,restore u,add u,touch u",
+            "an unsaved copy is saved after all"
+        );
+        unsaved.push(Change::CLEAR);
+        assert_eq!(waiting(&unsaved), "remove u,restore u,touch u,clear");
+        unsaved.push(Change::UNCLEAR);
+        assert_eq!(waiting(&unsaved), "remove u,restore u,touch u,clear,unclear,add u");
+        unsaved.push(Change::UNCLEAR);
+        assert!(waiting(&unsaved).ends_with("add u,unclear"), "only once");
+
+        let mut refused = queue([undo("e"), Change::CLEAR]);
+        assert_eq!(flush(&mut refused, Instant::now(), "restore e"), "", "the item would survive the clear");
+    }
+
+    #[test]
     fn the_limit_drops_old_copies_and_never_removals() {
         let copies = (0..2000).map(|n| add(&n.to_string()));
         let queue = queue([Change::remove("x".into())].into_iter().chain(copies));
@@ -310,6 +384,8 @@ mod tests {
         assert_eq!(shown(vec![add("n"), Change::remove("p".into())]), "n,q,r*");
         assert_eq!(shown(vec![Change::pin("q".into(), true), Change::CLEAR, add("n")]), "n,q*,r*");
         assert_eq!(shown(vec![touch("r"), touch("gone")]), "r*,p,q");
+        assert_eq!(shown(vec![Change::remove("q".into()), Change::restore("q".into())]), "p,q,r*");
+        assert_eq!(shown(vec![Change::CLEAR, add("n"), Change::UNCLEAR]), "n,p,q,r*");
     }
 
     #[test]

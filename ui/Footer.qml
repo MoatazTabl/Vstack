@@ -1,18 +1,26 @@
 import QtQuick
 
-// The hints below the clips, or how long the pause still lasts.
+// The hints below the clips, or what matters more: the paste order, something to undo, or the pause.
 Item {
     id: footer
 
     required property bool hasClips
     // In minutes, 0 if it lasts until the user resumes, below 0 if copies are saved.
     required property int pause
+    // How many clips are in the paste order.
+    required property int ordered
+    // How many clips can be brought back.
+    required property int undoable
+    readonly property string mode: ordered > 0 ? "order" : undoable > 0 ? "undo" : pause >= 0 ? "pause" : hasClips ? "hints" : ""
 
     signal pasteClicked
     signal previewClicked
     signal actionsClicked
     signal keepClicked
     signal resumeClicked
+    signal undoClicked
+    signal startClicked
+    signal unorderClicked
 
     height: Theme.footerHeight
     width: Theme.panelWidth
@@ -75,7 +83,7 @@ Item {
 
     Row {
         spacing: 4
-        visible: footer.pause < 0 && footer.hasClips
+        visible: footer.mode === "hints"
         x: 8
         y: 6
 
@@ -99,7 +107,73 @@ Item {
     }
     Item {
         anchors.fill: parent
-        visible: footer.pause >= 0
+        visible: footer.mode === "order"
+
+        Pill {
+            back: "#ffffff"
+            backHover: Theme.fade(Theme.dark, 0.1)
+            height: 32
+            ink: Theme.dark
+            text: `Paste ${footer.ordered} in order`
+            weight: 600
+            width: 236
+            x: 8
+            y: 6
+
+            onClicked: footer.startClicked()
+        }
+        Pill {
+            back: Theme.quiet
+            height: 32
+            text: "Clear"
+            weight: 600
+            width: 70
+            x: 250
+            y: 6
+
+            onClicked: footer.unorderClicked()
+        }
+    }
+    Item {
+        anchors.fill: parent
+        visible: footer.mode === "undo"
+
+        Label {
+            color: Theme.second
+            height: 16
+            size: 12
+            text: footer.undoable === 1 ? "Copy deleted" : `${footer.undoable} copies deleted`
+            x: 16
+            y: 14
+        }
+        Label {
+            color: Theme.hint
+            height: 16
+            horizontalAlignment: Text.AlignRight
+            size: 11
+            text: "Ctrl+Z"
+            width: 60
+            x: 180
+            y: 14
+        }
+        Pill {
+            back: "#ffffff"
+            backHover: Theme.fade(Theme.dark, 0.1)
+            height: 28
+            ink: Theme.dark
+            size: 11
+            text: "Undo"
+            weight: 600
+            width: 68
+            x: 250
+            y: 8
+
+            onClicked: footer.undoClicked()
+        }
+    }
+    Item {
+        anchors.fill: parent
+        visible: footer.mode === "pause"
 
         Rectangle {
             color: Theme.pink

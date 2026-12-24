@@ -9,6 +9,8 @@ Glass {
     required property var info
     // In minutes. See Footer.qml.
     required property int pause
+    // What was removed and can be brought back: see Footer.qml.
+    required property int undoable
     required property bool previewed
     // Hears about keys before the search box.
     required property Item keyTarget
@@ -21,7 +23,7 @@ Glass {
     readonly property alias query: input.text
     readonly property int count: Ui.rows.count
     readonly property var current: Ui.rows.revision >= 0 && selected < count ? Ui.rows.get(selected) : null
-    readonly property int fullHeight: acting ? 254 : info.empty ? 340 : Theme.clipsY + Math.max(1, Math.min(count, Theme.visibleClips)) * Theme.pitch + Theme.footerHeight
+    readonly property int fullHeight: acting ? 254 : info.empty ? (undoable ? 370 : 340) : Theme.clipsY + Math.max(1, Math.min(count, Theme.visibleClips)) * Theme.pitch + Theme.footerHeight
     readonly property var tabs: ["All", "Text", "Code", "Links", "Pinned"]
 
     signal searched(string text)
@@ -30,7 +32,10 @@ Glass {
     signal pauseClicked
     signal keepClicked
     signal resumeClicked
-    // part is "clip", "preview" or "actions".
+    signal undoClicked
+    signal startClicked
+    signal unorderClicked
+    // part is "order", "clip", "preview" or "actions".
     signal clipClicked(int index, string part)
     signal pasteClicked
     signal previewClicked
@@ -289,6 +294,7 @@ Glass {
                     y: place - behind - clips.scroll
 
                     sourceComponent: Clip {
+                        adding: row.index === mouse.adding
                         chosen: row.index === panel.selected
                         copy: row.copy
                         previewed: chosen && panel.previewed
@@ -350,17 +356,21 @@ Glass {
                     return y % Theme.pitch < Theme.clipHeight && index + panel.first < panel.count ? panel.first + index : -1;
                 }
                 function part(x: real): string {
-                    return x < 250 ? "clip" : x < 282 ? "preview" : "actions";
+                    return x < 40 ? "order" : x < 250 ? "clip" : x < 282 ? "preview" : "actions";
                 }
+                // The clip whose icon is below the mouse.
+                property int adding: -1
                 property int pressedIndex: -1
                 property string pressedPart
 
                 anchors.fill: parent
                 hoverEnabled: true
 
+                onExited: adding = -1
                 // Only a mouse that moves selects, not a list that moves under it.
                 onPositionChanged: event => {
                     const index = spot(event.y);
+                    adding = part(event.x) === "order" ? index : -1;
                     if (index >= 0 && !panel.previewed)
                         panel.selected = index;
                 }
@@ -424,7 +434,9 @@ Glass {
         }
         Footer {
             hasClips: panel.count > 0
+            ordered: panel.info.ordered
             pause: panel.pause
+            undoable: panel.undoable
             y: panel.height - height
 
             onActionsClicked: panel.actionsClicked()
@@ -432,6 +444,9 @@ Glass {
             onPasteClicked: panel.pasteClicked()
             onPreviewClicked: panel.previewClicked()
             onResumeClicked: panel.resumeClicked()
+            onStartClicked: panel.startClicked()
+            onUndoClicked: panel.undoClicked()
+            onUnorderClicked: panel.unorderClicked()
         }
     }
     Actions {
