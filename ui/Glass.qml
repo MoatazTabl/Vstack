@@ -7,26 +7,16 @@ Item {
 
     property alias shadow: shadow.opacity
 
-    BorderImage {
+    Shadow {
         id: shadow
 
-        anchors.bottomMargin: -92
         anchors.fill: parent
-        anchors.leftMargin: -60
-        anchors.rightMargin: -60
-        anchors.topMargin: -34
-        border.bottom: 172
-        border.left: 200
-        border.right: 200
-        border.top: 114
-        source: "image://vstack/shadow"
-        visible: opacity > 0
     }
     Rectangle {
         anchors.fill: parent
         border.color: Theme.white(0.13)
         border.width: 1
-        color: Theme.fade(Theme.glass, Ui.blurs ? 0.84 : 1)
+        color: Theme.fade(Theme.glass, Ui.blurs ? Theme.glassOpacity : 1)
         radius: Theme.radius
     }
     // Light from above.
