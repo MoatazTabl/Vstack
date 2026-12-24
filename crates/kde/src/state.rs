@@ -1,4 +1,4 @@
-//! Small files that must survive a logout.
+//! Small files that must survive a logout, and the settings of KDE.
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
@@ -10,6 +10,15 @@ pub fn file(name: &str) -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
     let state = state.or_else(|| Some(std::env::home_dir()?.join(".local/state")))?;
     Some(state.join("vstack").join(name))
+}
+
+/// Whether the user turned animations off in System Settings.
+pub fn is_calm() -> bool {
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(Into::into);
+    let Some(folder) = config.or_else(|| Some(std::env::home_dir()?.join(".config"))) else { return false };
+    let settings = fs::read_to_string(folder.join("kdeglobals")).unwrap_or_default();
+    let factor = settings.lines().find_map(|line| line.strip_prefix("AnimationDurationFactor="));
+    factor.and_then(|factor| factor.trim().parse::<f32>().ok()) == Some(0.0)
 }
 
 /// Replace the file in one step, so it is never half written. Delete it if there is no text.

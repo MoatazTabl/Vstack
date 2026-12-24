@@ -56,8 +56,9 @@ export class Daemon {
      * @param {Function} onRejected called when the daemon can't save changes, once until all are saved
      * @param {Function} onDamaged called when the history starts empty because its file was damaged,
      *     with the path where that file is kept
+     * @param {Function} onExpired called with the ids of copies that were removed because of a limit
      */
-    constructor(onRecent, onPinned, onRejected, onDamaged) {
+    constructor(onRecent, onPinned, onRejected, onDamaged, onExpired) {
         this._onRecent = onRecent;
         this._onPinned = onPinned;
         this._onRejected = onRejected;
@@ -67,6 +68,8 @@ export class Daemon {
         this._cancellable = new Gio.Cancellable();
         this._file = Gio.File.new_build_filenamev([GLib.get_user_state_dir(), 'vstack', 'pending.json']);
         restored ??= this._restore();
+        this._expiredId = Gio.DBus.session.signal_subscribe(APP_ID, INTERFACE, 'Expired', OBJECT_PATH, null,
+            Gio.DBusSignalFlags.NONE, (_bus, _sender, _path, _interface, _signal, reply) => onExpired(reply.deepUnpack()[0]));
         this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, APP_ID, Gio.BusNameWatcherFlags.AUTO_START,
             () => {
                 this._queue.retry();
@@ -78,6 +81,7 @@ export class Daemon {
 
     destroy() {
         Gio.DBus.session.signal_unsubscribe(this._signalId);
+        Gio.DBus.session.signal_unsubscribe(this._expiredId);
         Gio.bus_unwatch_name(this._watchId);
         this._cancellable.cancel();
     }

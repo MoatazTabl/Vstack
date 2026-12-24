@@ -22,7 +22,8 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
 };
 use vstack_ipc::Item;
 
-use crate::{App, Quiet, bus};
+use crate::desktop::{Desktop, Quiet};
+use crate::{bus, lock};
 
 const MAX_BYTES: usize = 100 * 1024; // per item, all formats together
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -31,8 +32,9 @@ const MARKER: &str = "application/x-vstack"; // recognises our own copies
 /// KDE's own clipboard puts its latest copy back when the app that offered it closes. Saving that
 /// would bring back copies that were removed here.
 const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
-/// At login, and when Plasma restarts, it does so twice, with the marker and without, in any order. The first copy without it is
-/// not a new one if it comes this soon after the start, or after the one with the marker.
+/// At login, and when Plasma restarts, it does so twice, with the marker and without, in any order. The
+/// first copy without it is not a new one if it comes this soon after the start, or after the one with
+/// the marker.
 const LOGIN: Duration = Duration::from_secs(15);
 const LOGIN_REST: Duration = Duration::from_secs(1);
 /// Names an app may offer for each format we store, best first.
@@ -53,7 +55,11 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
-    pub fn new(globals: &GlobalList, qh: &QueueHandle<App>, copies: Sender<Item>) -> Result<Self, BindError> {
+    pub fn new(
+        globals: &GlobalList,
+        qh: &QueueHandle<Desktop>,
+        copies: Sender<Item>,
+    ) -> Result<Self, BindError> {
         let manager = globals.bind(qh, 1..=1, Quiet)?;
         Ok(Self {
             manager,
@@ -64,12 +70,12 @@ impl Clipboard {
         })
     }
 
-    pub fn watch(&mut self, seat: &WlSeat, qh: &QueueHandle<App>) {
+    pub fn watch(&mut self, seat: &WlSeat, qh: &QueueHandle<Desktop>) {
         self.device.get_or_insert_with(|| self.manager.get_data_device(seat, qh, Device));
     }
 
     /// Put an item on the clipboard, in every saved format or as plain text only.
-    pub fn offer(&self, item: &Item, plain: bool, qh: &QueueHandle<App>) {
+    pub fn offer(&self, item: &Item, plain: bool, qh: &QueueHandle<Desktop>) {
         let Some(device) = &self.device else { return };
         let mut formats: Vec<(String, Arc<[u8]>)> = vec![(MARKER.into(), Arc::default())];
         let saved = item.formats.iter().find(|(mime, _)| mime == TEXT).map(|(_, bytes)| bytes.as_slice());
@@ -179,39 +185,39 @@ fn mimes(offer: &ExtDataControlOfferV1) -> Vec<String> {
         .map_or_else(Vec::new, |Offer(mimes)| mimes.lock().unwrap_or_else(PoisonError::into_inner).clone())
 }
 
-impl Dispatch2<ExtDataControlDeviceV1, App> for Device {
+impl Dispatch2<ExtDataControlDeviceV1, Desktop> for Device {
     fn event(
         &self,
-        app: &mut App,
+        desktop: &mut Desktop,
         _: &ExtDataControlDeviceV1,
         event: ext_data_control_device_v1::Event,
         conn: &Connection,
-        _: &QueueHandle<App>,
+        _: &QueueHandle<Desktop>,
     ) {
         use ext_data_control_device_v1::Event;
         match event {
             Event::Selection { id: Some(offer) } => {
-                let paused = app.pause.left().is_some();
-                app.clipboard.capture(offer, paused, conn);
+                let paused = lock(&desktop.pause).left().is_some();
+                desktop.clipboard.capture(offer, paused, conn);
             }
             Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
             _ => {}
         }
     }
 
-    fn event_created_child(_: u16, qh: &QueueHandle<App>) -> Arc<dyn ObjectData> {
+    fn event_created_child(_: u16, qh: &QueueHandle<Desktop>) -> Arc<dyn ObjectData> {
         qh.make_data::<ExtDataControlOfferV1, _>(Offer::default())
     }
 }
 
-impl Dispatch2<ExtDataControlOfferV1, App> for Offer {
+impl Dispatch2<ExtDataControlOfferV1, Desktop> for Offer {
     fn event(
         &self,
-        _: &mut App,
+        _: &mut Desktop,
         _: &ExtDataControlOfferV1,
         event: ext_data_control_offer_v1::Event,
         _: &Connection,
-        _: &QueueHandle<App>,
+        _: &QueueHandle<Desktop>,
     ) {
         if let ext_data_control_offer_v1::Event::Offer { mime_type } = event {
             self.0.lock().unwrap_or_else(PoisonError::into_inner).push(mime_type);
@@ -219,14 +225,14 @@ impl Dispatch2<ExtDataControlOfferV1, App> for Offer {
     }
 }
 
-impl Dispatch2<ExtDataControlSourceV1, App> for Source {
+impl Dispatch2<ExtDataControlSourceV1, Desktop> for Source {
     fn event(
         &self,
-        _: &mut App,
+        _: &mut Desktop,
         source: &ExtDataControlSourceV1,
         event: ext_data_control_source_v1::Event,
         _: &Connection,
-        _: &QueueHandle<App>,
+        _: &QueueHandle<Desktop>,
     ) {
         use ext_data_control_source_v1::Event;
         match event {

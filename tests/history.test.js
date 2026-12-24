@@ -46,6 +46,14 @@ check(history.items[1] === before && !before.pinned && last === null, 'load keep
 history.add(item('other'));
 check(last.type === 'add' && last.id === other.id, 'a repeated copy keeps its id');
 
+const [newest] = history.items;
+history.expire([newest.id, 'unknown']);
+check(!history.items.includes(newest) && last === null, 'expired copies leave the list');
+history.add(item('kept'));
+history.togglePin(history.items[0]);
+history.expire([history.items[0].id]);
+check(history.items[0].text === 'kept', 'a pinned copy never expires');
+
 check(htmlToText('<style>x{}</style><p>a &lt;b&gt;&#39;</p><div>  c<br>d&#x41;</div>') === "a <b>'\n  c\ndA", 'html to text');
 check(htmlToText('&#99999999;') === '&#99999999;', 'bad entity is left alone');
 print('history: ok');

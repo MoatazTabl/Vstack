@@ -31,9 +31,12 @@ makepkg -si
 
 Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can change both shortcuts in System Settings.
 
-- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, light and dark, Arabic and English keyboards.
+- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The look is dark only, whatever KDE uses. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
+- **Tabs:** text (with colors), code, links and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
+- **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it.
+- **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
-- **Differences from GNOME:** copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
+- **Differences from GNOME:** copies that carry only HTML are skipped.
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
 - **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
 
@@ -79,17 +82,21 @@ Press Super+V inside that window.
 | Up, Down, mouse wheel | Move through the list |
 | Enter or click | Paste with formatting |
 | Shift+Enter or Shift+click | Paste as plain text |
-| Any letter | Search |
+| Any letter | Search. On KDE you can also move the cursor, select and correct what you typed |
+| Right, Left | Open or close the preview, while the search is empty (KDE only) |
+| Tab | Actions, such as pasting code on one line (KDE only) |
+| Ctrl+Tab | Next tab (KDE only) |
 | Ctrl+P | Pin |
 | Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
-| Delete | Remove |
+| Delete | Remove. On KDE only while the cursor is at the end of the search |
 | Esc or click outside | Close |
 
 ## How it works
 
 - **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies and all pinned ones in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
-- **KDE version** (`crates/kde`): does the extension's job on KDE Plasma, in Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
+- **KDE version** (`crates/kde`): does the extension's job on KDE Plasma. The clipboard, the list and pasting are Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
+- **Interface** (`ui`): the popup, made with Qt. Only KDE uses it so far; it is meant for every system. `kde.cpp` is the only file that is just for KDE.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
 Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it looks for similar words, so small typos still find something.
@@ -104,7 +111,8 @@ Search looks for each word you type, also inside longer words, in the full histo
 
 ## Known limits
 
-- The history has no size or age limit yet (milestone 4). The popup lists the latest 200 copies and every pinned one; search finds the rest.
+- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk with the search index. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. The limits can't be changed yet.
+- The popup lists the latest 200 copies and every pinned one; search finds the rest.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.
