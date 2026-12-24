@@ -22,8 +22,9 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
 };
 use vstack_ipc::Item;
 
+use crate::bus::News;
 use crate::desktop::{Desktop, Quiet};
-use crate::{bus, lock};
+use crate::{Mailbox, bus, lock};
 
 const MAX_BYTES: usize = 100 * 1024; // per item, all formats together
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -37,6 +38,10 @@ const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
 /// the marker.
 const LOGIN: Duration = Duration::from_secs(15);
 const LOGIN_REST: Duration = Duration::from_secs(1);
+/// Programs that watch the clipboard read a new copy at once. Nobody pastes this fast.
+const TOO_FAST: Duration = Duration::from_millis(100);
+/// Some apps read a copy more than once to paste it.
+const REST: Duration = Duration::from_millis(150);
 /// Names an app may offer for each format we store, best first.
 const SOURCES: [(&str, &[&str]); 3] = [
     (TEXT, &[TEXT, "UTF8_STRING", "text/plain"]),
@@ -76,6 +81,15 @@ impl Clipboard {
 
     /// Put an item on the clipboard, in every saved format or as plain text only.
     pub fn offer(&self, item: &Item, plain: bool, qh: &QueueHandle<Desktop>) {
+        self.offer_as(item, plain, None, qh);
+    }
+
+    /// The same, but tell when it was pasted or replaced.
+    pub fn offer_next(&self, item: &Item, number: u64, news: Mailbox, qh: &QueueHandle<Desktop>) {
+        self.offer_as(item, false, Some(Watch { number, start: Instant::now(), news }), qh);
+    }
+
+    fn offer_as(&self, item: &Item, plain: bool, watch: Option<Watch>, qh: &QueueHandle<Desktop>) {
         let Some(device) = &self.device else { return };
         let mut formats: Vec<(String, Arc<[u8]>)> = vec![(MARKER.into(), Arc::default())];
         let saved = item.formats.iter().find(|(mime, _)| mime == TEXT).map(|(_, bytes)| bytes.as_slice());
@@ -85,8 +99,12 @@ impl Clipboard {
             let rich = item.formats.iter().filter(|(mime, _)| mime != TEXT);
             formats.extend(rich.map(|(mime, bytes)| (mime.clone(), bytes.as_slice().into())));
         }
+        if watch.is_some() {
+            // KDE's own clipboard doesn't read these.
+            formats.push((HINT.into(), b"secret".as_slice().into()));
+        }
         let mimes: Vec<String> = formats.iter().map(|(mime, _)| mime.clone()).collect();
-        let source = self.manager.create_data_source(qh, Source(formats));
+        let source = self.manager.create_data_source(qh, Source { formats, watch });
         mimes.into_iter().for_each(|mime| source.offer(mime));
         device.set_selection(Some(&source));
     }
@@ -176,7 +194,18 @@ fn transfer(
 pub struct Device;
 #[derive(Default)]
 pub struct Offer(Mutex<Vec<String>>);
-pub struct Source(Vec<(String, Arc<[u8]>)>);
+pub struct Source {
+    formats: Vec<(String, Arc<[u8]>)>,
+    watch: Option<Watch>,
+}
+
+/// Tells when an offer was used. Wayland doesn't say what for, so this is a good guess: apps only read
+/// the clipboard to paste it.
+struct Watch {
+    number: u64,
+    start: Instant,
+    news: Mailbox,
+}
 
 fn mimes(offer: &ExtDataControlOfferV1) -> Vec<String> {
     use smithay_client_toolkit::reexports::client::Proxy;
@@ -237,13 +266,28 @@ impl Dispatch2<ExtDataControlSourceV1, Desktop> for Source {
         use ext_data_control_source_v1::Event;
         match event {
             Event::Send { mime_type, fd } => {
-                if let Some((_, bytes)) = self.0.iter().find(|(mime, _)| *mime == mime_type) {
+                if let Some((_, bytes)) = self.formats.iter().find(|(mime, _)| *mime == mime_type) {
                     let bytes = bytes.clone();
+                    let is_content = ![MARKER, HINT].contains(&mime_type.as_str());
+                    let watch =
+                        self.watch.as_ref().filter(|watch| is_content && watch.start.elapsed() > TOO_FAST);
+                    let watch = watch.map(|watch| (watch.number, watch.news.clone()));
                     // A thread, because the other app decides how fast it reads. It may also stop.
-                    thread::spawn(move || fs::File::from(fd).write_all(&bytes));
+                    thread::spawn(move || {
+                        let written = fs::File::from(fd).write_all(&bytes);
+                        if let Some((number, news)) = watch.filter(|_| written.is_ok()) {
+                            thread::sleep(REST);
+                            news.send(News::Pasted(number));
+                        }
+                    });
                 }
             }
-            Event::Cancelled => source.destroy(),
+            Event::Cancelled => {
+                source.destroy();
+                if let Some(watch) = &self.watch {
+                    watch.news.send(News::Replaced(watch.number));
+                }
+            }
             _ => {}
         }
     }

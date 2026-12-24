@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use vstack_ipc::Item;
 
 use crate::kind::{Kind, Part, color_values, parts};
+use crate::list::Excerpt;
 
 /// Of a title.
 const TITLE: usize = 200;
@@ -14,25 +15,59 @@ const MAX_CHARS: usize = 20_000;
 /// Of a line of code.
 const MAX_LINE: usize = 500;
 
-/// In the list. `icon` is the one of the app.
-pub fn face(item: &Item, kind: Kind, app: &str, icon: &str, used_at: i64) -> Value {
-    let title: String = if let Kind::Code(_) = kind {
-        let line = item.text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
-        line.trim().replace('\t', " ").chars().take(TITLE).collect()
-    } else {
-        let words = item.text.split_whitespace().flat_map(|word| [word, " "]);
-        words.flat_map(str::chars).take(TITLE).collect::<String>().trim_end().to_string()
-    };
+/// In the list. `icon` is the one of the app, `excerpt` is what to show instead of the start of the text,
+/// and `place` is the one in the paste order, or 0.
+pub fn face(
+    item: &Item,
+    kind: Kind,
+    app: &str,
+    icon: &str,
+    used_at: i64,
+    excerpt: Option<&Excerpt>,
+    place: usize,
+) -> Value {
+    let (text, marks) = excerpt.map_or((&item.text, &[][..]), |(text, marks)| (text, marks));
+    let (title, styled) = title(text, marks, matches!(kind, Kind::Code(_)));
     json!({
         "id": item.id,
         "rtl": starts_right_to_left(&title),
         "title": title,
+        "styled": styled,
+        "place": place,
         "details": details(item.pinned, app, used_at),
         "icon": icon,
         "kind": name(kind),
         "color": if let Kind::Color(color) = kind { color_values(color)[0].clone() } else { String::new() },
         "pinned": item.pinned,
     })
+}
+
+/// One line of text: the first one of code, or all of it in one. The second is the same in Qt's styled
+/// text, with a line under what is marked, or empty if nothing is.
+fn title(text: &str, marks: &[(u32, u32)], is_code: bool) -> (String, String) {
+    let mut title: Vec<(char, bool)> = Vec::new();
+    for (c, index) in text.chars().zip(0..).skip_while(|(c, _)| c.is_whitespace()) {
+        if (is_code && c == '\n') || title.len() >= TITLE {
+            break;
+        }
+        let is_space = c.is_whitespace();
+        if is_space && !is_code && title.last().is_some_and(|(last, _)| *last == ' ') {
+            continue;
+        }
+        let marked = marks.iter().any(|&(start, end)| (start..end).contains(&index));
+        title.push((if is_space { ' ' } else { c }, marked));
+    }
+    while title.last().is_some_and(|(last, _)| *last == ' ') {
+        title.pop();
+    }
+    let mut styled = String::new();
+    if title.iter().any(|(_, marked)| *marked) {
+        for piece in title.chunk_by(|(_, one), (_, other)| one == other) {
+            let text = safe(piece.iter().map(|(c, _)| *c));
+            styled += &if piece[0].1 { format!("<u>{text}</u>") } else { text };
+        }
+    }
+    (title.iter().map(|(c, _)| c).collect(), styled)
 }
 
 /// In the window beside the list. `partial` if there is more text than this, and it is on its way.
@@ -87,10 +122,10 @@ fn name(kind: Kind) -> &'static str {
     }
 }
 
-/// A piece of code, the way Qt's styled text wants it.
-fn colored((text, part): (&str, Part)) -> String {
-    let mut safe = String::with_capacity(text.len());
-    for char in text.chars() {
+/// Text that styled text shows as it is.
+fn safe(text: impl Iterator<Item = char>) -> String {
+    let mut safe = String::new();
+    for char in text {
         match char {
             '&' => safe.push_str("&amp;"),
             '<' => safe.push_str("&lt;"),
@@ -99,6 +134,12 @@ fn colored((text, part): (&str, Part)) -> String {
             char => safe.push(char),
         }
     }
+    safe
+}
+
+/// A piece of code, the way Qt's styled text wants it.
+fn colored((text, part): (&str, Part)) -> String {
+    let safe = safe(text.chars());
     let color = match part {
         Part::Plain => return safe,
         Part::Keyword => "f5b5c6",
@@ -164,10 +205,21 @@ mod tests {
 
     #[test]
     fn a_title_is_one_line() {
-        let title = |kind| face(&item("\n  x = 1\n y", false), kind, "", "", 0)["title"].clone();
+        let title = |kind| face(&item("\n  x = 1\n y", false), kind, "", "", 0, None, 0)["title"].clone();
         assert_eq!(title(Kind::Text), "x = 1 y");
         assert_eq!(title(Kind::Code(Language::Other)), "x = 1");
-        assert_eq!(face(&item("- مرحبا", false), Kind::Text, "", "", 0)["rtl"], true);
+        assert_eq!(face(&item("- مرحبا", false), Kind::Text, "", "", 0, None, 0)["rtl"], true);
+    }
+
+    #[test]
+    fn a_title_marks_what_matched() {
+        let long = item("something else at the start", false);
+        let excerpt = ("…🎉 a\n\n  <b> zebra".to_string(), vec![(3, 4), (9, 10), (12, 17)]);
+        let shown = face(&long, Kind::Text, "", "", 0, Some(&excerpt), 2);
+        assert_eq!((&shown["title"], &shown["place"]), (&json!("…🎉 a <b> zebra"), &json!(2)));
+        assert_eq!(shown["styled"], "…🎉&nbsp;<u>a</u>&nbsp;&lt;<u>b</u>&gt;&nbsp;<u>zebra</u>");
+        let code = title("  a\tb = c\n d", &[(4, 5), (10, 12)], true);
+        assert_eq!(code, ("a b = c".into(), "a&nbsp;<u>b</u>&nbsp;=&nbsp;c".into()));
     }
 
     #[test]

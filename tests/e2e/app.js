@@ -30,6 +30,12 @@ app.connect('activate', () => {
     });
     view.add_controller(keys);
     const report = async () => {
+        const pasted = new Promise(resolve => {
+            const id = view.buffer.connect('paste-done', () => {
+                view.buffer.disconnect(id);
+                resolve();
+            });
+        });
         const clipboard = view.get_clipboard();
         const got = {};
         for (const mime of [TEXT, 'text/html', 'text/rtf']) {
@@ -40,6 +46,7 @@ app.connect('activate', () => {
                 got[mime] = new TextDecoder().decode(sink.steal_as_bytes().toArray());
             } catch {}
         }
+        await pasted;
         got.view = view.buffer.text;
         GLib.file_set_contents(`${out}/app.json`, JSON.stringify(got));
     };

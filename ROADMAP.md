@@ -38,22 +38,19 @@ Found by trying everyday cases after milestone 3.
 - Order: exact matches first. If there are none, the same keys in the other layout. If there are still none, similar words.
 - Covers the US and standard Arabic layouts.
 
-**Show where the match is** (done on GNOME, the KDE popup still has to show it)
+**Show where the match is** (done)
 - When the match is outside the start of the text, the card shows the lines around it.
 - The matching words are highlighted.
 - Only the card changes. Pasting still gives the full, exact copy.
 
-**Undo delete** (done on GNOME, the KDE popup still needs the key)
+**Undo delete** (done)
 - Ctrl+Z brings back the last delete or "Clear all" for 10 seconds, with pins and order.
 - It uses the physical key, so it works with the Arabic layout.
 - Deleted copies are wiped from the database when the 10 seconds end. If the daemon stops before that, it wipes them on the next start. They never come back by themselves.
 
-**Paste several in order** (started for KDE)
+**Paste several in order** (done)
 - Select a few copies in the popup. Each paste then gives the next one, for example to fill in a form.
-- The popup shows what is left, and Esc cancels the rest.
-
-**Fixes**
-- "Clear all" can't be reached with the keyboard on KDE.
+- A pill at the top of the screen shows the next one, and its × cancels the rest. So does a new copy.
 
 ## Milestone 4, part B: images, files and full view
 
@@ -95,7 +92,6 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 **Still to do, in this order**
 - Images and files: their tabs, cards and previews. Needs milestone 4, part B.
-- Paste several in order, by clicking the icons of the copies.
 - Hide what looks like a key or password, and delete it after a minute.
 - Settings, tray menu and first start.
 - Send a copy to a phone with LocalSend.
