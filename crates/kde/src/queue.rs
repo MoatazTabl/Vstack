@@ -2,14 +2,14 @@
 //! on disk, or removed copies would come back after a logout. Same rules and the same file as in
 //! `extension/queue.js` and `extension/daemon.js`.
 
-use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 use vstack_ipc::Item;
+
+use crate::state;
 
 const MAX_WAITING: usize = 1000;
 /// When to try a refused change again.
@@ -188,25 +188,11 @@ impl Queue {
             return;
         }
         let Some(file) = &self.file else { return };
-        let result = if text.is_empty() { fs::remove_file(file) } else { write(file, &text) };
-        match result {
+        match state::write(file, &text) {
             Ok(()) => self.saved = text,
-            Err(error) if text.is_empty() && error.kind() == io::ErrorKind::NotFound => self.saved = text,
             Err(error) => eprintln!("vstack-kde: the waiting changes can't be saved: {error}"),
         }
     }
-}
-
-/// Replace the file in one step, so it is never half written.
-fn write(file: &PathBuf, text: &str) -> io::Result<()> {
-    if let Some(folder) = file.parent() {
-        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-    }
-    let new = file.with_extension("json.new");
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true).mode(0o600);
-    options.open(&new)?.write_all(text.as_bytes())?;
-    fs::rename(new, file)
 }
 
 #[cfg(test)]

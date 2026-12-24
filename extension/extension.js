@@ -1,3 +1,4 @@
+import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
@@ -24,11 +25,34 @@ export default class VstackExtension extends Extension {
             path => this._onDamaged(path));
         this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item));
 
-        // POPUP lets the same hotkey close the popup while it holds the grab.
+        this._takeShortcuts();
+        // POPUP lets the same hotkey close or move the popup while it holds the grab.
         Main.wm.addKeybinding('toggle-popup', this._settings,
             Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.POPUP,
             () => this._popup.toggle());
+    }
+
+    /** GNOME's message list opens with Super+V too. It keeps its other shortcut, Super+M. */
+    _takeShortcuts() {
+        const shell = new Gio.Settings({schema_id: 'org.gnome.shell.keybindings'});
+        const ours = this._settings.get_strv('toggle-popup').map(key => key.toLowerCase());
+        const theirs = shell.get_strv('toggle-message-tray');
+        const taken = theirs.filter(key => ours.includes(key.toLowerCase()));
+        if (!taken.length)
+            return;
+        this._settings.set_strv('taken-shortcuts', taken);
+        shell.set_strv('toggle-message-tray', theirs.filter(key => !taken.includes(key)));
+    }
+
+    _giveShortcutsBack() {
+        const taken = this._settings.get_strv('taken-shortcuts');
+        if (!taken.length)
+            return;
+        const shell = new Gio.Settings({schema_id: 'org.gnome.shell.keybindings'});
+        const theirs = shell.get_strv('toggle-message-tray');
+        shell.set_strv('toggle-message-tray', [...taken.filter(key => !theirs.includes(key)), ...theirs]);
+        this._settings.reset('taken-shortcuts');
     }
 
     _onDamaged(path) {
@@ -55,6 +79,7 @@ export default class VstackExtension extends Extension {
 
     disable() {
         Main.wm.removeKeybinding('toggle-popup');
+        this._giveShortcutsBack();
         this._daemon.destroy();
         this._clipboard.destroy();
         this._popup.destroy();

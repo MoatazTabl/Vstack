@@ -113,19 +113,28 @@ export class Daemon {
             do {
                 changes = this._changes;
                 await this._flush();
-                items = [];
-                for (let page = null; page?.length !== 0 && items.length < MAX_ITEMS;) {
-                    const reply = await this._call('Recent', [
-                        GLib.Variant.new_uint32(items.length), GLib.Variant.new_uint32(MAX_ITEMS - items.length)]);
-                    page = children(reply.get_child_value(0)).map(unpackItem);
-                    items.push(...page);
-                }
+                items = await this._list('Recent', MAX_ITEMS);
+                // Pinned items are always listed. The ones that are missing are older than the rest.
+                const ids = new Set(items.map(({id}) => id));
+                items.push(...(await this._list('Pinned', Infinity)).filter(({id}) => !ids.has(id)));
                 await this._checkDamage();  // it may add changes, to fill the new file
             } while (changes !== this._changes);
             this._onRecent(this._queue.apply(items));
         } catch (error) {
             this._warn(error);
         }
+    }
+
+    /** Everything that a method returns page by page, up to a limit. */
+    async _list(method, limit) {
+        const items = [];
+        for (let page = null; page?.length !== 0 && items.length < limit;) {
+            const reply = await this._call(method, [GLib.Variant.new_uint32(items.length),
+                GLib.Variant.new_uint32(Math.min(limit - items.length, MAX_ITEMS))]);
+            page = children(reply.get_child_value(0)).map(unpackItem);
+            items.push(...page);
+        }
+        return items;
     }
 
     async _checkDamage() {

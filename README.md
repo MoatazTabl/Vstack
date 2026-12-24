@@ -29,14 +29,15 @@ cd Vstack/packaging/arch-kde
 makepkg -si
 ```
 
-Log out and back in, then press Meta+Shift+V. You can change the shortcut in System Settings.
+Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can change both shortcuts in System Settings.
 
 - **Works:** everything in the table of keys below, "Clear all", several screens, scaling, light and dark, Arabic and English keyboards.
+- **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
 - **Differences from GNOME:** copies that carry only HTML are skipped. Search has no support for input methods such as Chinese yet.
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
 - **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
 
-KDE's own clipboard history (Meta+V) keeps working next to it, and keeps its own list. Removing a copy in Vstack doesn't remove it there. KDE also puts its latest copy back on the clipboard at login. Vstack doesn't save that again. Your own first copy can be mistaken for it in the 15 seconds after login; copy it again if it is missing.
+KDE's own clipboard history keeps working next to it, in the system tray, and keeps its own list. After removing Vstack, give it Meta+V back in System Settings if you want to. Removing a copy in Vstack doesn't remove it there. KDE also puts its latest copy back on the clipboard at login. Vstack doesn't save that again. Your own first copy can be mistaken for it in the 15 seconds after login or a restart of Plasma; copy it again if it is missing.
 
 ## Install on CachyOS or Arch Linux: GNOME
 
@@ -58,7 +59,7 @@ gnome-extensions enable vstack@moataztabl.github.io
 - **Update:** `git pull`, then `makepkg -si` again, and log out and back in.
 - **Remove:** `sudo pacman -R vstack`. Your history stays in `~/.local/share/vstack`, so delete that folder too if you don't want it.
 - **New GNOME version:** CachyOS gets new GNOME versions early. pacman won't update to GNOME 52 while this Vstack is installed, because it hasn't been tested there. Update Vstack first, or remove it.
-- **Shortcut does nothing:** another extension may use Super+Shift+V too. Copyous does.
+- **Shortcut does nothing:** another extension may use Super+V too. GNOME's own message list also did. Vstack leaves it Super+M, and gives Super+V back when you turn Vstack off.
 
 ## Try it safely
 
@@ -70,22 +71,23 @@ sudo apt install mutter-dev-bin              # Ubuntu, and Rust from https://rus
 dev/devkit.sh
 ```
 
-Press Super+Shift+V inside that window.
+Press Super+V inside that window.
 
 | Key | Action |
 |---|---|
-| Super+Shift+V | Open or close |
+| Super+V (Meta+V on KDE) | Open or close. Moves the popup if the mouse is somewhere else by now |
 | Up, Down, mouse wheel | Move through the list |
 | Enter or click | Paste with formatting |
 | Shift+Enter or Shift+click | Paste as plain text |
 | Any letter | Search |
 | Ctrl+P | Pin |
+| Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
 | Delete | Remove |
 | Esc or click outside | Close |
 
 ## How it works
 
-- **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies in memory, so opening never waits.
+- **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies and all pinned ones in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
 - **KDE version** (`crates/kde`): does the extension's job on KDE Plasma, in Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
@@ -102,7 +104,7 @@ Search looks for each word you type, also inside longer words, in the full histo
 
 ## Known limits
 
-- The history has no size or age limit yet (milestone 4). The popup lists the latest 200 copies; search finds the older ones.
+- The history has no size or age limit yet (milestone 4). The popup lists the latest 200 copies and every pinned one; search finds the rest.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.

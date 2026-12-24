@@ -128,6 +128,12 @@ impl History {
         Ok(items.into_iter().map(to_ipc).collect())
     }
 
+    /// Like `recent`, but only the pinned items.
+    fn pinned(&self, offset: u32, limit: u32) -> fdo::Result<Vec<Item>> {
+        let items = self.run(|store| store.pinned(offset, limit, PAGE_BYTES))?;
+        Ok(items.into_iter().map(to_ipc).collect())
+    }
+
     /// One item, or none.
     fn get(&self, id: &str) -> fdo::Result<Vec<Item>> {
         Ok(self.run(|store| store.get(id))?.into_iter().map(to_ipc).collect())

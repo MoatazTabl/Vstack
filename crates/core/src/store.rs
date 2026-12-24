@@ -160,9 +160,19 @@ impl Store {
     /// Newest first. Stops early once `max_bytes` is reached, but always returns at least one
     /// item if there is one, so a caller can page until it gets nothing.
     pub fn recent(&self, offset: u32, limit: u32, max_bytes: usize) -> Result<Vec<Item>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT n, id, text, pinned, size FROM items ORDER BY seq DESC LIMIT ? OFFSET ?",
-        )?;
+        const RECENT: &str = "SELECT n, id, text, pinned, size FROM items ORDER BY seq DESC LIMIT ? OFFSET ?";
+        self.page(RECENT, offset, limit, max_bytes)
+    }
+
+    /// Only the pinned ones, in the same way.
+    pub fn pinned(&self, offset: u32, limit: u32, max_bytes: usize) -> Result<Vec<Item>> {
+        const PINNED: &str =
+            "SELECT n, id, text, pinned, size FROM items WHERE pinned ORDER BY seq DESC LIMIT ? OFFSET ?";
+        self.page(PINNED, offset, limit, max_bytes)
+    }
+
+    fn page(&self, query: &str, offset: u32, limit: u32, max_bytes: usize) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare_cached(query)?;
         let mut rows = query.query([limit, offset])?;
         let mut items = Vec::new();
         let mut bytes = 0;
