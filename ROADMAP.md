@@ -110,8 +110,8 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 **Copy feedback**
 - A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused. Done on KDE.
-- It never takes the focus or a click, and it stays away if animations are turned off in the system.
-- First step: check where it can appear. On Wayland an app only learns where the pointer is while its own window is under it.
+- It never takes the focus or a click, and it doesn't move if animations are turned off in the system.
+- On KDE a small KWin script tells where the pointer is. On Wayland an app only learns that while its own window is under it, so other systems need their own way.
 
 ## Milestone 5: ready for daily use
 
