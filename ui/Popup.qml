@@ -110,7 +110,7 @@ Item {
         Ui.hide();
         // Everything is ready for the next time.
         preview.reset();
-        panel.acting = false;
+        panel.acting = panel.held = false;
         panel.clear();
         tell("reset", {
             restore: !interrupted
@@ -400,7 +400,12 @@ Item {
         }
 
         Keys.onPressed: event => {
+            panel.held = event.isAutoRepeat;
             event.accepted = root.chosen || !root.open || handle(event);
+        }
+        Keys.onReleased: event => {
+            if (!event.isAutoRepeat)
+                panel.held = false;
         }
 
         // Returns whether the key is used up. The others are for the search box.
