@@ -107,7 +107,9 @@ if [ "${PART:-}" = order ]; then
     check 'each paste gives the next copy' threetwotwoone
     press $paste
     check 'up to the last one' threetwotwoonethree
-    press wait 1500 $paste
+    press wait 2000
+    expect 'and the pill goes away' '*pill hidden' "$(grep 'pill ' ~/vstack.log | tail -1)"
+    press $paste
     check 'which then stays on the clipboard' threetwotwoonethreethree
     press key 29+30 key 28 wait 200 $open wait 400 key 29+28 key 108 key 29+28 wait 300 key 28 wait 500 $paste
     printf fresh | wl-copy; sleep 0.5

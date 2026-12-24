@@ -271,8 +271,8 @@ public:
     Q_INVOKABLE void showNext(const QVariant &next) {
         const QVariantMap shown = next.toMap();
         if (shown.isEmpty()) {
-            if (m_next)
-                m_next->hide();
+            if (nextVisible())
+                QMetaObject::invokeMethod(m_next->rootObject(), "hide");
             return;
         }
         if (!m_next) {
@@ -280,12 +280,23 @@ public:
             m_next->setColor(Qt::transparent);
             m_next->setSource(QUrl(QStringLiteral("qrc:/Next.qml")));
         }
-        m_next->rootObject()->setProperty("next", shown);
-        if (m_next->isVisible())
+        // The window is larger than the pill, for the drop. Clicks beside the pill go to what is below.
+        const bool done = shown.contains(QStringLiteral("done"));
+        m_next->setMask(done ? QRect(0, 0, 1, 1) : QRect(20, 8, 300, 50));
+        QMetaObject::invokeMethod(m_next->rootObject(), "show", Q_ARG(QVariant, shown));
+        if (nextVisible())
             return;
         QScreen *screen = m_view->screen(); // where it was started
-        placeOnScreen(m_next, screen, QPoint((screen->size().width() - m_next->width()) / 2, 16));
+        placeOnScreen(m_next, screen, QPoint((screen->size().width() - m_next->width()) / 2, 8));
         m_next->show();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack-kde: pill shown");
+    }
+    Q_INVOKABLE bool nextVisible() const { return m_next && m_next->isVisible(); }
+    Q_INVOKABLE void hideNext() {
+        m_next->hide();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack-kde: pill hidden");
     }
 
     /// Whether no key is down. Keys that are would reach the app that is pasted into.
