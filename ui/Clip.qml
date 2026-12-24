@@ -15,28 +15,27 @@ Item {
     Accessible.name: copy.title
     Accessible.role: Accessible.ListItem
     Accessible.selected: chosen
-    height: 46
-    width: 364
+    height: Theme.clipHeight
+    width: Theme.clipWidth
 
     // The highlight of the chosen one is already there.
     Rectangle {
         anchors.fill: parent
         color: Theme.tint(root.copy)
-        radius: 14
+        radius: 12
         visible: !root.chosen
     }
     Rectangle {
         border.color: Theme.fade(root.chosen ? root.ink : "#ffffff", 0.8)
         border.width: root.isColor ? 2 : 0
         color: root.chosen && !root.isColor ? Theme.fade(Theme.dark, 0.13) : root.solid
-        height: 32
-        radius: 10
-        width: 32
-        x: 7
-        y: 7
+        height: 28
+        radius: 9
+        width: 28
+        x: 6
+        y: 6
 
         Icon {
-            anchors.centerIn: parent
             color: Theme.dark
             path: ({
                     code: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
@@ -44,7 +43,22 @@ Item {
                     text: "M3 4h10M3 8h10M3 12h6"
                 })[root.copy.kind] ?? ""
             visible: !root.isColor
+            // Out of the way of the app.
+            x: badge.visible ? 3.5 : 6
+            y: badge.visible ? 3 : 6
         }
+    }
+    // Where it was copied.
+    Image {
+        id: badge
+
+        height: 18
+        source: root.copy.icon ? "image://app/" + encodeURIComponent(root.copy.icon) : ""
+        sourceSize: Qt.size(Math.ceil(18 * Screen.devicePixelRatio), Math.ceil(18 * Screen.devicePixelRatio))
+        visible: status === Image.Ready && implicitWidth > 1
+        width: 18
+        x: 20
+        y: 20
     }
     Label {
         color: root.ink
@@ -52,9 +66,9 @@ Item {
         height: 16
         text: root.copy.title
         weight: 500
-        width: 235
-        x: 51
-        y: 8
+        width: 202
+        x: 45
+        y: 4.5
     }
     Label {
         color: !root.chosen ? "#d5dbe3" : root.ink === Theme.dark ? "#30363f" : root.ink
@@ -63,17 +77,17 @@ Item {
         horizontalAlignment: root.copy.rtl ? Text.AlignRight : Text.AlignLeft
         size: 11
         text: root.copy.details
-        width: 235
-        x: 51
-        y: 24.5
+        width: 202
+        x: 45
+        y: 20.5
     }
     Icon {
         color: root.ink
         path: "M4.2 2.5h7.6a2.7 2.7 0 0 1 2.7 2.7v5.6a2.7 2.7 0 0 1-2.7 2.7H4.2a2.7 2.7 0 0 1-2.7-2.7V5.2a2.7 2.7 0 0 1 2.7-2.7zM9.5 2.5v11"
         size: 17
         stroke: 1.4
-        x: 297.5
-        y: 14.5
+        x: 257.5
+        y: 11.5
     }
     Rectangle {
         bottomRightRadius: 2.5
@@ -82,8 +96,8 @@ Item {
         topRightRadius: 2.5
         visible: root.previewed
         width: 5.3
-        x: 307.6
-        y: 17.2
+        x: 267.6
+        y: 14.2
     }
     Repeater {
         model: 3
@@ -95,8 +109,8 @@ Item {
             height: 2.8
             radius: 1.4
             width: 2.8
-            x: 338.6 + 5 * index
-            y: 21.6
+            x: 290.6 + 5 * index
+            y: 18.6
         }
     }
 }

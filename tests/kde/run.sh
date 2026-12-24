@@ -12,7 +12,7 @@ if [ -z "${VSTACK_TEST_HOME:-}" ]; then
     env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
         VSTACK_TEST_HOME="$VSTACK_TEST_HOME" HOME="$VSTACK_TEST_HOME" XDG_RUNTIME_DIR="$VSTACK_TEST_HOME/run" \
         XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LANG=C.UTF-8 \
-        timeout 185 dbus-run-session -- bash "$(realpath "$0")" "$press"
+        timeout 200 dbus-run-session -- bash "$(realpath "$0")" "$press"
     exit $?
 fi
 
@@ -77,9 +77,9 @@ if [ "${SCREENS:-1}" = 2 ]; then
     for text in one two; do printf $text | wl-copy; sleep 0.4; done
     # The editor has the focus on the first screen, and the mouse is on the second one. The popup is
     # at 1708,100 there.
-    press move 640,360 click wait 300 move 1700,100 wait 300 $open wait 500 move 1900,217 wait 100 click wait 500
+    press move 640,360 click wait 300 move 1700,100 wait 300 $open wait 500 move 1900,208 wait 100 click wait 500
     check 'the popup opens on the screen with the mouse' two
-    press move 200,100 wait 300 $open wait 500 move 1700,100 wait 200 $open wait 500 move 1900,267 wait 100 click wait 500
+    press move 200,100 wait 300 $open wait 500 move 1700,100 wait 200 $open wait 500 move 1900,252 wait 100 click wait 500
     check 'the shortcut moves it to another screen' twoone
     press move 200,100 wait 300 $open wait 500 move 1700,100 click wait 300 key 45 wait 200
     check 'a click on another screen closes it' twoonex
@@ -105,9 +105,9 @@ check 'a click outside closes without pasting' threetwoxy
 press $open wait 400 $open wait 300 key 14 key 45 wait 200
 check 'the shortcut closes the popup' threetwoxx
 press key 14 key 14 key 45 key 21 wait 100
-# It opens at 648,172, then at 208,60. After the second move it is at 612,172, left of the pointer.
+# It opens at 648,288, then at 208,68. After the second move it is at 664,288, left of the pointer.
 press $open wait 400 key 108 move 200,60 wait 200 $open wait 400 move 260,224 wait 100 move 1000,500 wait 100 $open wait 400
-press move 700,289 wait 200 click wait 500 move 640,360 wait 100
+press move 700,388 wait 200 click wait 500 move 640,360 wait 100
 check 'the shortcut moves the popup to the pointer' threetwoxytwo
 press key 14 key 14 key 14 wait 100
 press $open wait 400 key 108 wait 100 down 28 wait 2000 up 28 wait 500
@@ -131,8 +131,8 @@ press $open wait 400 key 44 key 18 key 48 key 19 wait 500 key 28 wait 500 key 1 
 check 'a removed copy is not found again' onezebraone
 press $open wait 400 key 107 wait 200 key 28 wait 500
 check 'a pinned copy older than the latest 200 is listed' 'onezebraoneold pin'
-# The popup is at 648,172 and the button "Clear all" is at the right of the tabs.
-press $open wait 400 key 108 key 108 key 108 wait 100 key 29+25 wait 200 move 983,241 wait 100 click wait 700 key 28 wait 500
+# The popup is at 648,288 and the button "Clear all" is at the right of the tabs.
+press $open wait 400 key 108 key 108 key 108 wait 100 key 29+25 wait 200 move 936,347 wait 100 click wait 700 key 28 wait 500
 check 'Clear all keeps the pinned copy' 'onezebraoneold pinthree'
 count=$(busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
     Search su e 50 | cut -d' ' -f2)
@@ -142,16 +142,25 @@ press key 29+30 key 28 wait 200
 printf 'def a(b):\n    c = b\n    return c' | wl-copy --type text/plain; sleep 0.5
 latest=$(vstack Recent uu 0 1 | cut -d' ' -f3 | tr -d '"')
 expect 'the app of a copy is known' 'a(ssx) 1 "*" "KWrite" *' "$(vstack Origins as 1 "$latest")"
-# There is no room at the right of the list, so the preview is at 216,172.
-press $open wait 500 key 106 wait 900 move 300,283 wait 100 click wait 200 key 28 wait 500 move 640,360 wait 100
+# There is no room at the right of the list, so the preview is at 272,288.
+press move 640,360 wait 100 $open wait 500 key 106 wait 900 move 340,383 wait 100 click wait 200 key 28 wait 500 move 640,360 wait 100
 check 'a line picked in the preview is pasted alone' '    c = b'
 printf 'https://example.com/a' | wl-copy; sleep 0.4
 printf '#2F6FB0' | wl-copy; sleep 0.4
 press $open wait 400 key 15 wait 400 key 28 wait 500
 check 'an action pastes a colour as RGB' '    c = brgb(47, 111, 176)'
-# With five copies the popup is at 648,322.
-press $open wait 400 move 837,391 wait 100 click wait 400 move 640,360 wait 100 key 28 wait 500
+# With five copies the popup is at 648,368.
+press $open wait 400 move 810,427 wait 100 click wait 400 move 640,360 wait 100 key 28 wait 500
 check 'a tab only shows links' '    c = brgb(47, 111, 176)https://example.com/a'
+
+drops() { grep -c 'drop at' ~/vstack.log; }
+before=$(drops)
+printf 'https://example.com/b' | wl-copy
+press wait 150 key 45 wait 800
+expect 'a copy shows a drop beside the pointer' "$((before + 1)) *drop at 646,362 *" "$(drops) $(grep 'drop at' ~/vstack.log | tail -n 1)"
+check 'typing goes on while it falls' '    c = brgb(47, 111, 176)https://example.com/ax'
+press $open wait 400 key 28 wait 600
+expect 'pasting from the history shows none' $((before + 1)) "$(drops)"
 
 history=~/.local/share/vstack/history.db
 login() { # start again, like after a logout
@@ -161,7 +170,9 @@ login() { # start again, like after a logout
     printf 'put back' | wl-copy; sleep 0.3 # the first copy may be Plasma's
 }
 press $open wait 400 key 29+42+25 wait 200 key 1 wait 200 # Ctrl+Shift+P
+before=$(drops)
 printf 'hidden one' | wl-copy; sleep 0.5
+expect 'a copy made while paused shows none' "$before" "$(drops)"
 kill $kde; wait $kde 2> /dev/null; login
 printf 'hidden two' | wl-copy; sleep 0.5
 press $open wait 400 key 29+42+25 wait 200 key 1 wait 200
@@ -204,7 +215,7 @@ rm -f "$history-wal" "$history-shm"
 kill -9 "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.3
 printf after | wl-copy; sleep 1.5
 expect 'a damaged file is kept' "$history" "$(ls ~/.local/share/vstack/history-damaged-1.db | sed 's/-damaged-1//')"
-expect 'the new file has the older copies too' 'a(ssba(say)) [3-9]*after*before*three*true*' "$(vstack Recent uu 0 9)"
+expect 'the new file has the older copies too' 'a(ssba(say)) *after*before*three*true*' "$(vstack Recent uu 0 20)"
 
 if [ $failed = 1 ]; then tail -n 30 ~/vstack.log ~/kwin.log ~/kwrite.log | grep -v XKB-; fi
 exit $failed

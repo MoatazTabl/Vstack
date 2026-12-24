@@ -2,8 +2,6 @@
 //! focused, if our desktop file asks for it.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::{env, fs};
 
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::reexports::client::backend::ObjectId;
@@ -15,6 +13,7 @@ use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
 };
 
+use crate::apps;
 use crate::desktop::{Desktop, Quiet};
 
 // Physical keys (evdev), so pasting works in every layout.
@@ -61,10 +60,8 @@ impl Paster {
     /// doesn't tell.
     pub fn app_name(&self) -> String {
         let Some(app) = self.app() else { return String::new() };
-        let entry = desktop_entry(app);
-        let name =
-            entry.as_deref().and_then(|entry| entry.lines().find_map(|line| line.strip_prefix("Name=")));
-        name.unwrap_or(app).trim().to_string()
+        let entry = apps::entry(app);
+        entry.as_deref().and_then(|entry| apps::value(entry, "Name")).unwrap_or(app).trim().to_string()
     }
 
     pub fn remember(&mut self) {
@@ -90,18 +87,9 @@ impl Paster {
     }
 }
 
-fn desktop_entry(app: &str) -> Option<String> {
-    let data = env::var("XDG_DATA_DIRS").ok().filter(|folders| !folders.is_empty());
-    let data = data.unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let own = env::home_dir().map(|home| home.join(".local/share"));
-    own.into_iter()
-        .chain(data.split(':').map(PathBuf::from))
-        .find_map(|folder| fs::read_to_string(folder.join(format!("applications/{app}.desktop"))).ok())
-}
-
 fn is_terminal(app: &str) -> bool {
-    desktop_entry(app).is_some_and(|entry| {
-        let categories = entry.lines().find_map(|line| line.strip_prefix("Categories="));
+    apps::entry(app).is_some_and(|entry| {
+        let categories = apps::value(&entry, "Categories");
         categories.is_some_and(|list| list.split(';').any(|name| name == "TerminalEmulator"))
     })
 }

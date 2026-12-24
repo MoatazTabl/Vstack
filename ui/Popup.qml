@@ -216,10 +216,13 @@ Item {
     }
 
     function pick(action: string): void {
+        // The actions can still be clicked while they disappear.
+        if (!panel.acting || !current)
+            return;
         if (action === "special" || action === "plain") {
             choose(action);
         } else {
-            const id = current?.id;
+            const id = current.id;
             panel.acting = false;
             tell(action, {
                 id: id
@@ -284,6 +287,12 @@ Item {
             if (message.toggle) {
                 Theme.calm = message.calm;
                 root.toggle();
+            }
+            if (message.copied) {
+                Theme.calm = message.calm;
+                // The open popup shows it in the list.
+                if (!root.open)
+                    Ui.showDrop(Qt.point(message.copied[0], message.copied[1]));
             }
             if (message.loaded && message.loaded === root.current?.id)
                 root.loadPreview();
@@ -535,7 +544,7 @@ Item {
             onDragged: (x, y) => {
                 // The header has to stay on the screen.
                 const within = (value, low, high) => Math.max(low, Math.min(value, high));
-                shift = Qt.point(within(shift.x + x, 100 - width - edge, root.width - edge - 62), within(shift.y + y, -panel.y, root.height - panel.y - 62));
+                shift = Qt.point(within(shift.x + x, 100 - width - edge, root.width - edge - 56), within(shift.y + y, -panel.y, root.height - panel.y - 52));
             }
             onPasteClicked: root.choosePreview()
             onValueClicked: text => root.choose("text", {

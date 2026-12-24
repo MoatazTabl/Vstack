@@ -17,14 +17,18 @@ QtObject {
     readonly property string sans: "Inter Variable"
     readonly property string mono: "JetBrains Mono"
 
-    readonly property int panelWidth: 380
-    readonly property int previewWidth: 416
+    // Smaller than in the design, with the same proportions.
+    readonly property int panelWidth: 328
+    readonly property int previewWidth: 360
     readonly property int previewGap: 16
-    readonly property int panelHeight: 548  // with all 8 clips
-    readonly property int radius: 28
-    readonly property int visibleClips: 8
-    readonly property int pitch: 50
-    readonly property int clipsY: 94
+    readonly property int panelHeight: clipsY + visibleClips * pitch + footerHeight  // with all clips
+    readonly property int radius: 24
+    readonly property int visibleClips: 7
+    readonly property int clipHeight: 40
+    readonly property int clipWidth: panelWidth - 16
+    readonly property int pitch: 44
+    readonly property int clipsY: 80
+    readonly property int footerHeight: 44
 
     // Whether the user turned animations off.
     property bool calm: false
