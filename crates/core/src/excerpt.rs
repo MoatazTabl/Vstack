@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::search::{fold, fold_char};
 
-const EXCERPT_CHARS: usize = 400;
+pub(crate) const EXCERPT_CHARS: usize = 400;
 /// A list shows about this much of the first line. A match in there doesn't need an excerpt.
 const VISIBLE_CHARS: usize = 30;
 /// What is left of the line before the match, at most.
@@ -47,13 +47,29 @@ fn words(text: &str) -> impl Iterator<Item = (usize, usize)> {
         .map(move |word| (start(word), start(word) + word.len()))
 }
 
-/// The start of the text, or the lines from the match on if it wouldn't be visible there. With the
-/// places of all matches in it, as the first character and the one after the last.
+/// A part of a text with the places of all matches in it, as the first character and the one after the
+/// last.
+pub(crate) type Excerpt = (String, Vec<(u32, u32)>);
+
+/// The start of a text, if a match is visible there. `start` is as much of it as an excerpt has.
+pub(crate) fn excerpt_at_start(start: &str, phrase: &str, wanted: &Wanted) -> Option<Excerpt> {
+    let folded = fold(start.chars());
+    let place = match wanted {
+        Wanted::Parts(_) => folded.find(phrase)?,
+        Wanted::Words(sets) => {
+            let places = wanted.places(&folded, false);
+            places.iter().map(|&(place, _)| place).max().filter(|_| places.len() == sets.len())?
+        }
+    };
+    (start_of_excerpt(start, unfolded(start, place)) == 0).then(|| (start.into(), marks(start, wanted)))
+}
+
+/// The start of the text, or the lines from the match on if it wouldn't be visible there.
 /// `phrase` is the whole query, which is a better place than any of its words.
 // shortcut: "ecole" finds "école" but isn't marked in it, fold accents too if someone minds
-pub(crate) fn excerpt(text: &str, folded: &str, phrase: &str, wanted: &Wanted) -> (String, Vec<(u32, u32)>) {
+pub(crate) fn excerpt(text: &str, folded: &str, phrase: &str, wanted: &Wanted) -> Excerpt {
     // Without the whole phrase: the word that takes longest to show up is the one to look for.
-    let phrase = folded.find(phrase).filter(|_| matches!(wanted, Wanted::Parts(_)));
+    let phrase = if matches!(wanted, Wanted::Parts(_)) { folded.find(phrase) } else { None };
     let place = phrase.or_else(|| wanted.places(folded, false).into_iter().map(|(start, _)| start).max());
     let start = place.map_or(0, |place| start_of_excerpt(text, unfolded(text, place)));
     let mut excerpt: String = if start > 0 { "…".into() } else { String::new() };
@@ -64,17 +80,32 @@ pub(crate) fn excerpt(text: &str, folded: &str, phrase: &str, wanted: &Wanted) -
 
 /// The place in the text of a place in its folded form.
 fn unfolded(text: &str, place: usize) -> usize {
-    let mut folded = 0;
-    let after = text.char_indices().find(|&(_, c)| {
-        folded += fold_char(c).map(char::len_utf8).sum::<usize>();
+    // Usually most of it has the same length in both, so that is skipped at once.
+    let same = text.bytes().position(|byte| !byte.is_ascii()).unwrap_or(text.len());
+    if place < same {
+        return place;
+    }
+    let mut folded = same;
+    let after = text[same..].char_indices().find(|&(_, c)| {
+        folded += match c {
+            '\0'..='\x7f' => 1,
+            // Plain Arabic letters
+            'ا'..='غ' | 'ف'..='ي' => 2,
+            _ => fold_char(c).map(char::len_utf8).sum(),
+        };
         folded > place
     });
-    after.map_or(0, |(index, _)| index)
+    after.map_or(0, |(index, _)| same + index)
 }
 
 fn start_of_excerpt(text: &str, place: usize) -> usize {
     let before = &text[..place];
-    if before.split_whitespace().map(|word| word.chars().count() + 1).sum::<usize>() < VISIBLE_CHARS {
+    let mut visible = 0;
+    let is_far = before.split_whitespace().any(|word| {
+        visible += word.chars().take(VISIBLE_CHARS).count() + 1;
+        visible >= VISIBLE_CHARS
+    });
+    if !is_far {
         return 0;
     }
     let line = before.rfind('\n').map_or(0, |end| end + 1);
@@ -120,10 +151,15 @@ mod tests {
     fn shown(text: &str, query: &str) -> String {
         let query = fold(query.chars());
         let wanted = Wanted::Parts(query.split_whitespace().map(String::from).collect());
-        show(excerpt(text, &fold(text.chars()), &query, &wanted))
+        let result = excerpt(text, &fold(text.chars()), &query, &wanted);
+        let start: String = text.chars().take(EXCERPT_CHARS).collect();
+        if let Some(quick) = excerpt_at_start(&start, &query, &wanted) {
+            assert_eq!(quick, result, "the same without reading all of it");
+        }
+        show(result)
     }
 
-    fn show((excerpt, marks): (String, Vec<(u32, u32)>)) -> String {
+    fn show((excerpt, marks): Excerpt) -> String {
         let mut shown = String::new();
         for (c, index) in excerpt.chars().zip(0..) {
             shown.extend(marks.iter().filter(|mark| mark.1 == index).map(|_| ']'));
@@ -171,6 +207,9 @@ mod tests {
         let text = format!("{}\nهذا مُحَمَّد هنا", "كلام طويل قبل السطر ".repeat(5));
         assert_eq!(shown(&text, "محمد"), "…هذا [مُحَمَّد] هنا");
         assert_eq!(shown("س\u{fefb}م عليكم", "سلام"), "[س\u{fefb}م] عليكم");
+        // Every character that is folded in a special way, or counted in a quick one, before the match.
+        let odd: String = ('\u{80}'..='\u{7ff}').chain('\u{fef0}'..='\u{ff40}').collect();
+        assert_eq!(shown(&format!("{odd} zebra"), "zebra"), "…[zebra]");
     }
 
     #[test]
