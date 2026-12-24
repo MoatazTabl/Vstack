@@ -53,7 +53,7 @@ pub enum News {
     /// The latest items, newest first. Sent at the start and after a clear, when older ones move up.
     Recent(Vec<Item>),
     /// Matches for the search with this number, without formats.
-    Found(u64, Vec<Item>),
+    Found(u64, Vec<Found>),
     /// The item with this id, if it could be loaded.
     Loaded(String, Option<Item>),
     /// The history starts empty, because its file was damaged. That file is kept here.
@@ -66,8 +66,19 @@ pub enum News {
     Open,
     /// Where the mouse is on the whole desktop. See `pointer.rs`.
     Pointer(f64, f64),
+    /// The offer with this number was pasted.
+    Pasted(u64),
+    /// Something else is on the clipboard now, instead of the offer with this number.
+    Replaced(u64),
     /// KDE's own clipboard went away. When it is back, it puts its latest copy back.
     KlipperGone,
+}
+
+/// A match. The text of the item is only the part to show, and `marks` is what matched in it: the
+/// first character and the one after the last.
+pub struct Found {
+    pub item: Item,
+    pub marks: Vec<(u32, u32)>,
 }
 
 /// The id, the name of the app, and seconds since 1970.
@@ -78,10 +89,12 @@ trait History {
     fn add(&self, id: &str, text: &str, pinned: bool, formats: &[(String, Vec<u8>)]) -> zbus::Result<bool>;
     fn touch(&self, id: &str) -> zbus::Result<()>;
     fn remove(&self, id: &str) -> zbus::Result<()>;
+    fn restore(&self, id: &str) -> zbus::Result<()>;
     fn set_pinned(&self, id: &str, pinned: bool) -> zbus::Result<()>;
     fn set_app(&self, id: &str, app: &str) -> zbus::Result<()>;
     fn origins(&self, ids: &[&str]) -> zbus::Result<Vec<Origin>>;
     fn clear(&self) -> zbus::Result<()>;
+    fn restore_cleared(&self) -> zbus::Result<()>;
     fn recent(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn pinned(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn get(&self, id: &str) -> zbus::Result<Vec<Item>>;
@@ -386,18 +399,19 @@ impl Daemon<'_> {
             Ok(found) => found,
             Err(error) => return eprintln!("vstack-kde: only recent copies were searched: {error}"),
         };
-        let found = found.into_iter().map(|Match { id, preview, pinned, .. }| Item {
-            id,
-            text: preview,
-            pinned,
-            formats: Vec::new(),
+        let mut all_marks = HashMap::new();
+        let found = found.into_iter().map(|Match { id, preview, marks, pinned, .. }| {
+            all_marks.insert(id.clone(), marks);
+            Item { id, text: preview, pinned, formats: Vec::new() }
         });
         let found: Vec<Item> = found.collect();
         self.origins(&found).await;
-        let ids: Vec<String> = found.iter().map(|item| item.id.clone()).collect();
-        let mut found = self.queue.apply(found);
-        found.retain(|item| ids.contains(&item.id)); // not the copies that only wait here
-        self.news.send(News::Found(number, found));
+        // Not the copies that only wait here.
+        let found = self.queue.apply(found).into_iter().filter_map(|item| {
+            let marks = all_marks.remove(&item.id)?;
+            Some(Found { item, marks })
+        });
+        self.news.send(News::Found(number, found.collect()));
         let _ = self.check_damage().await;
     }
 
@@ -446,6 +460,8 @@ async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<bool
         Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,
         Change::Lasting(Lasting::Pin { id, pinned }) => history.set_pinned(id, *pinned).await?,
         Change::Lasting(Lasting::Clear) => history.clear().await?,
+        Change::Lasting(Lasting::Restore { id }) => history.restore(id).await?,
+        Change::Lasting(Lasting::Unclear) => history.restore_cleared().await?,
     }
     Ok(false)
 }

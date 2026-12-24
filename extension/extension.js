@@ -8,22 +8,35 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Clipboard} from './clipboard.js';
 import {Daemon} from './daemon.js';
 import {History} from './history.js';
+import {Pill} from './pill.js';
 import {Popup} from './popup.js';
+import {Sequence} from './sequence.js';
 
 export default class VstackExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._history = new History(op => {
             this._popup.refresh();
-            if (op)
-                this._daemon.push(op);
+            if (!op)
+                return;
+            this._daemon.push(op);
+            if (op.type === 'remove')
+                this._sequence.keep(item => item.id !== op.id);
+            else if (op.type === 'clear')
+                this._sequence.keep(item => item.pinned);
         });
-        this._popup = new Popup(this._history, (item, plain) => this._paste(item, plain).catch(logError),
+        this._sequence = new Sequence(() => this._onSequenceChanged());
+        this._pill = new Pill(() => this._popup.toggle(), () => this._sequence.cancel());  // below the popup
+        this._popup = new Popup(this._history, this._sequence, (item, plain) => this._paste(item, plain).catch(logError),
             query => this._daemon.search(query));
         this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
             () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'),
             path => this._onDamaged(path), ids => this._history.expire(ids));
-        this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item));
+        this._clipboard = new Clipboard(`${this.path}/helper.js`, item => this._history.add(item),
+            number => this._onPasted(number), number => {
+                if (this._sequence.isWaiting(number))
+                    this._sequence.cancel();
+            });
 
         this._takeShortcuts();
         // POPUP lets the same hotkey close or move the popup while it holds the grab.
@@ -62,19 +75,71 @@ export default class VstackExtension extends Extension {
             this._daemon.push({type: 'add', id: item.id, item});
     }
 
+    /** The item with its contents, or null after telling the user. */
+    async _load(item) {
+        if (item.formats)
+            return item;
+        // Found in the full history: its contents are still in the daemon.
+        const loaded = await this._daemon.get(item.id).catch(() => null);
+        if (!loaded && this._clipboard)
+            Main.notify('Vstack', 'That copy could not be loaded.');
+        return loaded;
+    }
+
     async _paste(item, plain) {
-        if (!item.formats) {
-            // Found in the full history: its contents are still in the daemon.
-            item = await this._daemon.get(item.id).catch(() => null);
-            if (!this._clipboard)
-                return;
-            if (!item) {
-                Main.notify('Vstack', 'That copy could not be loaded.');
-                return;
-            }
-        }
+        this._sequence.cancel();
+        item = await this._load(item);
+        if (!item || !this._clipboard)
+            return;
         this._history.touch(item);
         await this._clipboard.paste(item, plain);
+    }
+
+    // Pasting in order
+
+    _onSequenceChanged() {
+        const {running, next} = this._sequence;
+        this._popup.refresh();
+        if (this._sequence.length)
+            this._clipboard.prepare();
+        if (!running) {
+            this._pill.hide();
+            return;
+        }
+        if (!next.item)
+            return;  // the last one was pasted
+        this._pill.showNext(next);
+        if (this._sequence.needsOffer)
+            this._offerNext().catch(logError);
+    }
+
+    async _offerNext() {
+        const {number, item} = this._sequence.offer();
+        const loaded = await this._load(item);
+        if (!this._clipboard || !this._sequence.isWaiting(number))
+            return;
+        if (!loaded) {
+            this._sequence.keep(other => other.id !== item.id);
+            return;
+        }
+        this._sequence.complete(loaded);
+        const offered = await this._clipboard.offer(loaded, number);
+        if (offered || !this._clipboard || !this._sequence.isWaiting(number))
+            return;
+        this._sequence.cancel();
+        Main.notify('Vstack', 'Pasting in order did not work. You can still paste copies one by one.');
+    }
+
+    _onPasted(number) {
+        const {place, count} = this._sequence.next;
+        const item = this._sequence.pasted(number);
+        if (!item)
+            return;
+        this._history.touch(this._history.items.find(({id}) => id === item.id) ?? item);
+        if (place < count)
+            return;
+        this._sequence.cancel();
+        this._pill.showDone(count);
     }
 
     disable() {
@@ -83,9 +148,12 @@ export default class VstackExtension extends Extension {
         this._daemon.destroy();
         this._clipboard.destroy();
         this._popup.destroy();
+        this._pill.destroy();
         this._daemon = null;
         this._clipboard = null;
         this._popup = null;
+        this._pill = null;
+        this._sequence = null;
         this._history = null;
         this._settings = null;
     }

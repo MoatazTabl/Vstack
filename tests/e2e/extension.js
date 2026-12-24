@@ -99,13 +99,22 @@ export default class E2E extends Extension {
         const {panel} = popup;
         const hotkey = () => this._press(LEFTMETA, V);
         const open = async () => {
+            popup.lastPaintMs = null;
             await hotkey();
+            // A busy computer may need longer than hotkey() waits. The latency part checks the speed.
+            for (let i = 0; i < 40 && (!popup.isOpen || popup.lastPaintMs === null); i++)
+                await sleep(50);
             check(popup.isOpen, 'hotkey opens');
+            check(popup.lastPaintMs !== null, 'the popup is drawn');
         };
 
         const part = GLib.getenv('E2E_PART');
         if (part === 'clipboard') {
             await this._testClipboard(vstack, open, check);
+            return;
+        }
+        if (part === 'order') {
+            await this._testOrder(vstack, open, check);
             return;
         }
         if (part === 'daemon') {
@@ -429,6 +438,172 @@ export default class E2E extends Extension {
         await lock();
         await sleep(500);
         check(texts().length === 1 && vstack._history.items[0].pinned, 'clear keeps only the pinned one');
+    }
+
+    /** Paste several copies one after another into a real app. */
+    async _testOrder(vstack, open, check) {
+        const {HTML, makeItem} = await import(`file://${vstack.path}/history.js`);
+        const {_history: history, _popup: popup, _pill: pill, _sequence: sequence, _clipboard: clipboard} = vstack;
+        const file = `${GLib.getenv('E2E_OUT')}/app.json`;
+        const until = async (test, message) => {
+            for (let i = 0; i < 60 && !test(); i++)
+                await sleep(50);
+            check(test(), message);
+        };
+        let view = '';
+        const paste = async (text, message) => {
+            await this._press(LEFTCTRL, V);
+            await until(() => GLib.file_test(file, GLib.FileTest.EXISTS), `${message}: nothing was pasted`);
+            const got = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(file)[1]));
+            GLib.unlink(file);
+            view += text;
+            check(got.view === view && got[TEXT] === text, `${message}: got ${JSON.stringify(got).slice(0, 400)}`);
+            return got;
+        };
+        const pillSays = (text, count) => pill.actor.visible && pill._text.text === text && pill._count.text === count;
+        const click = async actor => {
+            const [x, y] = actor.get_transformed_position();
+            await this._move(x + actor.width / 2, y + actor.height / 2);
+            await this._click();
+        };
+        const card = index => popup._cards.find(c => c.visible && c.index === index);
+        const labels = () => popup._cards.filter(c => c.visible).map(c => c._order.label).join('');
+        const monitor = Main.layoutManager.primaryMonitor;
+
+        Gio.Subprocess.new(['gjs', '-m', `${this.path}/app.js`], Gio.SubprocessFlags.NONE);
+        for (let i = 0; i < 100 && !global.display.focus_window; i++)
+            await sleep(100);
+        check(global.display.focus_window, 'test app opens');
+        const app = global.display.focus_window;
+        // Leaving the corner where the pointer starts can open the overview.
+        await this._move(monitor.x + 960, monitor.y + 540);
+        await this._move(monitor.x + 700, monitor.y + 300);
+        await sleep(500);
+        Main.overview.hide();
+        await until(() => !Main.overview.visible, 'the overview is closed');
+        await sleep(500);
+        const bytes = value => new GLib.Bytes(new TextEncoder().encode(value));
+        const rich = '\tمرحبا 🎉\r\n  two\n';
+        const long = `long ${'ab '.repeat(33000)}`;
+        for (const [text, html] of [['four'], [long], [rich, '<b>two</b>'], ['one']])
+            history.add(makeItem(text, new Map(html ? [[TEXT, bytes(text)], [HTML, bytes(html)]] : [[TEXT, bytes(text)]])));
+
+        await open();
+        check(!popup._footer.visible && labels() === '++++', 'no order at first');
+        await this._press(LEFTCTRL, ENTER);
+        check(popup.isOpen && labels() === '1+++' && popup._start.label === 'Paste 1 in order' && popup._footer.visible, `Ctrl+Enter adds: ${labels()}`);
+        await this._press(LEFTCTRL, ENTER);
+        check(labels() === '++++' && !popup._footer.visible, 'and takes out again');
+        await this._press(LEFTCTRL, ENTER);
+        await this._press(ESC);
+        await open();
+        check(labels() === '++++', 'closing without a start forgets the order');
+
+        await click(card(3)._order);
+        check(popup._tip.text === 'Take out of the paste order', `the tip follows: ${popup._tip.text}`);
+        await click(card(0)._order);
+        await click(card(1)._order);
+        await click(card(2)._order);
+        check(popup.isOpen && labels() === '2341', `a click on the number adds: ${labels()}`);
+        await click(card(3)._delete);
+        check(!popup._tip.visible, 'no tip without its icon');
+        check(labels() === '123' && popup._start.label === 'Paste 3 in order', `a deleted copy leaves the order: ${labels()}`);
+        check(popup.panel.height <= 420, `panel height ${popup.panel.height}`);
+        await this._shot('order', monitor);
+        await this._press(ENTER);
+        check(!popup.isOpen && !sequence.isWaiting(0) && pillSays('one', '1 of 3'), `Enter starts it: ${pill._text.text}, ${pill._count.text}`);
+        await sleep(600);
+        check(!GLib.file_test(file, GLib.FileTest.EXISTS) && pillSays('one', '1 of 3'), 'nothing is pasted or skipped by itself');
+        check(global.display.focus_window === app && !Main.modalCount,
+            `the pill leaves the focus alone: ${global.display.focus_window?.title}, ${app.title}, ${Main.modalCount}`);
+        await this._shot('pill', monitor);
+        const {x, width, y} = pill.actor;
+        check(Math.abs(x + width / 2 - monitor.x - monitor.width / 2) <= 1 && y > monitor.y && y < monitor.y + 60,
+            `the pill is at the top centre: ${x},${y} ${width}`);
+
+        await paste('one', 'first');
+        await until(() => pillSays('مرحبا 🎉 two', '2 of 3'), 'the second one is next');
+        await sleep(300);
+        const got = await paste(rich, 'second');
+        check(got[HTML] === '<b>two</b>', `with its formats: ${got[HTML]}`);
+        await until(() => pill._count.text === '3 of 3', 'the third one is next');
+        await this._shot('pill-long', monitor);
+        await sleep(300);
+        await paste(long, 'third');
+        await until(() => pill._text.text === 'All 3 pasted' && pill.actor.visible, 'says that all are pasted');
+        await this._shot('done', monitor);
+        check(!sequence.running && !sequence.length, 'the order is over');
+        await sleep(1400);
+        check(!pill.actor.visible, 'and goes away');
+        check(history.items.map(item => item.text.slice(0, 4)).join() === `long,${rich.slice(0, 4)},one`, 'pasting moves to the top, adds nothing');
+
+        // Opened again while it runs, by a click on the pill.
+        const [longItem, richItem, oneItem] = history.items;
+        const start = async (...items) => {
+            await open();
+            items.forEach(item => sequence.toggle(item));
+            await click(popup._start);
+            check(!popup.isOpen && sequence.running, 'the button starts it');
+            await until(() => clipboard._watched?.since < Infinity, 'it is on the clipboard');
+            await sleep(200);
+        };
+        await start(oneItem, longItem, richItem);
+        await paste('one', 'first of the second order');
+        await until(() => pill._count.text === '2 of 3', 'next');
+        await sleep(300);
+        await click(pill._button);
+        check(popup.isOpen && labels() === '+23' && popup._start.label === 'Paste 2 in order', `what is left is shown: ${labels()}`);
+        await this._shot('left', monitor);
+        await click(card(1)._delete);
+        await until(() => pillSays('مرحبا 🎉 two', '2 of 2'), 'deleting the next one offers the one after it');
+        await this._press(ESC);
+        check(sequence.running, 'closing keeps an order that runs');
+        await sleep(300);
+        await paste(rich, 'after the deleted one');
+        await until(() => pill._text.text === 'All 2 pasted', 'done without the deleted one');
+
+        // What cancels it.
+        await start(oneItem, richItem);
+        await this._press(65);  // F7, the app copies
+        await until(() => !sequence.running && !pill.actor.visible, 'a new copy cancels it');
+        await until(() => history.items[0].text === 'only & html', 'and is saved');
+        history.remove(history.items[0]);
+        await start(oneItem, richItem);
+        await click(pill._cancel);
+        check(!sequence.running && !pill.actor.visible && !popup.isOpen, 'the x cancels it');
+        await start(oneItem, richItem);
+        await open();
+        await this._press(LEFTSHIFT, ENTER);
+        await until(() => GLib.file_test(file, GLib.FileTest.EXISTS), 'a normal paste');
+        view = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(file)[1])).view;
+        GLib.unlink(file);
+        check(!sequence.running && !pill.actor.visible, 'cancels it');
+
+        // Copies that are only in the full history, and one that is gone from there.
+        await until(() => vstack._daemon._queue.ops.length === 0, 'everything is stored');
+        await start({id: 'gone', text: 'gone', pinned: false}, {id: oneItem.id, text: 'one', pinned: false});
+        await until(() => pillSays('one', '1 of 1'), 'a copy that is gone is left out');
+        await paste('one', 'loaded from the full history');
+        await until(() => pill._text.text === 'Pasted', 'done');
+
+        // The helper stops.
+        await start(oneItem, richItem);
+        clipboard._helper.force_exit();
+        await until(() => !sequence.running && !pill.actor.visible, 'cancelled without the helper');
+        await start(oneItem, richItem);
+        await paste('one', 'works again');
+
+        await until(() => pill._count.text === '2 of 2', 'and goes on');
+        const settings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        settings.set_string('color-scheme', 'prefer-light');
+        await sleep(1200);
+        await click(pill._button);
+        await this._shot('light', monitor);
+        await this._press(ESC);
+        Main.extensionManager.disableExtension(UUID);
+        await sleep(300);
+        check(!Main.uiGroup.get_children().some(c => c.style_class?.includes('vstack')), 'disable cleans up');
+        check(clipboard._helper === null && clipboard._timeouts.size === 0, 'disable stops the helper and timers');
     }
 
     async _testClipboard(vstack, open, check) {

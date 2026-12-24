@@ -13,11 +13,13 @@ if [ $# -lt 2 ]; then
     "$0" "$out" scaled & c=$!
     "$0" "$out" clipboard & d=$!
     "$0" "$out" daemon & e=$!
+    "$0" "$out" order & f=$!
     wait $a || failed=1
     wait $b || failed=1
     wait $c || failed=1
     wait $d || failed=1
     wait $e || failed=1
+    wait $f || failed=1
     "$0" "$out" latency || failed=1  # alone, so nothing else skews the timing
     echo "output: $out"
     exit $failed
@@ -50,7 +52,7 @@ dbus-run-session bash -c '
         gsettings set org.gnome.desktop.interface color-scheme prefer-dark
         gsettings set org.gnome.desktop.interface font-name "Ubuntu Sans 11"
     fi
-    [ "$E2E_PART" = clipboard ] || no_x11=--no-x11  # the clipboard helper needs Xwayland
+    [ "$E2E_PART" = clipboard ] || [ "$E2E_PART" = order ] || no_x11=--no-x11  # the clipboard helper needs Xwayland
     gsettings set org.gnome.desktop.input-sources sources "[(\"xkb\", \"us\"), (\"xkb\", \"ara\")]"
     gnome-shell --headless --wayland ${no_x11:-} --virtual-monitor 1920x1080 --virtual-monitor 1920x1080 &
     pid=$!

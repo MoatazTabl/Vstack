@@ -12,6 +12,7 @@ mod paste;
 mod pause;
 mod pointer;
 mod queue;
+mod sequence;
 mod state;
 mod ui;
 
@@ -26,6 +27,7 @@ use kind::{Kind, Tab, color_values};
 use list::List;
 use pause::{Left, Pause};
 use queue::Change;
+use sequence::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use smithay_client_toolkit::reexports::calloop::channel;
@@ -59,6 +61,8 @@ pub struct App {
     pause: Arc<Mutex<Pause>>,
     list: List,
     icons: Icons,
+    /// What to paste one after another.
+    sequence: Sequence,
     /// The item in the preview, if the list only has its start.
     full: Option<Item>,
     /// The chosen item still has to be loaded, to be pasted like this.
@@ -120,6 +124,16 @@ enum Call {
         id: String,
     },
     Clear,
+    /// Bring back what was removed last. Returns whether there was something.
+    Undo,
+    /// Add an item to the paste order, or take it out.
+    Order {
+        id: String,
+    },
+    /// Forget the paste order.
+    Unorder,
+    /// Each paste gives the next item of the paste order from now on.
+    Start,
     Pause,
     Keep,
     Resume,
@@ -156,6 +170,7 @@ fn main() -> ExitCode {
         pause,
         list: List::default(),
         icons: Icons::default(),
+        sequence: Sequence::default(),
         full: None,
         loading: None,
         messages: Vec::new(),
@@ -223,6 +238,22 @@ impl App {
                 return false;
             }
             News::Found(..) => return false,
+            News::Pasted(offer) => {
+                let count = self.sequence.next().map_or(0, |(.., count)| count);
+                let Some(item) = self.sequence.pasted(offer) else { return false };
+                let change = self.list.touch(item);
+                self.change(Some(change));
+                if !self.offer_next() {
+                    self.sequence.cancel();
+                    self.messages.push(json!({"next": {"done": count}}));
+                }
+            }
+            News::Replaced(offer) => {
+                if !self.sequence.is_waiting(offer) {
+                    return false;
+                }
+                self.unorder();
+            }
         }
         true
     }
@@ -241,7 +272,8 @@ impl App {
         self.icons.learn(items().map(|item| self.list.origin(&item.id).0));
         let rows = items().map(|item| {
             let (app, used_at) = self.list.origin(&item.id);
-            face::face(item, self.list.kind(item), app, self.icons.get(app), used_at)
+            let (excerpt, place) = (self.list.excerpt(&item.id), self.sequence.place(&item.id));
+            face::face(item, self.list.kind(item), app, self.icons.get(app), used_at, excerpt, place)
         });
         let message = json!({
             "rows": rows.collect::<Vec<_>>(),
@@ -249,6 +281,8 @@ impl App {
             "tab": Tab::ALL.iter().position(|&tab| tab == self.list.tab()),
             "empty": self.list.is_unused(),
             "clearable": self.list.clearable(),
+            "ordered": self.sequence.len(),
+            "undo": self.list.undoable().map(|(count, left)| json!({"count": count, "left": left.as_millis() as u64})),
             "pause": self.paused(),
         });
         self.messages.push(message);
@@ -279,6 +313,9 @@ impl App {
                 }
                 self.full = None;
                 self.loading = None;
+                if !self.sequence.is_running() {
+                    self.sequence.cancel();
+                }
                 self.list.show_tab(Tab::All);
                 self.search(String::new());
             }
@@ -298,12 +335,44 @@ impl App {
             Call::Delete { id } => {
                 let change = self.list.position(&id).and_then(|index| self.list.remove(index));
                 self.change(change);
+                self.keep_ordered(|item| item.id != id);
                 self.show(false);
             }
             Call::Clear => {
                 let change = self.list.clear();
                 self.change(Some(change));
+                self.keep_ordered(|item| item.pinned);
                 self.show(false);
+            }
+            Call::Undo => {
+                let change = self.list.undo();
+                let undone = change.is_some();
+                self.change(change);
+                if undone {
+                    self.search_all();
+                    self.show(false);
+                }
+                return undone.into();
+            }
+            Call::Order { id } => {
+                if let Some(item) = self.item(&id).cloned() {
+                    if item.formats.is_empty() {
+                        // Found in the full history: its contents are still in the daemon.
+                        let _ = self.requests.send(Request::Get(id));
+                    }
+                    self.sequence.toggle(item);
+                    self.show(false);
+                }
+            }
+            Call::Unorder => {
+                self.unorder();
+                self.show(false);
+            }
+            Call::Start => {
+                self.sequence.keep(|item| !item.formats.is_empty());
+                if !self.offer_next() {
+                    bus::notify("Those copies could not be loaded.");
+                }
             }
             Call::Pause | Call::Keep | Call::Resume => {
                 let mut pause = lock(&self.pause);
@@ -321,12 +390,53 @@ impl App {
 
     /// Show what matches, first from the recent items and then also from the full history.
     fn search(&mut self, query: String) {
-        let number = self.searches.fetch_add(1, Ordering::Relaxed) + 1;
-        if !query.trim().is_empty() {
-            let _ = self.requests.send(Request::Search(number, query.clone()));
-        }
         self.list.search(query);
+        self.search_all();
         self.show(true);
+    }
+
+    /// Ask for matches from the full history.
+    fn search_all(&mut self) {
+        let number = self.searches.fetch_add(1, Ordering::Relaxed) + 1;
+        let query = self.list.query();
+        if !query.trim().is_empty() {
+            let _ = self.requests.send(Request::Search(number, query.to_string()));
+        }
+    }
+
+    /// Put the next item of the paste order on the clipboard. Returns false if none is left.
+    fn offer_next(&mut self) -> bool {
+        let Some((number, item)) = self.sequence.offer() else { return false };
+        let _ = self.orders.send(Order::OfferNext(item, number));
+        self.show_next();
+        true
+    }
+
+    /// Tell the interface which item of the paste order is the next one.
+    fn show_next(&mut self) {
+        let next = self.sequence.next().filter(|_| self.sequence.is_running());
+        let next = next.map_or(Value::Null, |(item, place, count)| {
+            let mut next = face::face(item, self.list.kind(item), "", "", 0, None, place);
+            next["count"] = count.into();
+            next
+        });
+        self.messages.push(json!({"next": next}));
+    }
+
+    fn unorder(&mut self) {
+        self.sequence.cancel();
+        self.show_next();
+    }
+
+    /// Take removed items out of the paste order.
+    fn keep_ordered(&mut self, test: impl Fn(&Item) -> bool) {
+        let first = self.sequence.next().map(|(item, ..)| item.id.clone());
+        self.sequence.keep(test);
+        if self.sequence.is_running() && self.sequence.next().map(|(item, ..)| &item.id) != first.as_ref() {
+            self.offer_next();
+        } else {
+            self.show_next();
+        }
     }
 
     fn item(&self, id: &str) -> Option<&Item> {
@@ -348,6 +458,7 @@ impl App {
     }
 
     fn choose(&mut self, id: &str, how: Paste) {
+        self.unorder();
         let Some(item) = self.item(id).cloned() else {
             return self.messages.push(json!({"close": true}));
         };
@@ -374,6 +485,10 @@ impl App {
 
     /// An item arrived from the full history, or it couldn't be loaded.
     fn loaded(&mut self, id: &str, item: Option<Item>) {
+        if let Some(item) = &item {
+            self.list.recognise(item);
+            self.sequence.complete(item);
+        }
         if let Some((_, how)) = self.loading.take_if(|(waiting, _)| waiting == id) {
             if let Some(item) = item {
                 self.offer(item, &how);
