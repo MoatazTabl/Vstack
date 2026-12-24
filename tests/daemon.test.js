@@ -57,6 +57,35 @@ await daemon.search('x');
 check(daemon._queue.ops.length === 0, 'removing it empties the queue');
 check(damaged.length === 0, 'nothing is damaged yet');
 
+// Search tells where the match is, also for text typed in the wrong keyboard layout.
+const far = copy(`${'other words '.repeat(50)}\nthe zebra مرحبا`);
+push(far);
+const [match] = await daemon.search('zebra');
+check(match.text === '…the zebra مرحبا' && match.marks.join() === '5,10', `${match.text} ${match.marks}`);
+check((await daemon.search('lvpfh'))[0]?.id === far.id, 'the wrong layout');
+
+// Undo, also of a removal that the daemon had no time to hear about before.
+recent = null;
+daemon.push({type: 'remove', id: far.id});
+check(await found('zebra') === '', 'removed');
+daemon.push({type: 'restore', id: far.id});
+await until(() => recent !== null, 'the list is loaded again');
+check(items[0].text === far.text, `it is back in its place: ${recent}`);
+recent = null;
+daemon.push({type: 'clear'});
+await until(() => recent === '', 'everything is cleared');
+daemon.push({type: 'unclear'});
+await until(() => recent?.endsWith('after,before'), 'everything is back');
+const contents = () => new TextDecoder('latin1').decode(Gio.File.new_for_path(
+    `${GLib.getenv('XDG_DATA_HOME')}/vstack/history.db`).load_contents(null)[1]);
+daemon.push({type: 'remove', id: far.id});
+await daemon.search('x');
+check(contents().includes('the zebra'), 'the contents are kept for a while');
+for (let i = 0; contents().includes('the zebra'); i++) {
+    check(i < 30, 'they are wiped after some seconds');
+    await sleep(500);
+}
+
 // A pinned copy that is older than all that are listed.
 const pinned = copy('pinned');
 push(pinned);
@@ -136,8 +165,11 @@ daemon.push({type: 'clear'});
 await daemon.search('x');
 const seconds = (GLib.get_monotonic_time() - clearing) / 1e6;
 check(daemon._queue.ops.length === 0 && await found('ordinary') === '', 'everything is cleared');
-check(seconds < 3, `clearing took ${seconds.toFixed(1)} s`);
-check(size() < full / 2, `the file shrinks: ${full} to ${size()} bytes`);
+check(seconds < 1, `clearing took ${seconds.toFixed(1)} s`);
+for (let i = 0; size() > full / 2; i++) {
+    check(i < 30, `the file shrinks: ${full} to ${size()} bytes`);
+    await sleep(500);
+}
 check(notices === 1, 'damage is not reported as a rejected change');
 daemon.destroy();
 print('daemon: ok');

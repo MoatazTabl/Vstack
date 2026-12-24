@@ -17,7 +17,7 @@ const TEXT = 'text/plain;charset=utf-8';
 
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot_area');
 const sleep = ms => new Promise(resolve => GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, ms, resolve));
-const [LEFTCTRL, P, LEFTSHIFT, V, LEFTMETA, ESC, ENTER, UP, DOWN, DEL] = [29, 25, 42, 47, 125, 1, 28, 103, 108, 111];
+const [LEFTCTRL, P, Z, LEFTSHIFT, V, LEFTMETA, ESC, ENTER, UP, DOWN, DEL] = [29, 25, 44, 42, 47, 125, 1, 28, 103, 108, 111];
 
 export default class E2E extends Extension {
     enable() {
@@ -236,6 +236,11 @@ export default class E2E extends Extension {
         check(popup._cards.some(c => c.index === 9 && c._pin.accessible_name === 'Unpin'), 'pinned card offers Unpin');
         await this._press(DEL);
         check(popup._items.length === 9 && popup._selected === 8, 'Delete removes');
+        await this._press(LEFTCTRL, Z);
+        check(popup._items.length === 10 && popup._items[9].pinned, 'Ctrl+Z brings it back with its pin');
+        await this._press(DOWN);
+        await this._press(DEL);
+        check(popup._items.length === 9, 'and it can be deleted again');
         await this._press(ESC);
 
         await open();
@@ -258,6 +263,12 @@ export default class E2E extends Extension {
             actor.get_transformed_position()[1] < panel.y + panel.height;
         check(shown(popup._entry) && shown(popup._cards[0]) && panel.height < 200, `search is drawn, panel ${panel.height}, entry ${popup._entry.width}x${popup._entry.height}`);
         await this._shot('search', monitor);
+        // As the daemon would answer.
+        popup._found = [{...popup._items[0], text: '…the <em>&\nmore', marks: [[6, 8]]}];
+        popup.refresh();
+        const marked = popup._cards[0]._label.clutter_text;
+        check(marked.text === '…the <em>&\nmore' && marked.get_layout().get_attributes(), `the match is shown: ${marked.text}`);
+        await this._shot('marked', monitor);
         await this._press(45);
         check(popup._items.length === 0, 'no matches');
         await this._shot('no-matches', monitor);
@@ -287,6 +298,10 @@ export default class E2E extends Extension {
         await this._click();
         check(popup._items.length === 1 && popup._items[0].pinned, 'Clear all keeps pinned');
         check(!clear.reactive && clear.opacity === 0, 'nothing left to clear: button is gone');
+        await this._press(LEFTCTRL, Z);
+        check(popup._items.length === 9, 'Ctrl+Z undoes "Clear all"');
+        await this._press(LEFTCTRL, LEFTSHIFT, DEL);
+        check(popup._items.length === 1, 'Ctrl+Shift+Delete clears too');
         await this._shot('light-pinned', monitor);
         await this._press(DEL);
         check(popup._items.length === 0, 'last item deleted');

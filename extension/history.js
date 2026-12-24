@@ -1,5 +1,7 @@
 import GLib from 'gi://GLib';
 
+import {UNDO_MS} from './queue.js';
+
 export const TEXT = 'text/plain;charset=utf-8';
 export const HTML = 'text/html';
 export const RTF = 'text/rtf';
@@ -44,9 +46,11 @@ const identical = (a, b) => a.formats.size === b.formats.size &&
  * do to its full history, or null if the change came from there.
  */
 export class History {
-    constructor(onChange) {
+    constructor(onChange, now = Date.now) {
         this.items = [];
         this._onChange = onChange;
+        this._now = now;
+        this._removals = [];
     }
 
     add(item) {
@@ -61,7 +65,7 @@ export class History {
     }
 
     remove(item) {
-        this.items = this.items.filter(other => other !== item);
+        this._keep(other => other !== item, {type: 'restore', id: item.id});
         this._onChange({type: 'remove', id: item.id});
     }
 
@@ -71,8 +75,34 @@ export class History {
     }
 
     clear() {
-        this.items = this.items.filter(item => item.pinned);
+        this._keep(item => item.pinned, {type: 'unclear'});
         this._onChange({type: 'clear'});
+    }
+
+    /** Bring back what was removed last, if that was only seconds ago. Returns whether it was. */
+    undo() {
+        this._forgetRemovals();
+        const removal = this._removals.pop();
+        if (!removal)
+            return false;
+        const {before, gone, op} = removal;
+        const added = this.items.filter(item => !before.includes(item));
+        this.items = [...added, ...before.filter(item => gone.has(item) || this.items.includes(item))];
+        this._onChange(op);
+        return true;
+    }
+
+    /** Keep only some items, and remember the others for a while, with the change that undoes it. */
+    _keep(test, op) {
+        this._forgetRemovals();
+        const before = this.items;
+        this.items = before.filter(test);
+        const gone = new Set(before.filter(item => !test(item)));
+        this._removals.push({before, gone, op, time: this._now()});
+    }
+
+    _forgetRemovals() {
+        this._removals = this._removals.filter(({time}) => this._now() - time <= UNDO_MS);
     }
 
     /** Take over what the daemon has. Items we already know stay the same objects. */
@@ -96,6 +126,7 @@ export class History {
     }
 
     _toTop(item) {
+        this._forgetRemovals();
         this.items = [item, ...this.items.filter(other => other !== item)];
         const oldest = this.items.findLastIndex(old => !old.pinned);
         if (this.items.length > MAX_ITEMS && oldest > 0)

@@ -1,6 +1,8 @@
 //! Clipboard history: storage, dedupe and search. No OS, UI or D-Bus code.
 
 mod damage;
+mod excerpt;
+mod layout;
 mod search;
 mod store;
 
@@ -24,8 +26,10 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {
     pub id: String,
-    /// The start of the text.
+    /// The start of the text, or the lines from the match on if that is further down.
     pub preview: String,
+    /// What matched in the preview: the first character and the one after the last, in order.
+    pub marks: Vec<(u32, u32)>,
     pub pinned: bool,
     pub mimes: Vec<String>,
 }

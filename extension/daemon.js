@@ -90,8 +90,8 @@ export class Daemon {
     push(op) {
         this._changes++;
         this._queue.push(op);
-        if (op.type === 'clear')
-            this._load();  // older pinned items move up
+        if (['clear', 'restore', 'unclear'].includes(op.type))
+            this._load();  // older pinned items move up, or items come back
         else
             this._flush().catch(() => {});
     }
@@ -101,12 +101,15 @@ export class Daemon {
         return item ? unpackItem(item) : null;
     }
 
-    /** Matches from the full history, without their contents. */
+    /**
+     * Matches from the full history, without their contents. Their text is only the part to show, and
+     * `marks` is what matched in it: the first character and the one after the last.
+     */
     async search(query) {
         await this._flush();
         const reply = await this._call('Search', [string(query), GLib.Variant.new_uint32(SEARCH_LIMIT)]);
-        const found = reply.recursiveUnpack()[0].map(([id, text, pinned, mimes]) =>
-            ({id, kind: 'text', text, pinned, rich: isRich(mimes)}));
+        const found = reply.recursiveUnpack()[0].map(([id, text, marks, pinned, mimes]) =>
+            ({id, kind: 'text', text, marks, pinned, rich: isRich(mimes)}));
         const ids = new Set(found.map(({id}) => id));
         return this._queue.apply(found).filter(({id}) => ids.has(id));
     }
@@ -195,6 +198,12 @@ export class Daemon {
             break;
         case 'remove':
             await this._call('Remove', [id]);
+            break;
+        case 'restore':
+            await this._call('Restore', [id]);
+            break;
+        case 'unclear':
+            await this._call('RestoreCleared', []);
             break;
         case 'pin':
             await this._call('SetPinned', [id, GLib.Variant.new_boolean(op.pinned)]);

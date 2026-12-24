@@ -90,4 +90,23 @@ check(waitingFor([]) === 'p,q,r*', 'nothing waiting, nothing changed');
 check(waitingFor([newer, {type: 'remove', id: 'p'}]) === 'n,q,r*', 'unsaved copies are shown, removed ones are not');
 check(waitingFor([{type: 'pin', id: 'q', pinned: true}, {type: 'clear'}, newer]) === 'n,q*,r*', 'pins and clears are applied in order');
 check(waitingFor([{type: 'touch', id: 'q'}, {type: 'touch', id: 'gone'}]) === 'q,p,r*', 'used copies move up');
+
+// Undo
+check(waitingFor([{type: 'remove', id: 'q'}, {type: 'restore', id: 'q'}]) === 'p,q,r*', 'an undone removal changes nothing');
+check(waitingFor([{type: 'clear'}, newer, {type: 'unclear'}]) === 'n,p,q,r*', 'nor does an undone clear');
+const unsaved = new Queue([], () => time);
+[add('u'), {type: 'touch', id: 'u'}, {type: 'remove', id: 'u'}, {type: 'restore', id: 'u'}].forEach(op => unsaved.push(op));
+check(names(unsaved.ops) === 'remove u,restore u,add u,touch u', `an unsaved copy is saved after all: ${names(unsaved.ops)}`);
+unsaved.push({type: 'clear'});
+check(names(unsaved.ops) === 'remove u,restore u,touch u,clear', 'cleared');
+unsaved.push({type: 'unclear'});
+check(names(unsaved.ops.slice(-2)) === 'unclear,add u', 'all of them after an undone clear');
+unsaved.push({type: 'remove', id: 'u'});
+time += 11 * 1000;
+unsaved.push({type: 'restore', id: 'u'});
+check(!names(unsaved.ops).includes('add'), 'too late');
+bad = ['restore e'];
+[{type: 'restore', id: 'e'}, {type: 'clear'}].forEach(op => picky.push(op));
+await flushPicky();
+check(names(picky.ops).endsWith('restore e,clear'), 'a clear waits for an undo, or the item would survive it');
 print('queue: ok');
