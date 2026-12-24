@@ -10,6 +10,7 @@
     <file>Actions.qml</file>
     <file>Preview.qml</file>
     <file>Glass.qml</file>
+    <file>Shadow.qml</file>
     <file>Drop.qml</file>
     <file>Next.qml</file>
     <file>Label.qml</file>
