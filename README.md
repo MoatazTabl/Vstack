@@ -91,7 +91,7 @@ Press Super+V inside that window.
 | Delete | Remove. On KDE only while the cursor is at the end of the search |
 | Ctrl+Z | Bring back what you removed in the last 10 seconds, also after "Clear all" |
 | Ctrl+Shift+Delete | "Clear all" |
-| Ctrl+Enter, or a click on the icon | Add the copy to the paste order, or take it out. Enter then starts: each Ctrl+V gives the next copy |
+| Ctrl+Enter, or a click on the icon (the + on GNOME) | Add the copy to the paste order, or take it out. Enter then starts: each Ctrl+V gives the next copy |
 | Esc or click outside | Close |
 
 ## How it works
@@ -130,12 +130,13 @@ Search looks for each word you type, also inside longer words, in the full histo
 gjs -m tests/position.test.js   # popup placement
 gjs -m tests/history.test.js    # history rules
 gjs -m tests/queue.test.js      # changes waiting for the daemon
+gjs -m tests/sequence.test.js   # paste order
 tests/daemon.sh                 # the extension's side of the daemon, against a real one
 cargo test                      # storage and search
 cargo bench -p vstack-core      # search over 5,000 items
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
 ```
 
-The end-to-end test runs headless GNOME Shells with throwaway settings. It checks all screen corners on two monitors, 150% scaling, keyboard, mouse, search, latency, the daemon being killed and coming back, and real copying and pasting with US and Arabic layouts into a GTK app, Ptyxis and GNOME Terminal.
+The end-to-end test runs headless GNOME Shells with throwaway settings. It checks all screen corners on two monitors, 150% scaling, keyboard, mouse, search, latency, the daemon being killed and coming back, pasting in order, and real copying and pasting with US and Arabic layouts into a GTK app, Ptyxis and GNOME Terminal.
 
 Vstack logs each open as `Vstack: first paint … ms`, measured from the hotkey handler to the first paint.
