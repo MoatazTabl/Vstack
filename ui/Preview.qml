@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
+import Vstack
 import "honey.mjs" as Honey
 
 // The window beside the list that shows one clip in full. It drips out of the list like honey.
@@ -25,6 +26,8 @@ Item {
     readonly property color accent: Theme.solid(copy)
     readonly property int windowX: mirrored ? -Theme.previewGap - width : Theme.previewGap
     readonly property bool done: progress >= 1
+    // From 0 to 1 while the drop turns into glass. By then it is a single shape without a tail.
+    readonly property real settled: Math.max(0, (progress - 0.86) / 0.14)
 
     signal closeClicked
     signal pasteClicked
@@ -70,12 +73,20 @@ Item {
         visible: preview.done
         x: 0
     }
+    Shadow {
+        anchors.fill: parent
+        // Mostly at the end. The drop doesn't cover all of its place before.
+        opacity: preview.settled * preview.settled
+        visible: !preview.done && opacity > 0
+    }
     // The drop. The list would show it through its glass, so it is cut off there.
     Item {
         id: cut
 
         clip: true
         height: Theme.panelHeight + 40
+        // Not in the colour of the drop: that is also the mask of what is on it.
+        opacity: Ui.blurs ? 1 - (1 - Theme.glassOpacity) * preview.settled : 1
         visible: !preview.done
         width: Theme.previewGap + Theme.previewWidth + 24
         x: (preview.mirrored ? -width : 0) - preview.windowX
