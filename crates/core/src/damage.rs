@@ -21,15 +21,19 @@ pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
         .find(|kept| !kept.exists() && !journal(kept).exists() && !large::folder(kept).exists())
         .expect("there is always a next number");
     // The journal goes first: SQLite would apply one that is left behind to the new database.
-    match fs::rename(journal(path), journal(&kept)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => fs::rename(path, &kept)?,
-    }
-    match fs::rename(large::folder(path), large::folder(&kept)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
+    rename_if_there(&journal(path), &journal(&kept))?;
+    // Then the large contents. If we were stopped after the database, a new one would start next time,
+    // and delete the files that it doesn't know.
+    rename_if_there(&large::folder(path), &large::folder(&kept))?;
+    fs::rename(path, &kept)?;
     Ok(kept)
+}
+
+fn rename_if_there(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::rename(from, to) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn journal(path: &Path) -> PathBuf {

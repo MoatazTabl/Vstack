@@ -28,6 +28,14 @@ pub fn reopen(file: &File) -> io::Result<File> {
     File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
+/// A copy in memory. The daemon overwrites its own file when the item is deleted, but what is on the
+/// clipboard has to stay whole.
+pub fn detach(file: &File) -> io::Result<File> {
+    let mut copy = unnamed()?;
+    io::copy(&mut reopen(file)?, &mut copy)?;
+    Ok(copy)
+}
+
 /// All of it as text.
 pub fn text(file: &File, limit: u64) -> io::Result<String> {
     let mut bytes = Vec::new();
@@ -141,6 +149,15 @@ mod tests {
         for broken in [&b"\x89PNG"[..], b"", b"<svg/>", b"\xff\xd8\xff"] {
             assert_eq!(size_of(broken), None);
         }
+    }
+
+    #[test]
+    fn a_copy_outlives_the_original() {
+        let mut file = unnamed().unwrap();
+        file.write_all(b"image").unwrap();
+        let copy = detach(&file).unwrap();
+        file.write_all_at(&[0; 5], 0).unwrap();
+        assert_eq!(text(&copy, 99).unwrap(), "image");
     }
 
     #[test]
