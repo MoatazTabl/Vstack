@@ -9,12 +9,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
 use zbus::{Connection, Variant, fdo, proxy};
 
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
-use crate::state;
+use crate::{Mailbox, state};
 
 /// Kept in memory, for the popup.
 pub const MAX_ITEMS: usize = 200;
@@ -47,6 +46,8 @@ pub enum Request {
 }
 
 pub enum News {
+    /// Something was copied, probably in this app.
+    Copied(Item, String),
     /// Where items were copied from, and when they were last used. Sent before the items themselves.
     Origins(Vec<Origin>),
     /// The latest items, newest first. Sent at the start and after a clear, when older ones move up.
@@ -119,7 +120,7 @@ trait Component {
     fn pressed(&self, component: &str, action: &str, time: i64) -> zbus::Result<()>;
 }
 
-pub fn start(requests: Receiver<Request>, latest_search: Arc<AtomicU64>, news: Sender<News>) {
+pub fn start(requests: Receiver<Request>, latest_search: Arc<AtomicU64>, news: Mailbox) {
     let (shortcut, klipper, expired) = (news.clone(), news.clone(), news.clone());
     thread::spawn(move || {
         if let Err(error) = zbus::block_on(watch_shortcut(shortcut)) {
@@ -160,31 +161,31 @@ pub fn notify(text: impl Into<String>) {
     });
 }
 
-async fn watch_expired(news: Sender<News>) -> zbus::Result<()> {
+async fn watch_expired(news: Mailbox) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let history = HistoryProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build().await?;
     let mut signals = history.receive_expired().await?;
     while let Some(signal) = signals.next().await {
-        if signal.args().is_ok_and(|args| news.send(News::Expired(args.ids)).is_err()) {
-            break;
+        if let Ok(args) = signal.args() {
+            news.send(News::Expired(args.ids));
         }
     }
     Ok(())
 }
 
-async fn watch_klipper(news: Sender<News>) -> zbus::Result<()> {
+async fn watch_klipper(news: Mailbox) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let names = fdo::DBusProxy::new(&bus).await?;
     let mut changes = names.receive_name_owner_changed_with_args(&[(0, "org.kde.klipper")]).await?;
     while let Some(change) = changes.next().await {
-        if change.args().is_ok_and(|args| args.old_owner.is_some()) && news.send(News::KlipperGone).is_err() {
-            break;
+        if change.args().is_ok_and(|args| args.old_owner.is_some()) {
+            news.send(News::KlipperGone);
         }
     }
     Ok(())
 }
 
-async fn watch_shortcut(news: Sender<News>) -> zbus::Result<()> {
+async fn watch_shortcut(news: Mailbox) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let shortcuts = ShortcutsProxy::new(&bus).await?;
     let keys = SHORTCUTS.map(sequence).to_vec();
@@ -200,8 +201,8 @@ async fn watch_shortcut(news: Sender<News>) -> zbus::Result<()> {
         eprintln!("vstack-kde: there is no shortcut. Pick one in System Settings.");
     }
     while let Some(press) = presses.next().await {
-        if press.args().is_ok_and(|args| args.action == ACTION[1]) && news.send(News::Open).is_err() {
-            break;
+        if press.args().is_ok_and(|args| args.action == ACTION[1]) {
+            news.send(News::Open);
         }
     }
     Ok(())
@@ -239,11 +240,7 @@ fn used(keys: &Keys) -> Vec<i32> {
     keys.iter().filter_map(|(keys,)| keys.first().copied()).filter(|&key| key != 0).collect()
 }
 
-async fn sync(
-    requests: Receiver<Request>,
-    latest_search: &AtomicU64,
-    news: &Sender<News>,
-) -> zbus::Result<()> {
+async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mailbox) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let history = HistoryProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build().await?;
     let queue = Queue::open(state::file("pending.json"));
@@ -273,7 +270,7 @@ async fn sync(
             }
             Ok(Request::Get(id)) => {
                 let item = daemon.history.get(&id).await.ok().and_then(|items| items.into_iter().next());
-                let _ = news.send(News::Loaded(id, item));
+                news.send(News::Loaded(id, item));
             }
             Ok(Request::Change(change)) => {
                 daemon.queue.push(change);
@@ -288,7 +285,7 @@ async fn sync(
 
 struct Daemon<'a> {
     history: HistoryProxy<'a>,
-    news: &'a Sender<News>,
+    news: &'a Mailbox,
     queue: Queue,
     /// Whether the popup still needs the latest items.
     stale: bool,
@@ -338,7 +335,7 @@ impl Daemon<'_> {
                         && !item.pinned
                         && !self.queue.pins(&item.id)
                     {
-                        let _ = self.news.send(News::Pinned(item.id));
+                        self.news.send(News::Pinned(item.id));
                     }
                 }
                 Err(error) if is_refusal(&error) => {
@@ -351,7 +348,7 @@ impl Daemon<'_> {
         if self.stale {
             let items = self.recent().await?;
             self.origins(&items).await;
-            let _ = self.news.send(News::Recent(self.queue.apply(items)));
+            self.news.send(News::Recent(self.queue.apply(items)));
             self.stale = false;
             sent = true;
         }
@@ -398,7 +395,7 @@ impl Daemon<'_> {
         let ids: Vec<String> = found.iter().map(|item| item.id.clone()).collect();
         let mut found = self.queue.apply(found);
         found.retain(|item| ids.contains(&item.id)); // not the copies that only wait here
-        let _ = self.news.send(News::Found(number, found));
+        self.news.send(News::Found(number, found));
         let _ = self.check_damage().await;
     }
 
@@ -406,7 +403,7 @@ impl Daemon<'_> {
     async fn origins(&self, items: &[Item]) {
         let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
         match self.history.origins(&ids).await {
-            Ok(origins) => drop(self.news.send(News::Origins(origins))),
+            Ok(origins) => self.news.send(News::Origins(origins)),
             Err(error) => eprintln!("vstack-kde: apps and times are missing: {error}"),
         }
     }
@@ -416,7 +413,7 @@ impl Daemon<'_> {
         if path != self.damaged {
             self.damaged = path.clone();
             if !path.is_empty() {
-                let _ = self.news.send(News::Damaged(path));
+                self.news.send(News::Damaged(path));
             }
         }
         Ok(())

@@ -1,0 +1,419 @@
+import QtQuick
+import QtQuick.Effects
+import QtQuick.Shapes
+import "honey.mjs" as Honey
+
+// The window beside the list that shows one clip in full. It drips out of the list like honey.
+// x = 0 is the edge of the list that it comes from, and y = 0 is the top of the list.
+Item {
+    id: preview
+
+    property bool open: false
+    // From 0 to 1 while it opens.
+    property real progress: 0
+    // Whether it opens to the left of the list.
+    property bool mirrored: false
+    // The visible clip that it comes out of.
+    property int row: 0
+    // What to show: see `preview` in main.rs.
+    property var shown: null
+    property var copy: null
+    property var lines: []
+    property bool moves: true
+    readonly property color accent: Theme.solid(copy)
+    readonly property int windowX: mirrored ? -Theme.previewGap - width : Theme.previewGap
+    readonly property bool done: progress >= 1
+
+    signal closeClicked
+    signal pasteClicked
+    signal valueClicked(string text)
+    signal dragged(real x, real y)
+
+    // Close at once.
+    function reset(): void {
+        moves = false;
+        open = false;
+        progress = 0;
+        moves = true;
+    }
+    function scrollToStart(): void {
+        prose.contentY = 0;
+        code.contentX = 0;
+        code.positionViewAtBeginning();
+    }
+    function toggleLine(index: int): void {
+        lines = lines.includes(index) ? lines.filter(line => line !== index) : [...lines, index];
+    }
+
+    height: Theme.panelHeight
+    visible: progress > 0
+    width: Theme.previewWidth
+
+    // Linear, and backwards from wherever it is if it is reversed.
+    Behavior on progress {
+        enabled: preview.moves
+
+        NumberAnimation {
+            id: drip
+        }
+    }
+
+    onOpenChanged: {
+        drip.duration = Theme.time(open ? 380 * (1 - progress) : 200 * progress);
+        progress = open ? 1 : 0;
+    }
+
+    Glass {
+        anchors.fill: parent
+        visible: preview.done
+        x: 0
+    }
+    // The drop. The list would show it through its glass, so it is cut off there.
+    Item {
+        id: cut
+
+        clip: true
+        height: Theme.panelHeight + 40
+        visible: !preview.done
+        width: 450
+        x: (preview.mirrored ? -450 : 0) - preview.windowX
+        y: -20
+
+        Item {
+            id: drop
+
+            // The body, and up to three smaller shapes.
+            readonly property var parts: preview.visible && !preview.done ? Honey.honey(preview.progress, Theme.clipsY + 43 + preview.row * Theme.pitch).split("M").slice(1) : []
+
+            anchors.fill: parent
+            layer.enabled: cut.visible
+
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+
+                transform: Scale {
+                    origin.x: 225
+                    xScale: preview.mirrored ? -1 : 1
+                }
+
+                // The parts overlap on purpose.
+                HoneyPart {
+                    index: 0
+                }
+                HoneyPart {
+                    index: 1
+                }
+                HoneyPart {
+                    index: 2
+                }
+                HoneyPart {
+                    index: 3
+                }
+            }
+        }
+    }
+    component HoneyPart: ShapePath {
+        required property int index
+
+        fillColor: {
+            const amount = Math.max(0, Math.min(1, (preview.progress - 0.3) / 0.42));
+            const mix = (from, to) => from + (to - from) * amount;
+            return Qt.rgba(mix(preview.accent.r, Theme.glass.r), mix(preview.accent.g, Theme.glass.g), mix(preview.accent.b, Theme.glass.b), 1);
+        }
+        strokeWidth: -1
+
+        PathSvg {
+            path: index < drop.parts.length ? "M" + drop.parts[index] : ""
+        }
+    }
+
+    // It is in its place from the start, and the drop uncovers it.
+    Item {
+        height: cut.height
+        layer.enabled: !preview.done
+        opacity: preview.done ? 1 : (preview.progress - 0.5) / 0.2
+        visible: opacity > 0
+        width: cut.width
+        x: cut.x
+        y: cut.y
+
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: drop
+            maskSpreadAtMin: 1
+            maskThresholdMin: 0.5
+        }
+
+        Item {
+            id: window
+
+            enabled: preview.open
+            height: preview.height
+            width: preview.width
+            x: -cut.x
+            y: 20
+
+            Rectangle {
+                anchors.fill: parent
+                border.color: Theme.white(0.13)
+                color: "transparent"
+                radius: Theme.radius
+                visible: !preview.done
+            }
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+            }
+
+            // Header
+            MouseArea {
+                property point grip
+
+                height: 62
+                width: parent.width
+
+                onPositionChanged: event => preview.dragged(event.x - grip.x, event.y - grip.y)
+                onPressed: event => grip = Qt.point(event.x, event.y)
+            }
+            Rectangle {
+                color: preview.accent
+                height: 28
+                radius: 5
+                width: 10
+                x: 20
+                y: 17
+            }
+            Label {
+                height: 18
+                size: 15
+                text: preview.shown?.title ?? ""
+                weight: 600
+                x: 42
+                y: 13.5
+            }
+            Label {
+                color: Theme.second
+                height: 15
+                size: 12
+                text: preview.shown?.details ?? ""
+                width: 310
+                x: 42
+                y: 34
+            }
+            Pill {
+                Accessible.name: "Close preview"
+                height: 44
+                width: 44
+                x: 362
+                y: 9
+
+                onClicked: preview.closeClicked()
+
+                Icon {
+                    anchors.centerIn: parent
+                    path: "M3 3l10 10M13 3 3 13"
+                    stroke: 1.7
+                }
+            }
+
+            Rectangle {
+                id: box
+
+                readonly property string kind: preview.shown?.kind ?? ""
+
+                color: kind === "color" ? preview.accent : Theme.white(0.06)
+                height: 418
+                radius: 18
+                width: 392
+                x: 12
+                y: 62
+
+                Flickable {
+                    id: prose
+
+                    anchors.fill: parent
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    contentHeight: words.height + 40
+                    visible: box.kind === "text" || box.kind === "link"
+
+                    Text {
+                        id: words
+
+                        readonly property bool rtl: preview.shown?.rtl ?? false
+
+                        color: Theme.main
+                        font.family: Theme.sans
+                        font.pixelSize: rtl ? 18 : 16
+                        lineHeight: rtl ? 29.7 : 26.4
+                        lineHeightMode: Text.FixedHeight
+                        text: prose.visible ? preview.shown.text : ""
+                        textFormat: Text.PlainText
+                        width: 352
+                        wrapMode: Text.Wrap
+                        x: 20
+                        y: 20
+                    }
+                }
+                ListView {
+                    id: code
+
+                    anchors.fill: parent
+                    boundsBehavior: Flickable.StopAtBounds
+                    clip: true
+                    contentWidth: Math.max(width, 56 + (preview.shown?.longest ?? 0) * 7.8)
+                    flickableDirection: Flickable.HorizontalAndVerticalFlick
+                    model: box.kind === "code" ? preview.shown.lines : []
+                    visible: box.kind === "code"
+
+                    delegate: Item {
+                        id: line
+
+                        readonly property bool chosen: preview.lines.includes(index)
+                        required property int index
+                        required property string modelData
+
+                        height: 26
+                        width: code.contentWidth
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: line.chosen ? Theme.fade(Theme.code, 0.24) : Theme.hover
+                            visible: line.chosen || lineMouse.containsMouse
+                        }
+                        Text {
+                            color: Theme.main
+                            font.family: Theme.mono
+                            font.pixelSize: 13
+                            font.weight: 500
+                            height: 26
+                            text: line.modelData
+                            textFormat: Text.StyledText
+                            verticalAlignment: Text.AlignVCenter
+                            x: 40
+                        }
+                        // The numbers stay in view, so the code goes under them.
+                        Rectangle {
+                            color: line.chosen ? "#4b4838" : "#20242a"
+                            height: 26
+                            visible: code.contentX > 0
+                            width: 34
+                            x: code.contentX
+                        }
+                        Text {
+                            color: line.chosen ? Theme.code : "#aab4c0"
+                            font.family: Theme.mono
+                            font.pixelSize: 13
+                            font.weight: 500
+                            height: 26
+                            horizontalAlignment: Text.AlignRight
+                            text: line.index + 1
+                            verticalAlignment: Text.AlignVCenter
+                            width: 28
+                            x: code.contentX
+                        }
+                        MouseArea {
+                            id: lineMouse
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+
+                            onClicked: preview.toggleLine(line.index)
+                        }
+                    }
+                    footer: Item {
+                        height: 10
+                    }
+                    header: Item {
+                        height: 10
+                    }
+                }
+                // How far it is scrolled
+                Rectangle {
+                    readonly property Flickable view: box.kind === "code" ? code : prose
+                    readonly property real extent: view.contentHeight - view.height
+
+                    color: Theme.white(0.45)
+                    height: Math.max(30, box.height * box.height / (box.height + extent))
+                    radius: 2
+                    visible: box.kind !== "color" && extent > 1
+                    width: 4
+                    x: box.width - 9
+                    y: 6 + (box.height - 12 - height) * (view.contentY - view.originY) / extent
+                }
+                Repeater {
+                    model: box.kind === "color" ? preview.shown.values : []
+
+                    Rectangle {
+                        id: value
+
+                        required property int index
+                        required property string modelData
+
+                        Accessible.name: "Paste " + modelData
+                        Accessible.role: Accessible.Button
+                        color: Qt.rgba(0.051, 0.118, 0.196, valueMouse.containsMouse ? 0.7 : 0.55)
+                        height: 46
+                        radius: 14
+                        width: 360
+                        x: 16
+                        y: 252 + 52 * index
+
+                        Label {
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            font.family: Theme.mono
+                            size: 14
+                            text: value.modelData
+                            weight: 500
+                        }
+                        Label {
+                            anchors.fill: parent
+                            anchors.rightMargin: 16
+                            horizontalAlignment: Text.AlignRight
+                            size: 12
+                            text: "Paste"
+                            weight: 500
+                        }
+                        MouseArea {
+                            id: valueMouse
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+
+                            onClicked: preview.valueClicked(value.modelData)
+                        }
+                    }
+                }
+            }
+
+            Pill {
+                back: preview.accent
+                backHover: ink === Theme.dark ? Theme.white(0.12) : Theme.fade(Theme.dark, 0.12)
+                height: 44
+                ink: Theme.inkOn(preview.accent)
+                size: 14
+                text: ["Paste", "Paste 1 line"][preview.lines.length] ?? `Paste ${preview.lines.length} lines`
+                weight: 600
+                width: preview.lines.length ? 268 : 392
+                x: 12
+                y: 492
+
+                onClicked: preview.pasteClicked()
+            }
+            Pill {
+                back: Theme.quiet
+                height: 44
+                size: 14
+                text: "Clear lines"
+                visible: preview.lines.length > 0
+                width: 116
+                x: 288
+                y: 492
+
+                onClicked: preview.lines = []
+            }
+        }
+    }
+}

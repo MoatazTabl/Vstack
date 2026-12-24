@@ -15,7 +15,7 @@ use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
 };
 
-use crate::{App, Quiet};
+use crate::desktop::{Desktop, Quiet};
 
 // Physical keys (evdev), so pasting works in every layout.
 const LEFT_CTRL: u32 = 29;
@@ -35,7 +35,7 @@ struct Window {
 }
 
 impl Paster {
-    pub fn new(globals: &GlobalList, qh: &QueueHandle<App>) -> Self {
+    pub fn new(globals: &GlobalList, qh: &QueueHandle<Desktop>) -> Self {
         let keyboard: Option<OrgKdeKwinFakeInput> = globals.bind(qh, 4..=5, Quiet).ok();
         match &keyboard {
             Some(keyboard) => keyboard.authenticate("Vstack".into(), "Paste the copy you choose".into()),
@@ -92,14 +92,14 @@ fn is_terminal(app: &str) -> bool {
 struct Windows;
 struct Details;
 
-impl Dispatch2<OrgKdePlasmaWindowManagement, App> for Windows {
+impl Dispatch2<OrgKdePlasmaWindowManagement, Desktop> for Windows {
     fn event(
         &self,
-        _: &mut App,
+        _: &mut Desktop,
         manager: &OrgKdePlasmaWindowManagement,
         event: org_kde_plasma_window_management::Event,
         _: &Connection,
-        qh: &QueueHandle<App>,
+        qh: &QueueHandle<Desktop>,
     ) {
         if let org_kde_plasma_window_management::Event::WindowWithUuid { uuid, .. } = event {
             manager.get_window_by_uuid(uuid, qh, Details);
@@ -107,17 +107,17 @@ impl Dispatch2<OrgKdePlasmaWindowManagement, App> for Windows {
     }
 }
 
-impl Dispatch2<OrgKdePlasmaWindow, App> for Details {
+impl Dispatch2<OrgKdePlasmaWindow, Desktop> for Details {
     fn event(
         &self,
-        app: &mut App,
+        desktop: &mut Desktop,
         window: &OrgKdePlasmaWindow,
         event: org_kde_plasma_window::Event,
         _: &Connection,
-        _: &QueueHandle<App>,
+        _: &QueueHandle<Desktop>,
     ) {
         use org_kde_plasma_window::Event;
-        let windows = &mut app.paster.windows;
+        let windows = &mut desktop.paster.windows;
         match event {
             Event::AppIdChanged { app_id } => windows.entry(window.id()).or_default().app = app_id,
             Event::StateChanged { flags } => {

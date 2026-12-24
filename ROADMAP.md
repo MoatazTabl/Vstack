@@ -127,15 +127,19 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 ## Milestone 6: other systems
 
-KDE, then Windows, then macOS. They reuse the Rust core and get their own popup, shortcut, copy detection and paste.
+One interface for every system, made with Qt, in `ui/`. The history, search and list are Rust. Each system only gets its own window placement, shortcut, copy detection and paste.
 
-**KDE Plasma:** an early version in `crates/kde` works on Wayland. All of it is Rust. Next, in this order:
+Qt was the only one of the toolkits tried on KDE that opened in under 50 ms on every screen setup and got every step of typing Arabic right. The others were iced, GPUI, Slint, GTK, a web view and Electron.
 
-- Typing with input methods in the search field.
+**KDE Plasma:** an early version in `crates/kde` works on Wayland. Next, in this order:
+
+- Try input methods such as Chinese in the search field.
 - Copies that carry only HTML.
 - The shortcut in keyboard layouts where the V key gives neither V nor ر, which is what Arabic gives.
 
-Windows and macOS are only a plan so far. The shortcut is Super+V everywhere, which is Win+V on Windows. macOS needs another one, because Cmd+V pastes there.
+**GNOME:** check whether the extension can show the same popup instead of its own. GNOME doesn't let other programs place a window beside the pointer.
+
+Windows and macOS are only a plan so far. First step: open the same popup there and measure it, before anything else is built. The shortcut is Super+V everywhere, which is Win+V on Windows. macOS needs another one, because Cmd+V pastes there.
 
 ## Milestone 7: search text inside screenshots
 
