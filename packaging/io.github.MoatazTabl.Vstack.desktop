@@ -3,7 +3,7 @@ Type=Application
 Name=Vstack
 Comment=Clipboard history
 Exec=/usr/bin/vstack-kde
-Icon=edit-paste
+Icon=io.github.MoatazTabl.Vstack
 NoDisplay=true
 OnlyShowIn=KDE;
 # Lets it press the paste keys, and see which app is focused.

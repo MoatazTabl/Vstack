@@ -8,6 +8,7 @@ use vstack_ipc::Item;
 use crate::files::{self, Known};
 use crate::kind::{Kind, Part, color_values, parts};
 use crate::large::is_image;
+use crate::links;
 use crate::list::Excerpt;
 
 /// Of a title.
@@ -71,8 +72,10 @@ pub fn face(item: &Item, kind: Kind, around: Around, excerpt: Option<&Excerpt>, 
         "file": first.map_or(String::new(), |path| file_icon(path, around.files)),
         "gone": gone && count == 1,
         "kind": name(kind),
+        "tracked": kind == Kind::Link && links::clean(&item.text) != item.text.trim(),
         "color": if let Kind::Color(color) = kind { color_values(color)[0].clone() } else { String::new() },
         "pinned": item.pinned,
+        "used": around.used_at,
     })
 }
 

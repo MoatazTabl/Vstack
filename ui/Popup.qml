@@ -97,6 +97,7 @@ Item {
         blur();
         panel.fanned();
         Ui.placed();
+        askForMore();
     }
     // `interrupted` if something else took the keyboard. Then it keeps that.
     function close(interrupted: bool): void {
@@ -115,7 +116,7 @@ Item {
         tell("reset", {
             restore: !interrupted
         });
-        panel.selected = panel.first = 0;
+        panel.selected = panel.offset = 0;
     }
 
     // The panel may have grown since it was placed.
@@ -132,30 +133,40 @@ Item {
     function select(index: int): void {
         panel.selected = Math.max(0, Math.min(index, panel.count - 1));
     }
+    // Scroll as little as possible to see the selected clip.
     function reveal(): void {
-        const last = Math.max(0, panel.count - Theme.visibleClips);
-        const top = Math.min(panel.first, last);
-        panel.first = Math.max(panel.selected + 1 - Theme.visibleClips, Math.min(top, panel.selected), 0);
+        const top = Ui.rows.top(panel.selected);
+        let offset = Math.min(panel.offset, Math.max(0, Ui.rows.height - Theme.clipsHeight));
+        if (top < offset || panel.selected === 0)
+            offset = top - (panel.current?.day ? Theme.dayHeight : 0);
+        panel.offset = Math.max(offset, top + Theme.pitch - Theme.clipsHeight, 0);
     }
     function scroll(rows: int): void {
-        if (panel.acting)
+        if (panel.acting || !current)
             return;
-        const last = Math.max(0, panel.count - Theme.visibleClips);
-        const top = Math.max(0, Math.min(panel.first + rows, last));
-        if (preview.open)
+        const within = (value, low, high) => Math.max(low, Math.min(value, high));
+        const offset = within(panel.offset + rows * Theme.pitch, 0, Math.max(0, Ui.rows.height - Theme.clipsHeight));
+        if (preview.open) {
             // The preview keeps its clip, so the list stays where that is visible.
-            panel.first = Math.max(panel.selected + 1 - Theme.visibleClips, Math.min(top, panel.selected), 0);
-        else {
-            panel.first = top;
-            panel.selected = Math.max(top, Math.min(panel.selected, top + Theme.visibleClips - 1));
+            const top = Ui.rows.top(panel.selected);
+            panel.offset = Math.max(0, within(offset, top + Theme.pitch - Theme.clipsHeight, top));
+        } else {
+            panel.offset = offset;
+            const [first, after] = [Ui.rows.firstFrom(offset), Ui.rows.firstFrom(offset + Theme.clipsHeight - Theme.pitch + 1)];
+            panel.selected = within(panel.selected, first, Math.max(first, after - 1));
         }
+    }
+    // Older clips are loaded before the end of the list is reached.
+    function askForMore(): void {
+        if (placed && info.more && Ui.rows.height - panel.offset < 3 * Theme.clipsHeight)
+            tell("more");
     }
 
     function showPreview(show: bool): void {
         if (!placed || preview.open === show || !current)
             return;
         if (show && preview.progress === 0) {
-            preview.row = panel.selected - panel.first;
+            preview.clipY = Ui.rows.top(panel.selected) - panel.offset;
             const needed = Theme.previewGap + Theme.previewWidth;
             const [left, right] = [corner.x, root.width - corner.x - Theme.panelWidth];
             preview.mirrored = right < needed && left > right;
@@ -204,6 +215,14 @@ Item {
         }, more));
         finish();
     }
+    // The link that is about to be opened.
+    property string opening
+    function openLink(): void {
+        if (chosen || opening || current?.kind !== "link")
+            return;
+        opening = current.id;
+        Ui.askForToken();
+    }
     // Add the selected clip to the paste order, or take it out.
     function order(): void {
         if (current)
@@ -230,8 +249,10 @@ Item {
         // The actions can still be clicked while they disappear.
         if (!panel.acting || !current)
             return;
-        if (action === "special" || action === "plain") {
+        if (action === "special" || action === "plain" || action === "clean") {
             choose(action);
+        } else if (action === "open") {
+            openLink();
         } else {
             const id = current.id;
             panel.acting = false;
@@ -258,6 +279,17 @@ Item {
         }
         function onInterrupted(): void {
             root.close(true);
+        }
+        function onToken(token: string): void {
+            const id = root.opening;
+            root.opening = "";
+            if (!id || !root.open)
+                return;
+            root.tell("link", {
+                id: id,
+                token: token
+            });
+            root.close(true); // the browser takes the keyboard
         }
         function onNextClicked(): void {
             if (!root.open)
@@ -291,8 +323,9 @@ Item {
                 const index = restart ? 0 : Ui.rows.indexOf(root.keptId);
                 panel.selected = index >= 0 ? index : Math.max(0, Math.min(root.keptIndex, panel.count - 1));
                 if (restart)
-                    panel.first = 0;
+                    panel.offset = 0;
                 root.reveal();
+                root.askForMore();
                 if (panel.count === 0) {
                     preview.open = false;
                     panel.acting = false;
@@ -311,12 +344,13 @@ Item {
             }
             if (message.ready && root.warming === 0 && !root.open)
                 root.warmUp();
-            if (message.toggle) {
+            if (message.calm !== undefined)
                 Theme.calm = message.calm;
+            if (message.settings)
+                Ui.showSettings(message.settings);
+            if (message.toggle)
                 root.toggle();
-            }
             if (message.copied) {
-                Theme.calm = message.calm;
                 // The open popup shows it in the list.
                 if (!root.open)
                     Ui.showDrop(Qt.point(message.copied[0], message.copied[1]));
@@ -393,6 +427,7 @@ Item {
     Item {
         id: keys
 
+        readonly property int physicalO: 32
         readonly property int physicalP: 33
         readonly property int physicalZ: 52
 
@@ -429,6 +464,11 @@ Item {
                 if (!event.isAutoRepeat)
                     root.tell("undo");
                 return true; // otherwise it undoes typing
+            }
+            if (control && !shift && event.nativeScanCode === physicalO) {
+                if (!event.isAutoRepeat)
+                    root.openLink();
+                return true;
             }
             // Holding Enter would paste more than was meant.
             if (enter && event.isAutoRepeat)
@@ -468,10 +508,10 @@ Item {
                     });
                 return true;
             case Qt.Key_Down:
-                root.select(panel.selected + 1);
+                root.select(control ? Ui.rows.otherDay(panel.selected, true) : panel.selected + 1);
                 return true;
             case Qt.Key_Up:
-                root.select(panel.selected - 1);
+                root.select(control ? Ui.rows.otherDay(panel.selected, false) : panel.selected - 1);
                 return true;
             case Qt.Key_PageDown:
                 root.select(panel.selected + Theme.visibleClips);
@@ -599,6 +639,7 @@ Item {
                 const within = (value, low, high) => Math.max(low, Math.min(value, high));
                 shift = Qt.point(within(shift.x + x, 100 - width - edge, root.width - edge - 56), within(shift.y + y, -panel.y, root.height - panel.y - 52));
             }
+            onOpenClicked: root.openLink()
             onPasteClicked: root.choosePreview()
             onValueClicked: text => root.choose("text", {
                     text: text
@@ -640,6 +681,7 @@ Item {
             }
             onHeightChanged: root.blur()
             onKeepClicked: root.setPause("keep")
+            onOffsetChanged: root.askForMore()
             onPasteClicked: root.choose(Ui.shiftDown() ? "plain" : "rich")
             onPauseClicked: root.setPause("pause")
             onPreviewClicked: root.showPreview(!preview.open)

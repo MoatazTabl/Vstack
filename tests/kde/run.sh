@@ -2,7 +2,8 @@
 # Tries the installed KDE version in a hidden KWin on Wayland, with its own settings and history:
 #     cargo build -p vstack-kde --example press && tests/kde/run.sh target/debug/examples/press
 # With SCREENS=2 it only tries what is different with two screens, with PART=order only undo and
-# pasting in order, and with PART=images only images, files and long text.
+# pasting in order, with PART=images only images, files and long text, and with PART=days only older
+# copies, links, the menu in the system tray and the settings. That one also needs sqlite3 or python3.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
 set -u
 if [ -z "${VSTACK_TEST_HOME:-}" ]; then
@@ -42,10 +43,26 @@ seed() {
         Add 'ssba(say)' "$1" "$2" false 1 'text/plain;charset=utf-8' ${#2} $(printf %s "$2" | od -An -tu1) > /dev/null
 }
 seed oldest zebra
+[ "${PART:-}" = days ] && seed link 'https://example.com/?utm_source=a&id=1'
 seed pin 'old pin'
 busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
     SetPinned sb pin true > /dev/null
 for n in $(seq 205); do seed "filler$n" "filler$n"; done
+if [ "${PART:-}" = days ]; then
+    busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
+        SetLimits uuu 5000 0 500 # or the oldest ones would expire
+    day=86400
+    sql="UPDATE items SET used_at = used_at - CASE
+        WHEN id = 'oldest' OR id = 'link' THEN 400 * $day WHEN id = 'pin' THEN 5 * $day
+        WHEN CAST(substr(id, 7) AS INTEGER) <= 100 THEN 3 * $day
+        WHEN CAST(substr(id, 7) AS INTEGER) <= 150 THEN $day ELSE 0 END"
+    file=~/.local/share/vstack/history.db
+    if command -v sqlite3 > /dev/null; then
+        sqlite3 "$file" "$sql"
+    else
+        python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute(sys.argv[2]); db.commit()' "$file" "$sql"
+    fi
+fi
 # Plasma puts its latest copy back at login. It may have been removed from the history, so it isn't saved.
 printf restored | wl-copy
 accel() { # method, signature and values
@@ -178,6 +195,61 @@ if [ "${PART:-}" = images ]; then
     expect 'their files are deleted with them' 0 "$(saved)"
     # Reading the first image above counted as a paste, so the second one was next.
     same 'but what is on the clipboard stays whole' image/png ~/large.png
+    [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = days ]; then
+    clean='key 29+30 key 28 wait 200' # empty the editor
+    # The list is: three two one filler205 ... filler151, 50 from yesterday, 97 of the 100 before, "old pin".
+    press move 640,360 click wait 300 $open wait 500 key 29+108 wait 300 key 28 wait 600
+    check 'Ctrl+Down goes to the day before' filler150
+    expect 'days have headings' "*days: Yesterday|$(LC_ALL=C date -d '3 days ago' +%A)|$(LC_ALL=C date -d '5 days ago' +%A)" \
+        "$(grep 'days:' ~/vstack.log | tail -n 1)"
+    # Then the first clip from yesterday is the last visible one. The one above the heading is from today.
+    press $clean $open wait 400 key 29+108 wait 500 move 760,582 wait 100 click wait 600 move 640,360 wait 100
+    check 'a click finds the clip beside a heading' filler151
+    press $clean $open wait 400 key 107 wait 500 key 107 wait 400 key 28 wait 700
+    check 'the list goes back to the oldest copy' zebra
+    press $clean $open wait 400 key 29+15 key 29+15 key 29+15 wait 600 key 15 wait 300 key 108 wait 100 key 28 wait 700
+    check 'a tab finds older copies, and a link loses its tracking code' 'https://example.com/?id=1'
+    press $open wait 400 key 29+24 wait 900 key 45 wait 200 # Ctrl+O
+    expect 'Ctrl+O asks for the browser' "*a link can't be opened*" "$(cat ~/vstack.log)" # there is none here
+    check 'and closes the popup' 'https://example.com/?id=1x'
+
+    tray() { busctl --user "$1" -- "org.kde.StatusNotifierItem-$kde-1" "${@:2}"; }
+    pick() { tray call /MenuBar com.canonical.dbusmenu Event isvu "$1" clicked s '' 0; sleep 0.6; }
+    icon() { tray get-property /StatusNotifierItem org.kde.StatusNotifierItem IconName; }
+    expect 'the menu in the tray has all entries' '*Open Vstack*Pause for 10*Clear all*Delete everything*Settings*' \
+        "$(tray call /MenuBar com.canonical.dbusmenu GetLayout iias 0 -1 0)"
+    before=$(icon)
+    pick 2
+    printf 'hidden four' | wl-copy; sleep 0.5
+    expect 'the tray pauses' 's "*Vstack-symbolic" s "*Vstack-paused-symbolic" a(ssa(uu)bas) 0' "$before $(icon) $(vstack Search su hidden 9)"
+    pick 4
+    printf 'shown four' | wl-copy; sleep 0.5
+    expect 'and resumes' 's "*Vstack-symbolic" a(ssa(uu)bas) 1 *' "$(icon) $(vstack Search su 'shown four' 9)"
+    pick 5
+    expect 'one click does not clear the history' 'a(ssa(uu)bas) 1 *' "$(vstack Search su 'shown four' 9)"
+    pick 6
+    expect 'two do' 'uuu 5000 0 500 a(ssba(say)a(st)) 1 "pin" *' "$(vstack Limits) $(vstack Recent uu 0 9)"
+
+    drops() { grep -c 'drop at' ~/vstack.log; }
+    before=$(drops)
+    pick 7
+    press wait 500 key 15 key 57 wait 500 # Tab and space: 7 days
+    expect 'the settings change the limits' 'uuu 5000 7 500' "$(vstack Limits)"
+    tabs=$(printf 'key 15 %.0s' {1..14})
+    press $tabs key 57 wait 500 # over the other limits to Undo, which is only there after a lower limit
+    expect 'and take it back' 'uuu 5000 0 500' "$(vstack Limits)"
+    press move 884,112 wait 100 click wait 500 key 57 wait 300 # the cross. Undo doesn't get this space any more
+    pick 7
+    press wait 500 key 15 key 57 wait 500
+    expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
+    press key 42+15 key 57 wait 400 key 1 wait 500 # back to the last one, and Esc
+    printf 'no drop' | wl-copy; sleep 0.6
+    expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"
+    kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.5
+    expect 'the limits are still there after a restart' 'uuu 5000 7 500' "$(vstack Limits)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi

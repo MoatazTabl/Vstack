@@ -23,12 +23,14 @@ QtObject {
     readonly property int panelWidth: 328
     readonly property int previewWidth: 360
     readonly property int previewGap: 16
-    readonly property int panelHeight: clipsY + visibleClips * pitch + footerHeight  // with all clips
+    readonly property int panelHeight: clipsY + clipsHeight + footerHeight  // with all clips
     readonly property int radius: 24
     readonly property int visibleClips: 7
     readonly property int clipHeight: 40
     readonly property int clipWidth: panelWidth - 16
     readonly property int pitch: 44
+    readonly property int dayHeight: 26  // the heading of a day
+    readonly property int clipsHeight: visibleClips * pitch  // at most
     readonly property int clipsY: 80
     readonly property int footerHeight: 44
 

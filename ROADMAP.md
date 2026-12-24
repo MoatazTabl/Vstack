@@ -74,7 +74,7 @@ Found by trying everyday cases after milestone 3.
 **Filter by type** (done on KDE, as tabs)
 - One key switches between all, text, links, images and files. It works together with search.
 
-**Small actions**
+**Small actions** (done on KDE)
 - Open a link, show a color next to its code, and remove tracking codes from a web address.
 - All of it works offline. Only opening a link starts another app.
 
@@ -92,11 +92,11 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 **Still to do, in this order**
 - Hide what looks like a key or password, and delete it after a minute.
-- Settings, tray menu and first start.
+- First start. The settings and the tray menu are done on KDE.
 - Send a copy to a phone with LocalSend.
 - A light version. It isn't designed yet.
 
-**Timeline**
+**Timeline** (done on KDE)
 - Scroll back through the history by day, with a heading for each day.
 - Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind. Done on KDE.
 - The KDE version already saves the app's name and the time of each copy. Copies from before that have no app.
@@ -108,9 +108,9 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 ## Milestone 5: ready for daily use
 
-- Settings page, including the shortcut, excluded apps and limits.
+- Settings page for GNOME. On KDE it has the limits and the animations; the shortcut and excluded apps are missing.
 - Notice when another GNOME extension uses Super+V too, and say so.
-- Top bar icon: pause capture, clear history, settings.
+- Top bar icon for GNOME: pause capture, clear history, settings.
 - Start at login.
 - A `.deb` package for Ubuntu.
 - Publish the Arch package in the AUR, so CachyOS can install it by name. Needs a public repository and a license.

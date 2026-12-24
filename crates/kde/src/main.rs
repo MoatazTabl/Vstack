@@ -10,13 +10,16 @@ mod files;
 mod graphics;
 mod kind;
 mod large;
+mod links;
 mod list;
 mod paste;
 mod pause;
 mod pointer;
 mod queue;
 mod sequence;
+mod settings;
 mod state;
+mod tray;
 mod ui;
 
 use std::collections::HashMap;
@@ -26,7 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 
 use apps::Icons;
-use bus::{News, Request};
+use bus::{Limits, News, Request, Showing};
 use desktop::Order;
 use face::Around;
 use files::Known;
@@ -38,6 +41,7 @@ use queue::Change;
 use sequence::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use settings::Settings;
 use smithay_client_toolkit::reexports::calloop::channel;
 use vstack_ipc::{Item, MAX_BYTES};
 
@@ -67,7 +71,12 @@ pub struct App {
     /// The number of the latest search.
     searches: Arc<AtomicU64>,
     pause: Arc<Mutex<Pause>>,
+    /// Hears when saving copies was paused or resumed.
+    tray: mpsc::Sender<()>,
+    settings: Settings,
     list: List,
+    /// Whether older items were asked for.
+    loading_older: bool,
     icons: Icons,
     /// What to paste one after another.
     sequence: Sequence,
@@ -83,6 +92,8 @@ pub struct App {
     loading: Option<(String, Paste)>,
     /// For the interface.
     messages: Vec<Value>,
+    /// The rows that it has.
+    shown: Vec<Value>,
 }
 
 /// How to paste an item.
@@ -93,6 +104,8 @@ enum Paste {
     Plain,
     /// Changed in the way that suits it.
     Special,
+    /// A link without tracking codes.
+    Clean,
     /// Only these lines.
     Lines {
         lines: Vec<usize>,
@@ -129,6 +142,11 @@ enum Call {
         #[serde(flatten)]
         how: Paste,
     },
+    /// Open a link in the browser. The token lets that come to the front.
+    Link {
+        id: String,
+        token: String,
+    },
     /// The popup is gone, so the keys arrive in the app.
     Paste,
     Pin {
@@ -151,6 +169,18 @@ enum Call {
     Pause,
     Keep,
     Resume,
+    /// The end of the list is near.
+    More,
+    /// From the settings.
+    Set {
+        #[serde(flatten)]
+        settings: Settings,
+    },
+    Limits {
+        limits: Limits,
+    },
+    /// Tell the settings how much is used now.
+    Refresh,
 }
 
 fn main() -> ExitCode {
@@ -176,6 +206,7 @@ fn main() -> ExitCode {
     if lock(&pause).left() == Some(Left::UntilResumed) {
         bus::notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
     }
+    let tray = tray::start(pause.clone(), news.clone());
     let mut app = App {
         inbox,
         requests,
@@ -183,7 +214,10 @@ fn main() -> ExitCode {
         pointer,
         searches,
         pause,
+        tray,
+        settings: Settings::read(settings::file().as_deref()),
         list: List::default(),
+        loading_older: false,
         icons: Icons::default(),
         sequence: Sequence::default(),
         ordered: HashMap::new(),
@@ -192,6 +226,7 @@ fn main() -> ExitCode {
         full: None,
         loading: None,
         messages: Vec::new(),
+        shown: Vec::new(),
     };
     app.show(true);
     ExitCode::from(ui::run(app) as u8)
@@ -220,17 +255,36 @@ impl App {
                 let _ = self.pointer.send(());
             }
             News::Pointer(x, y) => {
-                self.messages.push(json!({"copied": [x, y], "calm": state::is_calm()}));
+                if self.settings.drop {
+                    self.messages.push(json!({"copied": [x, y], "calm": self.is_calm()}));
+                }
                 return false;
             }
-            News::Recent(items) => {
-                self.list.load(items);
+            News::Recent(items, count) => {
+                self.list.load(items, count);
                 self.show(false);
                 self.messages.push(json!({"ready": true}));
                 return false;
             }
             News::Found(number, items) if number == self.searches.load(Ordering::Relaxed) => {
                 self.list.found(items);
+            }
+            News::Older(after, items) => {
+                // Not if the popup was closed, or the list changed at its end.
+                if !std::mem::take(&mut self.loading_older) {
+                    return false;
+                }
+                if self.list.oldest() == Some(&after) {
+                    self.list.load_older(items);
+                }
+            }
+            News::Limits(showing, known) => {
+                self.show_settings(showing, known);
+                return false;
+            }
+            News::Tray(picked, token) => {
+                self.tray(picked, token);
+                return false;
             }
             News::Origins(origins) => self.list.learn(origins),
             News::Expired(ids) => self.list.expire(&ids),
@@ -257,7 +311,7 @@ impl App {
             News::Open => {
                 self.look();
                 self.show(false); // the times have changed
-                self.messages.push(json!({"toggle": true, "calm": state::is_calm()}));
+                self.messages.push(json!({"toggle": true, "calm": self.is_calm()}));
                 return false;
             }
             News::KlipperGone => {
@@ -315,17 +369,26 @@ impl App {
             let (excerpt, place) = (self.list.excerpt(&item.id), self.sequence.place(&item.id));
             face::face(item, self.list.kind(item), self.around(&item.id), excerpt, place)
         });
+        let rows: Vec<Value> = rows.collect();
+        // There may be thousands, so only those that changed are sent, with how many stay around them.
+        let (before, after) = common(&self.shown, &rows);
         let message = json!({
-            "rows": rows.collect::<Vec<_>>(),
+            "rows": rows[before..rows.len() - after],
+            "before": before,
+            "after": after,
             "restart": restart,
             "tab": Tab::ALL.iter().position(|&tab| tab == self.list.tab()),
             "empty": self.list.is_unused(),
             "clearable": self.list.clearable(),
+            "more": self.has_more(),
+            // What a search finds isn't in the order of time.
+            "days": self.list.query().trim().is_empty(),
             "ordered": self.sequence.len(),
             "undo": self.list.undoable().map(|(count, left)| json!({"count": count, "left": left.as_millis() as u64})),
             "pause": self.paused(),
         });
         self.messages.push(message);
+        self.shown = rows;
     }
 
     /// In seconds, 0 if it lasts until the user resumes, below 0 if copies are saved.
@@ -357,6 +420,8 @@ impl App {
                     self.sequence.cancel();
                     self.ordered.clear();
                 }
+                self.loading_older = false;
+                self.list.trim();
                 self.list.show_tab(Tab::All);
                 self.search(String::new());
             }
@@ -367,6 +432,11 @@ impl App {
             }
             Call::Preview { id } => return self.preview(&id),
             Call::Choose { id, how } => self.choose(&id, how),
+            Call::Link { id, token } => {
+                if let Some(address) = self.item(&id).and_then(|item| links::address(&item.text)) {
+                    bus::open_link(address, token);
+                }
+            }
             Call::Paste => drop(self.orders.send(Order::Paste)),
             Call::Pin { id } => {
                 let change = self.list.position(&id).and_then(|index| self.list.toggle_pin(index));
@@ -379,12 +449,7 @@ impl App {
                 self.keep_ordered(|item| item.id != id);
                 self.show(false);
             }
-            Call::Clear => {
-                let change = self.list.clear();
-                self.change(Some(change));
-                self.keep_ordered(|item| item.pinned);
-                self.show(false);
-            }
+            Call::Clear => self.clear(),
             Call::Undo => {
                 let change = self.list.undo();
                 let undone = change.is_some();
@@ -415,18 +480,90 @@ impl App {
                     bus::notify("Those copies could not be loaded.");
                 }
             }
-            Call::Pause | Call::Keep | Call::Resume => {
-                let mut pause = lock(&self.pause);
-                match call {
-                    Call::Pause => pause.start(),
-                    Call::Keep => pause.keep(),
-                    _ => pause.resume(),
+            Call::Pause => self.change_pause(Pause::start),
+            Call::Keep => self.change_pause(Pause::keep),
+            Call::Resume => self.change_pause(Pause::resume),
+            Call::More => {
+                if self.has_more()
+                    && !self.loading_older
+                    && let Some(oldest) = self.list.oldest()
+                {
+                    let _ = self.requests.send(Request::Older(oldest.into()));
+                    self.loading_older = true;
                 }
-                drop(pause);
-                self.messages.push(json!({"pause": self.paused()}));
             }
+            Call::Set { settings } => {
+                self.settings = settings;
+                if let Err(error) = self.settings.write(settings::file().as_deref()) {
+                    eprintln!("vstack-kde: the settings can't be saved: {error}");
+                    bus::notify("The setting could not be saved.");
+                }
+                self.messages.push(json!({"calm": self.is_calm()}));
+            }
+            Call::Refresh => drop(self.requests.send(Request::Limits(Showing::Update))),
+            Call::Limits { limits } => drop(self.requests.send(Request::SetLimits(limits))),
         }
         Value::Null
+    }
+
+    fn change_pause(&mut self, change: impl FnOnce(&mut Pause)) {
+        change(&mut lock(&self.pause));
+        self.messages.push(json!({"pause": self.paused()}));
+        let _ = self.tray.send(());
+    }
+
+    fn clear(&mut self) {
+        let change = self.list.clear();
+        self.change(Some(change));
+        self.keep_ordered(|item| item.pinned);
+        self.show(false);
+    }
+
+    fn tray(&mut self, picked: tray::Picked, token: String) {
+        use tray::Picked;
+        match picked {
+            Picked::Pause => self.change_pause(Pause::start),
+            Picked::Keep => self.change_pause(Pause::keep),
+            Picked::Resume => self.change_pause(Pause::resume),
+            Picked::Clear => self.clear(),
+            Picked::Settings => drop(self.requests.send(Request::Limits(Showing::Open(token)))),
+        }
+    }
+
+    fn show_settings(&mut self, showing: Showing, known: Option<(Limits, (u32, u64))>) {
+        let token = match showing {
+            Showing::Open(token) => Some(token),
+            Showing::Update => None,
+        };
+        let count = known.map(|(_, (count, _))| match count {
+            1 => "1 copy".into(),
+            0..1000 => format!("{count} copies"),
+            _ => format!("{},{:03} copies", count / 1000, count % 1000),
+        });
+        let space = |megabytes| match megabytes {
+            0..1000 => format!("{megabytes} MB"),
+            _ => format!("{} GB", f64::from(megabytes) / 1e3),
+        };
+        let used = known.map(|((.., most), (_, bytes))| format!("{} of {}", files::size(bytes), space(most)));
+        let full = known.map(|((.., most), (_, bytes))| bytes as f64 / (f64::from(most) * 1e6));
+        self.messages.push(json!({"settings": {
+            "limits": known.map(|(limits, _)| limits),
+            "count": count,
+            "used": used,
+            "full": full,
+            "chosen": self.settings,
+            "token": token,
+        }}));
+    }
+
+    fn is_calm(&self) -> bool {
+        !self.settings.animations || state::is_calm()
+    }
+
+    /// Whether older items could be added to what is shown. A search looks at them anyway, and pinned ones
+    /// are all here.
+    fn has_more(&self) -> bool {
+        !self.list.is_complete() && self.list.query().trim().is_empty() && self.list.tab() != Tab::Pinned
     }
 
     /// Show what matches, first from the recent items and then also from the full history.
@@ -568,6 +705,13 @@ fn is_complete(item: &Item) -> bool {
     !item.formats.is_empty() && item.large.is_empty()
 }
 
+/// How many are the same at the start, and then how many at the end.
+fn common(old: &[Value], new: &[Value]) -> (usize, usize) {
+    let before = old.iter().zip(new).take_while(|(old, new)| old == new).count();
+    let rest = old[before..].iter().rev().zip(new[before..].iter().rev());
+    (before, rest.take_while(|(old, new)| old == new).count())
+}
+
 /// The text to paste instead of the item.
 fn changed(item: &Item, kind: Kind, how: &Paste) -> Option<String> {
     let text = &item.text;
@@ -575,6 +719,7 @@ fn changed(item: &Item, kind: Kind, how: &Paste) -> Option<String> {
         _ if kind == Kind::Image => None,
         Paste::Rich | Paste::Plain => None,
         Paste::Text { text } => Some(text.clone()),
+        Paste::Clean => Some(links::clean(text)),
         Paste::Lines { lines } => {
             let all: Vec<&str> = text.lines().collect();
             let chosen: Vec<&str> = lines.iter().filter_map(|&line| all.get(line).copied()).collect();
@@ -616,8 +761,26 @@ mod tests {
         assert_eq!(special("def a(b):\n    return b"), "def a(b): return b");
         assert_eq!(special("https://example.com/a"), "example.com/a");
         assert_eq!(special("#2F6FB0"), "rgb(47, 111, 176)");
+        assert_eq!(paste("https://a.com/?id=1&utm_source=b", &Paste::Clean).unwrap(), "https://a.com/?id=1");
         assert_eq!(paste("a\nb\nc", &Paste::Lines { lines: vec![0, 2, 9] }).unwrap(), "a\nc");
         assert_eq!(paste("a", &Paste::Rich), None);
+    }
+
+    #[test]
+    fn only_changed_rows_are_sent() {
+        let rows = |text: &str| text.chars().map(|c| json!(c.to_string())).collect::<Vec<_>>();
+        for (old, new, expected) in [
+            ("", "ab", (0, 0)),
+            ("abc", "abc", (3, 0)),
+            ("abc", "abcd", (3, 0)),
+            ("abc", "axc", (1, 1)),
+            ("abc", "ac", (1, 1)),
+            ("aa", "a", (1, 0)),
+            ("a", "aa", (1, 0)),
+            ("ab", "", (0, 0)),
+        ] {
+            assert_eq!(common(&rows(old), &rows(new)), expected, "{old} {new}");
+        }
     }
 
     #[test]
@@ -627,6 +790,10 @@ mod tests {
         assert!(matches!(chosen, Call::Choose { how: Paste::Lines { lines }, .. } if lines == [1, 2]));
         let chosen = call(json!({"do": "choose", "id": "a", "how": "rich"}));
         assert!(matches!(chosen, Call::Choose { how: Paste::Rich, .. }));
+        let set = call(json!({"do": "set", "animations": false, "drop": true}));
+        assert!(matches!(set, Call::Set { settings } if !settings.animations && settings.drop));
+        let limits = call(json!({"do": "limits", "limits": [1000, 7, 250]}));
+        assert!(matches!(limits, Call::Limits { limits: (1000, 7, 250) }));
         assert!(matches!(call(json!({"do": "reset", "restore": true})), Call::Reset { restore: true }));
     }
 }

@@ -1,5 +1,7 @@
 //! Owns the clipboard history and serves it on the session bus. Never logs what was copied.
 
+mod limits;
+
 use std::error::Error;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io;
@@ -10,7 +12,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use vstack_core::{Limits, Store, is_damage, set_aside};
+use limits::Picked;
+use vstack_core::{Store, is_damage, set_aside};
 use vstack_ipc::{APP_ID, Item, MAX_BYTES, Match, OBJECT_PATH, UNDO};
 use zbus::OwnedFd;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
@@ -19,10 +22,8 @@ use zbus::{connection, fdo, interface};
 /// Per reply, so the client never has to unpack much at once.
 const PAGE_BYTES: usize = 1 << 20;
 
-/// How much history is kept.
-const LIMITS: Limits = Limits { items: 5000, seconds: 15 * 24 * 60 * 60, bytes: 500_000_000 };
 /// Old copies aren't removed at once after the start: the clock may still be wrong, and pins that
-/// waited for the daemon arrive first.
+/// waited for the daemon arrive first. Nor after a limit was changed: it can still be changed back.
 const EXPIRE_DELAY: Duration = Duration::from_secs(60);
 /// They are also removed after each new copy, once no other follows it.
 const QUIET: Duration = Duration::from_millis(200);
@@ -38,7 +39,7 @@ struct History {
     state: Mutex<State>,
     /// Hears about each damaged file that was set aside.
     on_damage: Sender<()>,
-    /// Hears about each new copy.
+    /// Hears about each new copy, and about new limits.
     on_add: Sender<()>,
     /// Hears about what was removed, by its number, and when.
     on_remove: Sender<(Instant, i64)>,
@@ -46,6 +47,10 @@ struct History {
 
 #[derive(Default)]
 struct State {
+    /// Read when needed.
+    limits: Option<Picked>,
+    /// When they were changed.
+    limited: Option<Instant>,
     /// Opened when needed.
     store: Option<Store>,
     /// Where the last damaged file was moved to.
@@ -239,6 +244,40 @@ impl History {
         Ok(items.into_iter().map(to_ipc).collect())
     }
 
+    /// The items after this one, newest first, to look through. The contents are left out: only their
+    /// types are there, and the start of long texts. `get` returns the rest.
+    fn older(&self, id: &str, limit: u32) -> fdo::Result<Vec<Item>> {
+        let items = self.run(|store| store.older(id, limit, PAGE_BYTES))?;
+        Ok(items.into_iter().map(to_ipc).collect())
+    }
+
+    /// How many items are kept, for how many days (0 is forever), and how many megabytes.
+    fn limits(&self) -> Picked {
+        let mut state = self.state();
+        *state.limits.get_or_insert_with(|| limits::read(&self.path.with_file_name("limits")))
+    }
+
+    /// What is over the new limits is removed after a minute.
+    fn set_limits(&self, items: u32, days: u32, megabytes: u32) -> fdo::Result<()> {
+        let picked = (items, days, megabytes);
+        if !limits::is_valid(picked) {
+            return Err(fdo::Error::InvalidArgs("these limits are not possible".into()));
+        }
+        let mut state = self.state();
+        limits::write(&self.path.with_file_name("limits"), picked)
+            .map_err(|error| fdo::Error::Failed(format!("the limits can't be saved: {error}")))?;
+        state.limits = Some(picked);
+        state.limited = Some(Instant::now());
+        drop(state);
+        let _ = self.on_add.send(()); // nobody listens while quitting
+        Ok(())
+    }
+
+    /// How many items there are, and how many bytes they need on the disk.
+    fn usage(&self) -> fdo::Result<(u32, u64)> {
+        self.run(|store| Ok((store.count()?, store.used_bytes()? as u64)))
+    }
+
     /// One item, or none.
     fn get(&self, id: &str) -> fdo::Result<Vec<Item>> {
         Ok(self.run(|store| store.get(id))?.into_iter().map(to_ipc).collect())
@@ -268,9 +307,16 @@ fn keep_limits(history: &InterfaceRef<History>, added: &Receiver<()>) {
     let start = Instant::now();
     loop {
         while added.recv_timeout(QUIET).is_ok() {}
-        while start.elapsed() >= EXPIRE_DELAY {
+        let wait = || {
+            let changed = zbus::block_on(history.get()).state().limited;
+            EXPIRE_DELAY.saturating_sub(changed.unwrap_or(start).max(start).elapsed())
+        };
+        while wait().is_zero() {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
-            let ids = zbus::block_on(history.get()).run(|store| store.expire(&LIMITS, now));
+            let history_now = zbus::block_on(history.get());
+            let limits = limits::limits(history_now.limits());
+            let ids = history_now.run(|store| store.expire(&limits, now));
+            drop(history_now);
             let Some(ids) = ids.ok().filter(|ids| !ids.is_empty()) else { break };
             if let Err(error) = zbus::block_on(History::expired(history.signal_emitter(), ids)) {
                 eprintln!("the popup was not told about removed copies: {error}");
@@ -278,7 +324,7 @@ fn keep_limits(history: &InterfaceRef<History>, added: &Receiver<()>) {
             thread::sleep(EXPIRE_PAUSE);
         }
         prepare_search(history);
-        let wait = match EXPIRE_DELAY.saturating_sub(start.elapsed()) {
+        let wait = match wait() {
             Duration::ZERO => EXPIRE_EVERY,
             delay => delay,
         };

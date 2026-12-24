@@ -6,6 +6,7 @@ use smithay_client_toolkit::reexports::client::{Connection, Dispatch, QueueHandl
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 
 struct Press;
 
@@ -37,6 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 input.pointer_motion_absolute(x.parse()?, y.parse()?);
             }
             "click" => [1, 0].iter().for_each(|&state| input.button(BTN_LEFT, state)),
+            "hold" => input.button(BTN_LEFT, 1),
+            "release" => input.button(BTN_LEFT, 0),
+            "menu" => [1, 0].iter().for_each(|&state| input.button(BTN_RIGHT, state)),
             "scroll" => input.axis(0, value()?.parse()?),
             "wait" => {
                 queue.roundtrip(&mut Press)?;

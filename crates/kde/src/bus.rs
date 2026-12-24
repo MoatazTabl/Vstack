@@ -17,10 +17,12 @@ use zbus::{Fd, OwnedFd};
 use crate::files::Known;
 use crate::large::{self, Files};
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
-use crate::{Mailbox, state};
+use crate::{Mailbox, state, tray};
 
 /// Kept in memory, for the popup.
 pub const MAX_ITEMS: usize = 200;
+/// How many older ones to load at once.
+const OLDER: u32 = 200;
 const SEARCH_LIMIT: u32 = 50;
 /// How long to wait for a daemon that is down: at first, and at most.
 const RETRY: Duration = Duration::from_secs(1);
@@ -47,6 +49,23 @@ pub enum Request {
     /// Skipped if a later search has a higher number by then.
     Search(u64, String),
     Get(String),
+    /// The items after this one.
+    Older(String),
+    /// The limits, and how much is used.
+    Limits(Showing),
+    SetLimits(Limits),
+}
+
+/// How many items are kept, for how many days (0 is forever), and how many megabytes.
+pub type Limits = (u32, u32, u32);
+
+/// What to do once the limits are known.
+#[derive(Clone, Debug)]
+pub enum Showing {
+    /// Open the settings. The token lets them come to the front.
+    Open(String),
+    /// Correct them if they are open.
+    Update,
 }
 
 pub enum News {
@@ -54,8 +73,15 @@ pub enum News {
     Copied(Item, Files, String),
     /// Where items were copied from, and when they were last used. Sent before the items themselves.
     Origins(Vec<Origin>),
-    /// The latest items, newest first. Sent at the start and after a clear, when older ones move up.
-    Recent(Vec<Item>),
+    /// The latest items, newest first, and after this many of them the other pinned ones. Sent at the start
+    /// and after a clear, when older ones move up.
+    Recent(Vec<Item>, usize),
+    /// The items after the one with this id. Of their contents only the types.
+    Older(String, Vec<Item>),
+    /// The limits, and how many items and bytes there are. Nothing if the daemon can't tell.
+    Limits(Showing, Option<(Limits, (u32, u64))>),
+    /// Something was picked in the menu of the system tray. The token lets a window come to the front.
+    Tray(tray::Picked, String),
     /// Matches for the search with this number, without formats.
     Found(u64, Vec<Found>),
     /// The item with this id, if it could be loaded.
@@ -116,6 +142,10 @@ trait History {
     fn recent(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn pinned(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn get(&self, id: &str) -> zbus::Result<Vec<Item>>;
+    fn older(&self, id: &str, limit: u32) -> zbus::Result<Vec<Item>>;
+    fn limits(&self) -> zbus::Result<Limits>;
+    fn set_limits(&self, items: u32, days: u32, megabytes: u32) -> zbus::Result<()>;
+    fn usage(&self) -> zbus::Result<(u32, u64)>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
     #[zbus(signal)]
     fn expired(&self, ids: Vec<String>) -> zbus::Result<()>;
@@ -183,13 +213,35 @@ pub fn notify(text: impl Into<String>) {
     let text = text.into();
     thread::spawn(move || {
         let (actions, hints): (&[&str], HashMap<&str, Variant>) = (&[], HashMap::new());
-        let body = ("Vstack", 0u32, "edit-paste", "Vstack", text.as_str(), actions, hints, -1i32);
+        let body =
+            ("Vstack", 0u32, "io.github.MoatazTabl.Vstack", "Vstack", text.as_str(), actions, hints, -1i32);
         let sent = zbus::block_on(async {
             let (name, path) = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications");
             Connection::session().await?.call_method(Some(name), path, Some(name), "Notify", &body).await
         });
         if sent.is_err() {
             eprintln!("vstack-kde: {text}");
+        }
+    });
+}
+
+/// Open a web page in the user's browser. The desktop starts it: what we start ourselves would have no
+/// network, like us.
+pub fn open_link(address: String, token: String) {
+    thread::spawn(move || {
+        let options = HashMap::from([("activation_token", Variant::from(token.as_str()))]);
+        let opened = zbus::block_on(async {
+            let (name, path) = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop");
+            let interface = "org.freedesktop.portal.OpenURI";
+            let body = ("", address.as_str(), options);
+            Connection::session()
+                .await?
+                .call_method(Some(name), path, Some(interface), "OpenURI", &body)
+                .await
+        });
+        if let Err(error) = opened {
+            eprintln!("vstack-kde: a link can't be opened: {error}");
+            notify("That link could not be opened.");
         }
     });
 }
@@ -334,6 +386,15 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
                 let item = load(&daemon.history, &id).await.ok().flatten();
                 news.send(News::Loaded(id, item));
             }
+            Ok(Request::Older(id)) => daemon.older(id).await,
+            Ok(Request::Limits(showing)) => daemon.limits(showing).await,
+            Ok(Request::SetLimits((items, days, megabytes))) => {
+                if let Err(error) = daemon.history.set_limits(items, days, megabytes).await {
+                    eprintln!("vstack-kde: {error}");
+                    notify("The setting could not be saved.");
+                }
+                daemon.limits(Showing::Update).await;
+            }
             Ok(Request::Change(change)) => {
                 daemon.queue.push(change);
                 daemon.queue.save(); // before it is sent, because that may take until after a logout
@@ -410,17 +471,20 @@ impl Daemon<'_> {
             }
         }
         if self.stale {
-            let items = self.recent().await?;
+            let (items, count) = self.recent().await?;
             self.origins(&items).await;
-            self.news.send(News::Recent(self.queue.apply(items)));
+            let apart: HashSet<String> = items[count..].iter().map(|item| item.id.clone()).collect();
+            let items = self.queue.apply(items);
+            let count = items.iter().position(|item| apart.contains(&item.id)).unwrap_or(items.len());
+            self.news.send(News::Recent(items, count));
             self.stale = false;
             sent = true;
         }
         if sent { self.check_damage().await } else { Ok(()) }
     }
 
-    /// The latest items, and all pinned ones.
-    async fn recent(&self) -> zbus::Result<Vec<Item>> {
+    /// The latest items, and after this many of them all other pinned ones.
+    async fn recent(&self) -> zbus::Result<(Vec<Item>, usize)> {
         let mut items = Vec::new();
         while items.len() < MAX_ITEMS {
             let page = self.history.recent(items.len() as u32, (MAX_ITEMS - items.len()) as u32).await?;
@@ -430,16 +494,38 @@ impl Daemon<'_> {
             items.extend(page);
         }
         let known: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
-        let mut offset = 0;
+        let (count, mut offset) = (items.len(), 0);
         loop {
             let page = self.history.pinned(offset, MAX_ITEMS as u32).await?;
             if page.is_empty() {
-                return Ok(items);
+                return Ok((items, count));
             }
             offset += page.len() as u32;
             // They are older than the rest.
             items.extend(page.into_iter().filter(|item| !known.contains(&item.id)));
         }
+    }
+
+    async fn older(&mut self, id: String) {
+        self.flush().await; // or it would find what was removed before
+        let items = match self.history.older(&id, OLDER).await {
+            Ok(items) => items,
+            Err(error) => {
+                eprintln!("vstack-kde: older copies can't be loaded: {error}");
+                Vec::new()
+            }
+        };
+        self.origins(&items).await;
+        self.news.send(News::Older(id, self.queue.apply(items)));
+        let _ = self.check_damage().await;
+    }
+
+    async fn limits(&self, showing: Showing) {
+        let limits =
+            async { Ok::<_, zbus::Error>((self.history.limits().await?, self.history.usage().await?)) };
+        let limits =
+            limits.await.inspect_err(|error| eprintln!("vstack-kde: the limits are not known: {error}"));
+        self.news.send(News::Limits(showing, limits.ok()));
     }
 
     async fn search(&mut self, number: u64, query: &str) {

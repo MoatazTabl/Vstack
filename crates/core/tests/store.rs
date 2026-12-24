@@ -182,6 +182,24 @@ fn pinned_items_have_pages_of_their_own() {
 }
 
 #[test]
+fn older_items_follow_one_another_without_contents() {
+    let long = "x".repeat(20_000);
+    let mut store = store(&["a", "b", &long, "d", "e"]);
+    store.set_pinned("b", true).unwrap();
+    store.remove("d").unwrap();
+    let ids = |items: Vec<Item>| items.into_iter().map(|item| item.id).collect::<Vec<_>>();
+    let all = store.older("e", 9, usize::MAX).unwrap();
+    assert_eq!((all[0].text.len(), all[1].pinned), (10_000, true));
+    assert_eq!(all[1].formats, [(TEXT.to_string(), Vec::new())]);
+    assert_eq!(ids(all), [long.as_str(), "b", "a"]);
+    assert_eq!(ids(store.older("d", 1, usize::MAX).unwrap()), [long.as_str()], "from a removed one too");
+    assert_eq!(ids(store.older(&long, 9, 1).unwrap()), ["b"], "at least one");
+    assert!(store.older("a", 9, usize::MAX).unwrap().is_empty());
+    assert!(store.older("unknown", 9, usize::MAX).unwrap().is_empty());
+    assert_eq!(store.count().unwrap(), 4);
+}
+
+#[test]
 fn search_finds_parts_of_words_and_every_term() {
     let mut store =
         store(&["push git later", "JavaScript", "git push origin", "foo.bar(\"x\") AND 100%", "git pull"]);
