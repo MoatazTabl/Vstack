@@ -71,6 +71,8 @@ const POINTER_TIMEOUT: Duration = Duration::from_millis(100);
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Qt apps ignore shortcuts that arrive together with the focus.
 const FOCUS_DELAY: Duration = Duration::from_millis(50);
+/// The shortcut closes an open popup, but moves it if the pointer went further away than this.
+const MOVED: f64 = 24.0;
 const KEY_P: u32 = 25; // evdev: the physical key, whatever the layout
 
 struct App {
@@ -107,6 +109,10 @@ struct Popup {
     /// Invisible, one per screen. They find the pointer and catch clicks beside the popup.
     screens: Vec<Screen>,
     panel: Option<Panel>,
+    /// Where the pointer was when the panel was put beside it.
+    origin: Option<Place>,
+    /// Where it is now, unless it is on the panel.
+    pointer: Option<Place>,
     selected: usize,
     /// The first visible item.
     top: usize,
@@ -122,6 +128,9 @@ struct Popup {
     /// How often a held key repeated since we last looked.
     repeats: usize,
 }
+
+/// A screen, and a point on it.
+type Place = (usize, (f64, f64));
 
 struct Screen {
     layer: LayerSurface,
@@ -139,18 +148,27 @@ struct Panel {
     place: (i32, i32),
 }
 
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.viewport.destroy();
+        self.subsurface.destroy();
+        self.surface.destroy();
+    }
+}
+
 impl Drop for Popup {
     fn drop(&mut self) {
-        if let Some(panel) = &self.panel {
-            panel.viewport.destroy();
-            panel.subsurface.destroy();
-            panel.surface.destroy();
-        }
+        self.panel = None; // before the window it belongs to
         for screen in &self.screens {
             screen.viewport.destroy();
             screen.fractional.iter().for_each(WpFractionalScaleV1::destroy);
         }
     }
+}
+
+/// Whether the pointer left the place that the panel was put beside.
+fn is_away(origin: Option<Place>, (screen, (x, y)): Place) -> bool {
+    origin.is_none_or(|(old, (old_x, old_y))| old != screen || (x - old_x).hypot(y - old_y) > MOVED)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -267,7 +285,15 @@ impl App {
     }
 
     fn toggle(&mut self) {
-        if self.popup.take().is_some() {
+        if let Some(popup) = &mut self.popup {
+            match popup.pointer.filter(|&pointer| !popup.chosen && is_away(popup.origin, pointer)) {
+                Some((screen, pointer)) => {
+                    // What was typed and selected stays.
+                    (popup.panel, popup.hover, popup.pressed) = (None, None, None);
+                    self.show(screen, pointer);
+                }
+                None => self.popup = None,
+            }
             return;
         }
         self.search(String::new());
@@ -297,6 +323,8 @@ impl App {
             opened: Instant::now(),
             screens: screens.collect(),
             panel: None,
+            origin: None,
+            pointer: None,
             selected: 0,
             top: 0,
             held: HashSet::new(),
@@ -338,10 +366,12 @@ impl App {
         let size = (WIDTH, draw::height(self.list.len(), self.pause.left()));
         let place = position::place(pointer, size, popup.screens[screen].size, GAP);
         let viewport = self.viewporter.get_viewport(&surface, &self.qh, Quiet);
+        let first = popup.origin.is_none();
         popup.panel = Some(Panel { surface, subsurface, viewport, screen, place });
+        popup.origin = Some((screen, pointer));
         let opened = popup.opened;
         self.paint();
-        if std::env::var_os("VSTACK_DEBUG").is_some() {
+        if first && std::env::var_os("VSTACK_DEBUG").is_some() {
             eprintln!("vstack-kde: popup drawn after {:?}", opened.elapsed());
         }
     }
@@ -676,12 +706,15 @@ impl PointerHandler for App {
             }
             let Some(popup) = &self.popup else { return };
             let on_panel = popup.panel.as_ref().is_some_and(|panel| panel.surface == event.surface);
+            let screen = popup.screens.iter().position(|screen| *screen.layer.wl_surface() == event.surface);
             let target = if on_panel { self.target(event.position) } else { None };
+            if let (PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. }, Some(popup)) =
+                (&event.kind, &mut self.popup)
+            {
+                popup.pointer = screen.map(|screen| (screen, event.position));
+            }
             match event.kind {
                 PointerEventKind::Enter { .. } if !on_panel => {
-                    let screens = &popup.screens;
-                    let screen =
-                        screens.iter().position(|screen| *screen.layer.wl_surface() == event.surface);
                     if let Some(screen) = screen {
                         self.show(screen, event.position);
                     }
@@ -821,3 +854,16 @@ impl Dispatch2<WpFractionalScaleV1, App> for Scale {
 
 delegate_registry!(App);
 delegate_dispatch2!(App);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_popup_follows_a_pointer_that_went_away() {
+        let origin = Some((0, (100.0, 100.0)));
+        assert!(!is_away(origin, (0, (110.0, 90.0))), "a shaky hand");
+        assert!(is_away(origin, (0, (100.0, 130.0))));
+        assert!(is_away(origin, (1, (100.0, 100.0))), "another screen");
+    }
+}

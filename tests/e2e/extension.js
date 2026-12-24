@@ -97,7 +97,7 @@ export default class E2E extends Extension {
             popup.refresh();
         };
         const {panel} = popup;
-        const hotkey = () => this._press(LEFTMETA, LEFTSHIFT, V);
+        const hotkey = () => this._press(LEFTMETA, V);
         const open = async () => {
             await hotkey();
             check(popup.isOpen, 'hotkey opens');
@@ -200,6 +200,26 @@ export default class E2E extends Extension {
         await open();
         await this._click();
         check(!popup.isOpen, 'click outside closes');
+
+        await open();
+        await this._press(DOWN);
+        await this._move(monitor.x + 1500, monitor.y + 200);
+        await hotkey();
+        check(popup.isOpen && panel.x === monitor.x + 1512 && panel.y === monitor.y + 200,
+        `the hotkey moves the popup to the pointer: ${panel.x},${panel.y}`);
+        check(popup._selected === 1, 'and keeps what was selected');
+        await this._move(panel.x + 100, panel.y + 150);
+        await hotkey();
+        check(!popup.isOpen, 'the hotkey closes it with the pointer on it');
+        await this._move(monitor.x + 700, monitor.y + 300);
+
+        const shell = new Gio.Settings({schema_id: 'org.gnome.shell.keybindings'});
+        const tray = () => shell.get_strv('toggle-message-tray').join();
+        check(tray() === '<Super>m', `the message list only keeps Super+M: ${tray()}`);
+        vstack._giveShortcutsBack();
+        check(tray() === '<Super>v,<Super>m', `it gets Super+V back when Vstack is turned off: ${tray()}`);
+        vstack._takeShortcuts();
+        check(tray() === '<Super>m', 'and Vstack takes it again');
 
         await open();
         await this._press(UP);
@@ -367,7 +387,7 @@ export default class E2E extends Extension {
         const pending = new TextDecoder().decode(GLib.file_get_contents(`${GLib.get_user_state_dir()}/vstack/pending.json`)[1]);
         check(pending.includes(removed.id) && !pending.includes('private'), `the removal is on disk, the copy is not: ${pending}`);
         check(mode(`${GLib.get_user_state_dir()}/vstack/pending.json`) === '600', 'only the user can read it');
-        await this._press(LEFTMETA, LEFTSHIFT, V);  // open() knows the popup from before the lock
+        await this._press(LEFTMETA, V);  // open() knows the popup from before the lock
         await type(A);
         check(vstack._popup.isOpen && vstack._popup._items.length === 1, `search still finds recent items, got ${vstack._popup._items.length}`);
         await this._press(ESC);

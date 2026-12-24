@@ -24,11 +24,19 @@ const RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
 /// When to tell that it is down. A restart takes less.
 const TELL: Duration = Duration::from_secs(4);
-/// Meta+Shift+V, the way Qt writes it. With an Arabic layout the same keys give Meta+{.
-const SHORTCUTS: [i32; 2] = [0x1000_0000 | 0x0200_0000 | 'V' as i32, 0x1000_0000 | '{' as i32];
+const META: i32 = 0x1000_0000;
+/// Meta+V, the way Qt writes it. With an Arabic layout the same key gives Meta+ر.
+const SHORTCUTS: [i32; 2] = [META | 'V' as i32, META | 'ر' as i32];
+/// What the first versions used: Meta+Shift+V, and the same keys in Arabic.
+const OLD_SHORTCUTS: [i32; 2] = [META | 0x0200_0000 | 'V' as i32, META | '{' as i32];
+/// Opens KDE's own clipboard history, with Meta+V unless the user changed it.
+const KLIPPER: [&str; 4] =
+    ["plasmashell", "show-on-mouse-pos", "plasmashell", "Show Clipboard Items at Mouse Position"];
 const ACTION: [&str; 4] = ["vstack", "open", "Vstack", "Open clipboard history"];
 const IS_DEFAULT: u32 = 8;
 const SET_PRESENT: u32 = 2;
+/// Use these keys, not the ones that were saved.
+const NO_AUTOLOADING: u32 = 4;
 
 /// Handled in order, so a search never finds what was removed before.
 pub enum Request {
@@ -81,6 +89,11 @@ type Keys = Vec<(Vec<i32>,)>;
 trait Shortcuts {
     #[zbus(name = "doRegister")]
     fn register(&self, action: &[&str]) -> zbus::Result<()>;
+    #[zbus(name = "shortcutKeys")]
+    fn keys(&self, action: &[&str]) -> zbus::Result<Keys>;
+    /// Also tells the program that the action belongs to.
+    #[zbus(name = "setForeignShortcutKeys")]
+    fn set_foreign_keys(&self, action: &[&str], keys: &Keys) -> zbus::Result<()>;
     #[zbus(name = "setShortcutKeys")]
     fn set_keys(&self, action: &[&str], keys: &Keys, flags: u32) -> zbus::Result<Keys>;
 }
@@ -146,14 +159,17 @@ async fn watch_klipper(news: Sender<News>) -> zbus::Result<()> {
 async fn watch_shortcut(news: Sender<News>) -> zbus::Result<()> {
     let bus = Connection::session().await?;
     let shortcuts = ShortcutsProxy::new(&bus).await?;
-    let keys = SHORTCUTS.map(|key| (vec![key, 0, 0, 0],)).to_vec();
+    let keys = SHORTCUTS.map(sequence).to_vec();
     shortcuts.register(&ACTION).await?;
     let mut presses = ComponentProxy::new(&bus).await?.receive_pressed().await?;
     shortcuts.set_keys(&ACTION, &keys, IS_DEFAULT).await?;
+    if let Err(error) = take_shortcut(&shortcuts, &keys).await {
+        eprintln!("vstack-kde: Meta+V could not be taken over: {error}");
+    }
     // KDE answers with the keys that count: the user may have picked others in System Settings.
     let active = shortcuts.set_keys(&ACTION, &keys, SET_PRESENT).await?;
-    if active.iter().all(|(keys,)| keys.iter().all(|&key| key == 0)) {
-        eprintln!("vstack-kde: Meta+Shift+V is taken. Pick another shortcut in System Settings.");
+    if used(&active).is_empty() {
+        eprintln!("vstack-kde: there is no shortcut. Pick one in System Settings.");
     }
     while let Some(press) = presses.next().await {
         if press.args().is_ok_and(|args| args.action == ACTION[1]) && news.send(News::Open).is_err() {
@@ -161,6 +177,38 @@ async fn watch_shortcut(news: Sender<News>) -> zbus::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Meta+V belongs to KDE's own clipboard history at first. Take it over, but only once: whoever changes
+/// it back in System Settings, or picked another shortcut for Vstack before, keeps that.
+async fn take_shortcut(shortcuts: &ShortcutsProxy<'_>, keys: &Keys) -> zbus::Result<()> {
+    let Some(done) = state::file("shortcut-taken").filter(|file| !file.exists()) else { return Ok(()) };
+    let current = used(&shortcuts.keys(&ACTION).await?);
+    if current.iter().all(|key| OLD_SHORTCUTS.contains(key)) {
+        let klipper = used(&shortcuts.keys(&KLIPPER).await?);
+        let others: Vec<i32> = klipper.iter().copied().filter(|key| !SHORTCUTS.contains(key)).collect();
+        if others != klipper {
+            shortcuts.set_foreign_keys(&KLIPPER, &others.iter().map(|&key| sequence(key)).collect()).await?;
+            notify(
+                "Meta+V now opens Vstack instead of KDE's own clipboard history. You can change that in System Settings.",
+            );
+        }
+        shortcuts.set_keys(&ACTION, keys, SET_PRESENT | NO_AUTOLOADING).await?;
+    }
+    if let Err(error) = state::write(&done, "1") {
+        eprintln!("vstack-kde: the state can't be saved: {error}");
+    }
+    Ok(())
+}
+
+/// Up to four keys, one after another. We only use one.
+fn sequence(key: i32) -> (Vec<i32>,) {
+    (vec![key, 0, 0, 0],)
+}
+
+/// The first key of each shortcut that is set.
+fn used(keys: &Keys) -> Vec<i32> {
+    keys.iter().filter_map(|(keys,)| keys.first().copied()).filter(|&key| key != 0).collect()
 }
 
 async fn sync(

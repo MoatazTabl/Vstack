@@ -1,5 +1,5 @@
 post_install() {
-    echo 'Log out and back in. Then press Meta+Shift+V.'
+    echo 'Log out and back in. Then press Meta+V.'
 }
 
 post_upgrade() {
