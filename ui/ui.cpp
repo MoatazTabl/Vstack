@@ -13,7 +13,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeDatabase>
+#include <QLocale>
 #include <QPainterPath>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
 #include <QQuickItem>
@@ -22,6 +24,7 @@
 #include <QResource>
 #include <QPainter>
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 
 extern "C" {
@@ -32,34 +35,143 @@ void vstack_wake();
 int vstack_picture(const char *id);
 }
 
-/// The clips of the list. Only what changed is touched, so the rest can move to its new place.
+/// The clips of the list. There may be thousands, so the views only get those around the visible ones.
+/// Only what changed is touched, so the rest can move to its new place.
 class Rows : public QAbstractListModel {
     Q_OBJECT
+    /// Of all clips.
     Q_PROPERTY(int count READ count NOTIFY changed)
+    /// With the headings of the days.
+    Q_PROPERTY(int height MEMBER m_height NOTIFY changed)
     /// Grows with every change.
     Q_PROPERTY(int revision MEMBER m_revision NOTIFY changed)
 
 public:
-    int count() const { return m_rows.size(); }
-    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : count(); }
+    int count() const { return m_all.size(); }
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : m_rows.size(); }
     QVariant data(const QModelIndex &index, int) const override { return m_rows.value(index.row()); }
     QHash<int, QByteArray> roleNames() const override { return {{Qt::UserRole, "copy"}}; }
-    Q_INVOKABLE QVariantMap get(int index) const { return m_rows.value(index); }
-    Q_INVOKABLE int indexOf(const QString &id) const {
+    Q_INVOKABLE QVariantMap get(int index) const { return m_all.value(index); }
+    Q_INVOKABLE int indexOf(const QString &id) const { return find(m_all, id); }
+
+    /// The height of a clip with the gap below it, and of a heading.
+    Q_INVOKABLE void setSizes(int pitch, int heading) {
+        m_pitch = pitch;
+        m_heading = heading;
+    }
+    Q_INVOKABLE int top(int index) const { return m_tops.value(index); }
+    /// The first clip that starts at this height or below, or `count` if there is none.
+    Q_INVOKABLE int firstFrom(int y) const { return std::lower_bound(m_tops.begin(), m_tops.end(), y) - m_tops.begin(); }
+    /// The clip at this height, or -1 for a heading or below the last one.
+    Q_INVOKABLE int at(int y) const {
+        const int index = firstFrom(y + 1) - 1;
+        return index >= 0 && y < m_tops[index] + m_pitch ? index : -1;
+    }
+    /// The first clip of the next day in the list, or of this one, or of the day before if it is that already.
+    Q_INVOKABLE int otherDay(int index, bool next) const {
+        const int step = next ? 1 : -1;
+        for (index += step; index > 0 && index < count() - 1; index += step)
+            if (!dayAt(index).isEmpty())
+                break;
+        return qBound(0, index, qMax(0, count() - 1));
+    }
+    /// The headings, for tests.
+    QStringList days() const {
+        QStringList days;
         for (int i = 0; i < count(); ++i)
-            if (idOf(m_rows[i]) == id)
+            if (!dayAt(i).isEmpty())
+                days << dayAt(i);
+        return days;
+    }
+
+    /// The visible clips start here.
+    Q_INVOKABLE void look(int y) {
+        const int first = firstFrom(y);
+        if (first < m_from + Near && m_from > 0 || first > m_from + Window - 2 * Near)
+            update(qMax(0, first - Window / 2));
+    }
+
+    /// The new clips come after as many as `before`, and `after` of them stay at the end.
+    void update(const QVariantList &list, int before, int after, bool withDays) {
+        const QList<QVariantMap> rest = m_all.last(after);
+        m_all.resize(before);
+        for (const QVariant &row : list)
+            m_all << row.toMap();
+        m_all << rest;
+        const QDate today = QDate::currentDate();
+        const bool again = withDays != m_withDays || today != m_today;
+        m_withDays = withDays;
+        m_today = today;
+        place(again ? 0 : before);
+        update(qBound(0, m_from, qMax(0, count() - Window)));
+        ++m_revision;
+        emit changed();
+    }
+
+signals:
+    void changed();
+
+private:
+    static constexpr int Window = 160, Near = 30;
+
+    static QString idOf(const QVariantMap &row) { return row.value(QStringLiteral("id")).toString(); }
+    static int find(const QList<QVariantMap> &rows, const QString &id) {
+        for (int i = 0; i < rows.size(); ++i)
+            if (idOf(rows[i]) == id)
                 return i;
         return -1;
     }
+    QString dayAt(int index) const { return m_all[index].value(QStringLiteral("day")).toString(); }
 
-    void update(const QVariantList &list) {
-        QList<QVariantMap> rows;
-        QSet<QString> ids;
-        for (const QVariant &row : list) {
-            rows << row.toMap();
-            ids << idOf(rows.last());
+    /// Nothing for today, and if the time isn't known.
+    static QString dayOf(qint64 seconds, QDate today) {
+        const QDate date = QDateTime::fromSecsSinceEpoch(seconds).date();
+        const qint64 ago = date.daysTo(today);
+        if (seconds <= 0 || ago <= 0)
+            return {};
+        if (ago == 1)
+            return QStringLiteral("Yesterday");
+        const char *format = ago < 7 ? "dddd" : date.year() == today.year() ? "dddd, d MMMM" : "d MMMM yyyy";
+        return QLocale::c().toString(date, QLatin1String(format));
+    }
+
+    /// Tell each clip from this one on where it is, and which day starts there.
+    void place(int from) {
+        QString last;
+        for (int i = from - 1; i >= 0 && last.isEmpty(); --i)
+            last = dayAt(i);
+        m_tops.resize(from);
+        int y = from ? m_tops.last() + m_pitch : 0;
+        for (int i = from; i < count(); ++i) {
+            const qint64 used = std::as_const(m_all)[i].value(QStringLiteral("used")).toLongLong();
+            QString day = m_withDays ? dayOf(used, m_today) : QString();
+            if (day == last)
+                day.clear();
+            else if (!day.isEmpty())
+                last = day;
+            if (!day.isEmpty())
+                y += m_heading;
+            set(i, QStringLiteral("day"), day);
+            set(i, QStringLiteral("index"), i);
+            set(i, QStringLiteral("top"), y);
+            m_tops << y;
+            y += m_pitch;
         }
-        for (int last = count() - 1; last >= 0; --last) {
+        m_height = y;
+    }
+    void set(int index, const QString &name, const QVariant &value) {
+        if (std::as_const(m_all)[index].value(name) != value)
+            m_all[index].insert(name, value);
+    }
+
+    /// Give the views the clips from this one on.
+    void update(int from) {
+        m_from = from;
+        const QList<QVariantMap> rows = m_all.mid(from, Window);
+        QSet<QString> ids;
+        for (const QVariantMap &row : rows)
+            ids << idOf(row);
+        for (int last = m_rows.size() - 1; last >= 0; --last) {
             int first = last;
             while (first >= 0 && !ids.contains(idOf(m_rows[first])))
                 --first;
@@ -71,7 +183,7 @@ public:
             }
         }
         for (int i = 0; i < rows.size(); ++i) {
-            const int old = i < count() && idOf(m_rows[i]) == idOf(rows[i]) ? i : indexOf(idOf(rows[i]));
+            const int old = i < m_rows.size() && idOf(m_rows[i]) == idOf(rows[i]) ? i : find(m_rows, idOf(rows[i]));
             if (old < 0) {
                 beginInsertRows({}, i, i);
                 m_rows.insert(i, rows[i]);
@@ -88,17 +200,14 @@ public:
                 emit dataChanged(index(i), index(i));
             }
         }
-        ++m_revision;
-        emit changed();
     }
 
-signals:
-    void changed();
-
-private:
-    static QString idOf(const QVariantMap &row) { return row.value(QStringLiteral("id")).toString(); }
-    QList<QVariantMap> m_rows;
-    int m_revision = 0;
+    /// All of them, and those that the views have: from `m_from` on.
+    QList<QVariantMap> m_all, m_rows;
+    QList<int> m_tops;
+    QDate m_today;
+    bool m_withDays = false;
+    int m_from = 0, m_height = 0, m_pitch = 0, m_heading = 0, m_revision = 0;
 };
 
 /// Notices the mouse on the screens where the popup isn't.
@@ -133,6 +242,8 @@ class Ui : public QObject {
     Q_OBJECT
     Q_PROPERTY(Rows *rows READ rows CONSTANT)
     Q_PROPERTY(bool blurs READ blurs NOTIFY blursChanged)
+    /// What the settings window shows.
+    Q_PROPERTY(QVariantMap settings MEMBER m_shownSettings NOTIFY settingsChanged)
 
 public:
     explicit Ui(QQuickView *view) : m_view(view) {
@@ -305,6 +416,33 @@ public:
             qInfo("vstack-kde: pill hidden");
     }
 
+    /// Open the settings if there is a token, which lets them come to the front. Otherwise only update them.
+    Q_INVOKABLE void showSettings(const QVariantMap &settings) {
+        m_shownSettings = settings;
+        emit settingsChanged();
+        const QVariant token = settings.value(QStringLiteral("token"));
+        if (token.typeId() != QMetaType::QString)
+            return;
+        if (!m_settings) {
+            m_settings = new QQuickView(m_view->engine(), nullptr);
+            m_settings->setTitle(QStringLiteral("Vstack settings"));
+            m_settings->setSource(QUrl(QStringLiteral("qrc:/Settings.qml")));
+            m_settings->setMinimumSize(m_settings->size());
+            m_settings->setMaximumSize(m_settings->size());
+            connect(m_settings, &QQuickWindow::closing, m_settings, &QObject::deleteLater);
+        }
+        if (!token.toString().isEmpty())
+            qputenv("XDG_ACTIVATION_TOKEN", token.toString().toUtf8());
+        m_settings->show();
+        m_settings->requestActivate();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack-kde: settings shown");
+    }
+    Q_INVOKABLE void closeSettings() {
+        if (m_settings)
+            m_settings->close();
+    }
+
     /// Whether no key is down. Keys that are would reach the app that is pasted into.
     Q_INVOKABLE bool keysUp() const {
         return m_held.isEmpty() && QGuiApplication::queryKeyboardModifiers() == Qt::NoModifier;
@@ -313,10 +451,24 @@ public:
     /// How often a held key repeated since the last time.
     Q_INVOKABLE int takeRepeats() { return std::exchange(m_repeats, 0); }
 
+    /// Emits `token` once, even if KDE doesn't answer.
+    Q_INVOKABLE void askForToken() {
+        const int number = ++m_tokens;
+        const auto answer = [this, number](const QString &token) {
+            if (number == m_tokens) {
+                ++m_tokens;
+                emit this->token(token);
+            }
+        };
+        askToken(m_view, answer);
+        QTimer::singleShot(300, this, [answer] { answer({}); });
+    }
+
     /// The next picture is the first one with the popup. Tells when, for tests.
     Q_INVOKABLE void placed() {
         if (!qEnvironmentVariableIsSet("VSTACK_DEBUG"))
             return;
+        qInfo("vstack-kde: days: %s", qPrintable(m_rows.days().join(u'|')));
         connect(m_view, &QQuickWindow::beforeSynchronizing, this, [] {
             qInfo("vstack-kde: popup placed at %lld", QDateTime::currentMSecsSinceEpoch());
         }, Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
@@ -328,7 +480,8 @@ public:
     void deliver(const QVariantMap &message) {
         if (const auto rows = message.constFind(QStringLiteral("rows")); rows != message.constEnd()) {
             emit rowsComing();
-            m_rows.update(rows->toList());
+            m_rows.update(rows->toList(), message.value(QStringLiteral("before")).toInt(),
+                          message.value(QStringLiteral("after")).toInt(), message.value(QStringLiteral("days")).toBool());
         }
         emit received(message);
     }
@@ -349,10 +502,13 @@ public:
 signals:
     void warm();
     void blursChanged();
+    void settingsChanged();
     /// The list is about to change.
     void rowsComing();
     void received(const QVariantMap &message);
     void interrupted();
+    /// What another program needs to come to the front. Empty if there is none.
+    void token(const QString &token);
     /// The user clicked on another screen.
     void dismissed();
     /// The user clicked on what the next paste gives.
@@ -377,12 +533,14 @@ private:
     }
 
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
+    QPointer<QQuickView> m_settings;
+    QVariantMap m_shownSettings;
     Rows m_rows;
     QList<OtherScreen *> m_others;
     QRegion m_region;
     QSet<quint32> m_held;
     QElapsedTimer m_clock;
-    int m_repeats = 0;
+    int m_repeats = 0, m_tokens = 0;
     bool m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
 };
 

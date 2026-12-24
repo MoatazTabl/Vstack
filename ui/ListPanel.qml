@@ -17,7 +17,8 @@ Glass {
     // Whether changes are visible, so they should move.
     required property bool live
     property int selected: 0
-    property int first: 0
+    // How far the clips are scrolled.
+    property real offset: 0
     property bool acting: false
     // A key is held. The list jumps then: an animation that starts again each time falls behind.
     property bool held: false
@@ -26,7 +27,7 @@ Glass {
     readonly property alias query: input.text
     readonly property int count: Ui.rows.count
     readonly property var current: Ui.rows.revision >= 0 && selected < count ? Ui.rows.get(selected) : null
-    readonly property int fullHeight: acting ? 102 + 38 * actions.names.length : info.empty ? (undoable ? 370 : 340) : Theme.clipsY + Math.max(1, Math.min(count, Theme.visibleClips)) * Theme.pitch + Theme.footerHeight
+    readonly property int fullHeight: acting ? 102 + 38 * actions.names.length : info.empty ? (undoable ? 370 : 340) : Theme.clipsY + Math.max(Theme.pitch, Math.min(Ui.rows.height, Theme.clipsHeight)) + Theme.footerHeight
     readonly property var tabs: ["All", "Text", "Code", "Links", "Images", "Files", "Pinned"]
     readonly property var tabColors: ["#ffffff", "#ffffff", Theme.code, Theme.link, Theme.image, Theme.file, "#ffffff"]
     readonly property var tabWidths: [32, 38, 42, 44, 56, 44, 56]
@@ -67,6 +68,9 @@ Glass {
 
     height: fullHeight
     width: Theme.panelWidth
+
+    Component.onCompleted: Ui.rows.setSizes(Theme.pitch, Theme.dayHeight)
+    onOffsetChanged: Ui.rows.look(offset)
 
     Behavior on height {
         enabled: panel.live
@@ -250,7 +254,7 @@ Glass {
         Item {
             id: clips
 
-            property real scroll: panel.first * Theme.pitch
+            property real scroll: panel.offset
 
             clip: true
             height: Math.max(0, panel.height - Theme.clipsY - Theme.footerHeight)
@@ -279,7 +283,7 @@ Glass {
                 // Never outside the list, not even on a long way.
                 y: Math.max(0, Math.min(place - clips.scroll, clips.height - height))
 
-                property real place: panel.selected * Theme.pitch
+                property real place: Ui.rows.revision >= 0 ? Ui.rows.top(panel.selected) : 0
 
                 Behavior on color {
                     enabled: panel.live && highlight.visible && !panel.held
@@ -304,13 +308,13 @@ Glass {
                     id: row
 
                     required property var copy
-                    required property int index
-                    property real place: index * Theme.pitch
+                    readonly property int index: copy.index
+                    property real place: copy.top
                     // How far it still is from its place while the clips fan out.
                     property real behind: 0
 
                     // There may be hundreds, so only those in view exist.
-                    active: y > -Theme.pitch && y < Theme.visibleClips * Theme.pitch
+                    active: y > -Theme.pitch && y < Theme.clipsHeight
                     y: place - behind - clips.scroll
 
                     sourceComponent: Clip {
@@ -318,6 +322,18 @@ Glass {
                         chosen: row.index === panel.selected
                         copy: row.copy
                         previewed: chosen && panel.previewed
+                    }
+
+                    // The day, above its first clip.
+                    Label {
+                        color: Theme.second
+                        height: Theme.dayHeight - 4
+                        size: 11
+                        text: row.copy.day
+                        visible: text && row.y > -Theme.pitch && row.y < Theme.clipsHeight + Theme.dayHeight
+                        weight: 600
+                        x: 8
+                        y: -Theme.dayHeight
                     }
 
                     Behavior on place {
@@ -372,8 +388,8 @@ Glass {
                 id: mouse
 
                 function spot(y: real): int {
-                    const index = Math.floor(y / Theme.pitch);
-                    return y % Theme.pitch < Theme.clipHeight && index + panel.first < panel.count ? panel.first + index : -1;
+                    const index = Ui.rows.at(panel.offset + y);
+                    return panel.offset + y < Ui.rows.top(index) + Theme.clipHeight ? index : -1;
                 }
                 function part(x: real): string {
                     return x < 40 ? "order" : x < 250 ? "clip" : x < 282 ? "preview" : "actions";

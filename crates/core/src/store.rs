@@ -21,6 +21,9 @@ const ALWAYS_KEPT_LARGE: u32 = 20;
 const STEP_ITEMS: u32 = 20;
 const STEP_BYTES: usize = 200_000;
 
+/// Of each text in `older`.
+const GLANCE_CHARS: usize = 10_000;
+
 /// What became of an item that was added.
 #[derive(Debug, PartialEq)]
 pub struct Added {
@@ -373,8 +376,7 @@ impl Store {
             return Ok(items);
         }
         if items.is_empty() {
-            let count: u32 = self.db.query_row("SELECT count(*) FROM kept", [], |row| row.get(0))?;
-            let over = count.saturating_sub(limits.items);
+            let over = self.count()?.saturating_sub(limits.items);
             let too_large = self.used_bytes()? > limits.bytes;
             let step = if too_large { STEP_ITEMS } else { over.min(STEP_ITEMS) };
             let older = "seq <= (SELECT seq FROM kept ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
@@ -425,6 +427,10 @@ impl Store {
         Ok(items)
     }
 
+    pub fn count(&self) -> Result<u32> {
+        self.db.query_row("SELECT count(*) FROM kept", [], |row| row.get(0))
+    }
+
     /// Without the space that removed items left behind in the file. New items use that first.
     pub fn used_bytes(&self) -> Result<i64> {
         self.db.query_row(
@@ -460,6 +466,37 @@ impl Store {
                 break;
             }
             items.push(self.item(row)?);
+        }
+        Ok(items)
+    }
+
+    /// The items after this one, newest first, for who only wants to look: of the formats only the types,
+    /// and only the start of a long text. Stops early like `recent`. Nothing if there is no such item.
+    pub fn older(&self, id: &str, limit: u32, max_bytes: usize) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT n, id, text, pinned FROM kept WHERE seq < (SELECT seq FROM items WHERE id = ?)
+             ORDER BY seq DESC LIMIT ?",
+        )?;
+        let mut types =
+            self.db.prepare_cached("SELECT mime FROM formats WHERE item = ? ORDER BY position")?;
+        let mut rows = query.query(params![id, limit])?;
+        let (mut items, mut bytes) = (Vec::new(), 0);
+        while let Some(row) = rows.next()? {
+            let (n, mut text): (i64, String) = (row.get(0)?, row.get(2)?);
+            let mimes: Vec<String> = types.query_map([n], |row| row.get(0))?.collect::<Result<_>>()?;
+            // Of files, the text is where they are.
+            if !mimes.iter().any(|mime| mime == "text/uri-list")
+                && let Some((end, _)) = text.char_indices().nth(GLANCE_CHARS)
+            {
+                text.truncate(end);
+            }
+            bytes += text.len();
+            if bytes > max_bytes && !items.is_empty() {
+                break;
+            }
+            let formats = mimes.into_iter().map(|mime| (mime, Vec::new())).collect();
+            let large = large_formats(&self.db, n)?;
+            items.push(Item { id: row.get(1)?, text, pinned: row.get(3)?, formats, large });
         }
         Ok(items)
     }
