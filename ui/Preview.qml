@@ -75,15 +75,15 @@ Item {
         clip: true
         height: Theme.panelHeight + 40
         visible: !preview.done
-        width: 450
-        x: (preview.mirrored ? -450 : 0) - preview.windowX
+        width: Theme.previewGap + Theme.previewWidth + 24
+        x: (preview.mirrored ? -width : 0) - preview.windowX
         y: -20
 
         Item {
             id: drop
 
             // The body, and up to three smaller shapes.
-            readonly property var parts: preview.visible && !preview.done ? Honey.honey(preview.progress, Theme.clipsY + 43 + preview.row * Theme.pitch).split("M").slice(1) : []
+            readonly property var parts: preview.visible && !preview.done ? Honey.honey(preview.progress, 20 + Theme.clipsY + Theme.clipHeight / 2 + preview.row * Theme.pitch, Theme.previewWidth, Theme.panelHeight, Theme.radius).split("M").slice(1) : []
 
             anchors.fill: parent
             layer.enabled: cut.visible
@@ -93,7 +93,7 @@ Item {
                 preferredRendererType: Shape.CurveRenderer
 
                 transform: Scale {
-                    origin.x: 225
+                    origin.x: cut.width / 2
                     xScale: preview.mirrored ? -1 : 1
                 }
 
@@ -170,7 +170,7 @@ Item {
             MouseArea {
                 property point grip
 
-                height: 62
+                height: 52
                 width: parent.width
 
                 onPositionChanged: event => preview.dragged(event.x - grip.x, event.y - grip.y)
@@ -178,35 +178,35 @@ Item {
             }
             Rectangle {
                 color: preview.accent
-                height: 28
-                radius: 5
-                width: 10
-                x: 20
-                y: 17
+                height: 24
+                radius: 4
+                width: 8
+                x: 18
+                y: 14
             }
             Label {
                 height: 18
-                size: 15
+                size: 14
                 text: preview.shown?.title ?? ""
                 weight: 600
-                x: 42
-                y: 13.5
+                x: 36
+                y: 10
             }
             Label {
                 color: Theme.second
                 height: 15
-                size: 12
+                size: 11
                 text: preview.shown?.details ?? ""
-                width: 310
-                x: 42
-                y: 34
+                width: 270
+                x: 36
+                y: 28
             }
             Pill {
                 Accessible.name: "Close preview"
-                height: 44
-                width: 44
-                x: 362
-                y: 9
+                height: 36
+                width: 36
+                x: Theme.previewWidth - 46
+                y: 8
 
                 onClicked: preview.closeClicked()
 
@@ -223,11 +223,11 @@ Item {
                 readonly property string kind: preview.shown?.kind ?? ""
 
                 color: kind === "color" ? preview.accent : Theme.white(0.06)
-                height: 418
-                radius: 18
-                width: 392
-                x: 12
-                y: 62
+                height: Theme.panelHeight - 108
+                radius: 15
+                width: Theme.previewWidth - 20
+                x: 10
+                y: 52
 
                 Flickable {
                     id: prose
@@ -235,7 +235,7 @@ Item {
                     anchors.fill: parent
                     boundsBehavior: Flickable.StopAtBounds
                     clip: true
-                    contentHeight: words.height + 40
+                    contentHeight: words.height + 32
                     visible: box.kind === "text" || box.kind === "link"
 
                     Text {
@@ -245,15 +245,15 @@ Item {
 
                         color: Theme.main
                         font.family: Theme.sans
-                        font.pixelSize: rtl ? 18 : 16
-                        lineHeight: rtl ? 29.7 : 26.4
+                        font.pixelSize: rtl ? 16 : 14
+                        lineHeight: rtl ? 27 : 22
                         lineHeightMode: Text.FixedHeight
                         text: prose.visible ? preview.shown.text : ""
                         textFormat: Text.PlainText
-                        width: 352
+                        width: box.width - 32
                         wrapMode: Text.Wrap
-                        x: 20
-                        y: 20
+                        x: 16
+                        y: 16
                     }
                 }
                 ListView {
@@ -262,7 +262,7 @@ Item {
                     anchors.fill: parent
                     boundsBehavior: Flickable.StopAtBounds
                     clip: true
-                    contentWidth: Math.max(width, 56 + (preview.shown?.longest ?? 0) * 7.8)
+                    contentWidth: Math.max(width, 56 + (preview.shown?.longest ?? 0) * 7.2)
                     flickableDirection: Flickable.HorizontalAndVerticalFlick
                     model: box.kind === "code" ? preview.shown.lines : []
                     visible: box.kind === "code"
@@ -274,7 +274,7 @@ Item {
                         required property int index
                         required property string modelData
 
-                        height: 26
+                        height: 22
                         width: code.contentWidth
 
                         Rectangle {
@@ -285,9 +285,9 @@ Item {
                         Text {
                             color: Theme.main
                             font.family: Theme.mono
-                            font.pixelSize: 13
+                            font.pixelSize: 12
                             font.weight: 500
-                            height: 26
+                            height: 22
                             text: line.modelData
                             textFormat: Text.StyledText
                             verticalAlignment: Text.AlignVCenter
@@ -296,7 +296,7 @@ Item {
                         // The numbers stay in view, so the code goes under them.
                         Rectangle {
                             color: line.chosen ? "#4b4838" : "#20242a"
-                            height: 26
+                            height: 22
                             visible: code.contentX > 0
                             width: 34
                             x: code.contentX
@@ -304,9 +304,9 @@ Item {
                         Text {
                             color: line.chosen ? Theme.code : "#aab4c0"
                             font.family: Theme.mono
-                            font.pixelSize: 13
+                            font.pixelSize: 12
                             font.weight: 500
-                            height: 26
+                            height: 22
                             horizontalAlignment: Text.AlignRight
                             text: line.index + 1
                             verticalAlignment: Text.AlignVCenter
@@ -354,17 +354,17 @@ Item {
                         Accessible.name: "Paste " + modelData
                         Accessible.role: Accessible.Button
                         color: Qt.rgba(0.051, 0.118, 0.196, valueMouse.containsMouse ? 0.7 : 0.55)
-                        height: 46
-                        radius: 14
-                        width: 360
-                        x: 16
-                        y: 252 + 52 * index
+                        height: 40
+                        radius: 12
+                        width: box.width - 28
+                        x: 14
+                        y: box.height - 144 + 45 * index
 
                         Label {
                             anchors.fill: parent
                             anchors.leftMargin: 16
                             font.family: Theme.mono
-                            size: 14
+                            size: 13
                             text: value.modelData
                             weight: 500
                         }
@@ -391,26 +391,26 @@ Item {
             Pill {
                 back: preview.accent
                 backHover: ink === Theme.dark ? Theme.white(0.12) : Theme.fade(Theme.dark, 0.12)
-                height: 44
+                height: 38
                 ink: Theme.inkOn(preview.accent)
-                size: 14
+                size: 13
                 text: ["Paste", "Paste 1 line"][preview.lines.length] ?? `Paste ${preview.lines.length} lines`
                 weight: 600
-                width: preview.lines.length ? 268 : 392
-                x: 12
-                y: 492
+                width: preview.lines.length ? 236 : box.width
+                x: 10
+                y: Theme.panelHeight - 48
 
                 onClicked: preview.pasteClicked()
             }
             Pill {
                 back: Theme.quiet
-                height: 44
-                size: 14
+                height: 38
+                size: 13
                 text: "Clear lines"
                 visible: preview.lines.length > 0
-                width: 116
-                x: 288
-                y: 492
+                width: 98
+                x: 252
+                y: Theme.panelHeight - 48
 
                 onClicked: preview.lines = []
             }

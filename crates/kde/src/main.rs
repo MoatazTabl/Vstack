@@ -1,6 +1,7 @@
 //! Vstack for KDE Plasma on Wayland: watches the clipboard, and shows the history beside the pointer
 //! when the shortcut is pressed. The interface is in `ui/`.
 
+mod apps;
 mod bus;
 mod clipboard;
 mod desktop;
@@ -9,6 +10,7 @@ mod kind;
 mod list;
 mod paste;
 mod pause;
+mod pointer;
 mod queue;
 mod state;
 mod ui;
@@ -17,6 +19,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
+use apps::Icons;
 use bus::{News, Request};
 use desktop::Order;
 use kind::{Kind, Tab, color_values};
@@ -49,10 +52,13 @@ pub struct App {
     inbox: mpsc::Receiver<News>,
     requests: mpsc::Sender<Request>,
     orders: channel::Sender<Order>,
+    /// Asks where the mouse is.
+    pointer: mpsc::Sender<()>,
     /// The number of the latest search.
     searches: Arc<AtomicU64>,
     pause: Arc<Mutex<Pause>>,
     list: List,
+    icons: Icons,
     /// The item in the preview, if the list only has its start.
     full: Option<Item>,
     /// The chosen item still has to be loaded, to be pasted like this.
@@ -136,6 +142,7 @@ fn main() -> ExitCode {
     };
     let (requests, requested) = mpsc::channel();
     let searches = Arc::new(AtomicU64::new(0));
+    let pointer = pointer::start(news.clone());
     bus::start(requested, searches.clone(), news);
     if lock(&pause).left() == Some(Left::UntilResumed) {
         bus::notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
@@ -144,9 +151,11 @@ fn main() -> ExitCode {
         inbox,
         requests,
         orders,
+        pointer,
         searches,
         pause,
         list: List::default(),
+        icons: Icons::default(),
         full: None,
         loading: None,
         messages: Vec::new(),
@@ -174,6 +183,11 @@ impl App {
                 self.change(Some(change));
                 let origin = self.list.copied_from(app);
                 self.change(origin);
+                let _ = self.pointer.send(());
+            }
+            News::Pointer(x, y) => {
+                self.messages.push(json!({"copied": [x, y], "calm": state::is_calm()}));
+                return false;
             }
             News::Recent(items) => {
                 self.list.load(items);
@@ -223,9 +237,11 @@ impl App {
     /// Tell the interface what is in the list. After a search it starts at the top again, otherwise the
     /// same item stays selected.
     fn show(&mut self, restart: bool) {
-        let rows = (0..self.list.len()).filter_map(|index| self.list.get(index)).map(|item| {
+        let items = || (0..self.list.len()).filter_map(|index| self.list.get(index));
+        self.icons.learn(items().map(|item| self.list.origin(&item.id).0));
+        let rows = items().map(|item| {
             let (app, used_at) = self.list.origin(&item.id);
-            face::face(item, self.list.kind(item), app, used_at)
+            face::face(item, self.list.kind(item), app, self.icons.get(app), used_at)
         });
         let message = json!({
             "rows": rows.collect::<Vec<_>>(),

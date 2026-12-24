@@ -105,11 +105,11 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 **Timeline**
 - Scroll back through the history by day, with a heading for each day.
-- Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind.
+- Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind. Done on KDE.
 - The KDE version already saves the app's name and the time of each copy. Copies from before that have no app.
 
 **Copy feedback**
-- A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused.
+- A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused. Done on KDE.
 - It never takes the focus or a click, and it stays away if animations are turned off in the system.
 - First step: check where it can appear. On Wayland an app only learns where the pointer is while its own window is under it.
 

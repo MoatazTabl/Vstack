@@ -14,8 +14,8 @@ const MAX_CHARS: usize = 20_000;
 /// Of a line of code.
 const MAX_LINE: usize = 500;
 
-/// In the list.
-pub fn face(item: &Item, kind: Kind, app: &str, used_at: i64) -> Value {
+/// In the list. `icon` is the one of the app.
+pub fn face(item: &Item, kind: Kind, app: &str, icon: &str, used_at: i64) -> Value {
     let title: String = if let Kind::Code(_) = kind {
         let line = item.text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
         line.trim().replace('\t', " ").chars().take(TITLE).collect()
@@ -28,6 +28,7 @@ pub fn face(item: &Item, kind: Kind, app: &str, used_at: i64) -> Value {
         "rtl": starts_right_to_left(&title),
         "title": title,
         "details": details(item.pinned, app, used_at),
+        "icon": icon,
         "kind": name(kind),
         "color": if let Kind::Color(color) = kind { color_values(color)[0].clone() } else { String::new() },
         "pinned": item.pinned,
@@ -163,10 +164,10 @@ mod tests {
 
     #[test]
     fn a_title_is_one_line() {
-        let title = |kind| face(&item("\n  x = 1\n y", false), kind, "", 0)["title"].clone();
+        let title = |kind| face(&item("\n  x = 1\n y", false), kind, "", "", 0)["title"].clone();
         assert_eq!(title(Kind::Text), "x = 1 y");
         assert_eq!(title(Kind::Code(Language::Other)), "x = 1");
-        assert_eq!(face(&item("- مرحبا", false), Kind::Text, "", 0)["rtl"], true);
+        assert_eq!(face(&item("- مرحبا", false), Kind::Text, "", "", 0)["rtl"], true);
     }
 
     #[test]

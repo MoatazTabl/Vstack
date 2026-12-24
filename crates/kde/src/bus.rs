@@ -64,6 +64,8 @@ pub enum News {
     Expired(Vec<String>),
     /// The shortcut was pressed.
     Open,
+    /// Where the mouse is on the whole desktop. See `pointer.rs`.
+    Pointer(f64, f64),
     /// KDE's own clipboard went away. When it is back, it puts its latest copy back.
     KlipperGone,
 }
