@@ -83,8 +83,12 @@ enum Paste {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "lowercase")]
 enum Call {
-    /// The popup was closed: no search, and the first tab.
-    Reset,
+    /// The popup is about to open.
+    Open,
+    /// The popup was closed: no search, and the first tab. `restore` if nothing else took the focus.
+    Reset {
+        restore: bool,
+    },
     Search {
         text: String,
     },
@@ -252,7 +256,11 @@ impl App {
             }
         };
         match call {
-            Call::Reset => {
+            Call::Open => drop(self.orders.send(Order::Remember)),
+            Call::Reset { restore } => {
+                if restore {
+                    let _ = self.orders.send(Order::Restore);
+                }
                 self.full = None;
                 self.loading = None;
                 self.list.show_tab(Tab::All);
@@ -414,6 +422,6 @@ mod tests {
         assert!(matches!(chosen, Call::Choose { how: Paste::Lines { lines }, .. } if lines == [1, 2]));
         let chosen = call(json!({"do": "choose", "id": "a", "how": "rich"}));
         assert!(matches!(chosen, Call::Choose { how: Paste::Rich, .. }));
-        assert!(matches!(call(json!({"do": "reset"})), Call::Reset));
+        assert!(matches!(call(json!({"do": "reset", "restore": true})), Call::Reset { restore: true }));
     }
 }

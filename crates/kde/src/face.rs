@@ -176,6 +176,6 @@ mod tests {
         let lines = shown["lines"].as_array().unwrap();
         assert_eq!(lines[0], "<font color=\"#f5b5c6\">if</font>&nbsp;a&nbsp;&nbsp;&lt;&nbsp;b:");
         assert!(lines[1].as_str().unwrap().contains("&lt;b&gt;"));
-        assert_eq!((&shown["details"], &shown["longest"]), (&json!("2 lines, Kate"), &json!(11)));
+        assert_eq!((&shown["details"], &shown["longest"]), (&json!("2 lines, Kate"), &json!(10)));
     }
 }

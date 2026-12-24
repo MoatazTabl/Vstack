@@ -26,10 +26,14 @@ const ACTIVE: u32 = 1;
 pub struct Paster {
     keyboard: Option<OrgKdeKwinFakeInput>,
     windows: HashMap<ObjectId, Window>,
+    /// The window that had the focus when the popup opened.
+    remembered: Option<OrgKdePlasmaWindow>,
 }
 
 #[derive(Default)]
 struct Window {
+    /// Missing until the first event.
+    window: Option<OrgKdePlasmaWindow>,
     app: String,
     active: bool,
 }
@@ -45,7 +49,7 @@ impl Paster {
         }
         // It keeps reporting windows by itself.
         let _: Result<OrgKdePlasmaWindowManagement, _> = globals.bind(qh, 13..=16, Windows);
-        Self { keyboard, windows: HashMap::new() }
+        Self { keyboard, windows: HashMap::new(), remembered: None }
     }
 
     /// The id of the app that has the focus.
@@ -61,6 +65,19 @@ impl Paster {
         let name =
             entry.as_deref().and_then(|entry| entry.lines().find_map(|line| line.strip_prefix("Name=")));
         name.unwrap_or(app).trim().to_string()
+    }
+
+    pub fn remember(&mut self) {
+        let active = self.windows.values().find(|window| window.active);
+        self.remembered = active.and_then(|window| window.window.clone());
+    }
+
+    /// Give the focus back. KDE only does that by itself if the popup was on the same screen.
+    pub fn restore(&mut self) {
+        let window = self.remembered.take().filter(|window| self.windows.contains_key(&window.id()));
+        if let Some(window) = window {
+            window.set_state(ACTIVE, ACTIVE);
+        }
     }
 
     pub fn paste(&self) {
@@ -121,7 +138,9 @@ impl Dispatch2<OrgKdePlasmaWindow, Desktop> for Details {
         match event {
             Event::AppIdChanged { app_id } => windows.entry(window.id()).or_default().app = app_id,
             Event::StateChanged { flags } => {
-                windows.entry(window.id()).or_default().active = flags & ACTIVE != 0;
+                let known = windows.entry(window.id()).or_default();
+                known.window = Some(window.clone());
+                known.active = flags & ACTIVE != 0;
             }
             Event::Unmapped => {
                 windows.remove(&window.id());

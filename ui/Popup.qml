@@ -56,6 +56,7 @@ Item {
             placed = chosen = offered = false;
             pointer = origin = null;
             panel.takeKeys();
+            tell("open");
             Ui.show();
             noMouse.restart();
         } else if (!chosen && placed && pointer && isAway()) {
@@ -69,7 +70,7 @@ Item {
                 y: pointer.y
             });
         } else {
-            close();
+            close(false);
         }
     }
     function isAway(): bool {
@@ -94,7 +95,8 @@ Item {
         panel.fanned();
         Ui.placed();
     }
-    function close(): void {
+    // `interrupted` if something else took the keyboard. Then it keeps that.
+    function close(interrupted: bool): void {
         if (!open)
             return;
         open = false;
@@ -107,7 +109,9 @@ Item {
         preview.reset();
         panel.acting = false;
         panel.clear();
-        tell("reset");
+        tell("reset", {
+            restore: !interrupted
+        });
         panel.selected = panel.first = 0;
     }
 
@@ -206,7 +210,7 @@ Item {
     }
     function finish(): void {
         if (open && chosen && offered && Ui.keysUp()) {
-            close();
+            close(false);
             tell("paste");
         }
     }
@@ -231,7 +235,10 @@ Item {
     // Messages from the Rust side
     Connections {
         function onDismissed(): void {
-            root.close();
+            root.close(false);
+        }
+        function onInterrupted(): void {
+            root.close(true);
         }
         function onWarm(): void {
             root.warming = 2;
@@ -285,7 +292,7 @@ Item {
                 root.finish();
             }
             if (message.close)
-                root.close();
+                root.close(false);
         }
         function onRowsComing(): void {
             root.keptIndex = panel.selected;
@@ -328,7 +335,7 @@ Item {
 
         // Really held, if it repeats. It would do that in the app too.
         onTriggered: if (Ui.takeRepeats() === 0)
-            root.close()
+            root.close(false)
     }
     Timer {
         interval: 1000
@@ -381,7 +388,7 @@ Item {
                 if (preview.open)
                     root.showPreview(false);
                 else
-                    root.close();
+                    root.close(false);
                 return true;
             case Qt.Key_Return:
             case Qt.Key_Enter:
@@ -505,7 +512,7 @@ Item {
         acceptedButtons: Qt.AllButtons
         anchors.fill: parent
 
-        onPressed: root.close()
+        onPressed: root.close(false)
     }
     Item {
         anchors.fill: parent
