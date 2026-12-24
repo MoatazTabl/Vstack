@@ -239,6 +239,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         channel::Event::Msg(News::Loaded(item)) => app.loaded(item),
+        channel::Event::Msg(News::Expired(ids)) => app.update(|list| {
+            list.expire(&ids);
+            None
+        }),
         channel::Event::Msg(News::Pinned(id)) => app.update(|list| {
             list.set_pinned(&id, true);
             None

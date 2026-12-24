@@ -82,6 +82,13 @@ export class History {
         this._onChange(null);
     }
 
+    /** The daemon removed these. One that is pinned by now is kept here, and can still be pasted. */
+    expire(ids) {
+        const gone = new Set(ids);
+        this.items = this.items.filter(item => item.pinned || !gone.has(item.id));
+        this._onChange(null);
+    }
+
     /** The daemon knew this item and it was pinned. */
     setPinned(item) {
         item.pinned = true;

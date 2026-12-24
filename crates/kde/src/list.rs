@@ -106,6 +106,15 @@ impl List {
         Some(Change::remove(id))
     }
 
+    /// The daemon removed these. One that is pinned by now is kept here, and can still be pasted.
+    pub fn expire(&mut self, ids: &[String]) {
+        let ids: HashSet<&String> = ids.iter().collect();
+        let stays = |item: &Item| item.pinned || !ids.contains(&item.id);
+        self.items.retain(stays);
+        self.found.retain(stays);
+        self.filter();
+    }
+
     pub fn toggle_pin(&mut self, index: usize) -> Option<Change> {
         let item = self.get(index)?;
         let (id, pinned) = (item.id.clone(), !item.pinned);
@@ -226,6 +235,15 @@ mod tests {
         assert!(list.get(1).unwrap().pinned);
         list.search(String::new());
         assert_eq!(shown(&list), "a b c");
+    }
+
+    #[test]
+    fn expired_items_leave_the_list() {
+        let mut list = List::default();
+        list.load(vec![item("a", "one"), item("b", "two"), item("c", "three")]);
+        list.toggle_pin(1);
+        list.expire(&["b".into(), "c".into(), "unknown".into()]);
+        assert_eq!(shown(&list), "a b");
     }
 
     #[test]

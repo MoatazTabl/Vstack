@@ -104,7 +104,8 @@ Search looks for each word you type, also inside longer words, in the full histo
 
 ## Known limits
 
-- The history has no size or age limit yet (milestone 4). The popup lists the latest 200 copies and every pinned one; search finds the rest.
+- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk with the search index. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. The limits can't be changed yet.
+- The popup lists the latest 200 copies and every pinned one; search finds the rest.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.

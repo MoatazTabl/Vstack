@@ -9,6 +9,22 @@ use crate::{Item, Result, is_damage};
 /// shortcut: only the start of a very long text is searchable, raise it if someone misses a match
 const SEARCHABLE_CHARS: usize = 100_000;
 
+/// The latest items only expire because of their age. What was just copied has to stay, even if the
+/// pinned items alone are over the other limits.
+const ALWAYS_KEPT: u32 = 200;
+/// Per step of `expire`: taking an item out of the search indexes is slow, and others are waiting.
+const STEP_ITEMS: u32 = 20;
+const STEP_BYTES: usize = 200_000;
+
+/// How much history to keep. Pinned items count, but are never removed.
+pub struct Limits {
+    pub items: u32,
+    /// Since the item was last copied or pasted.
+    pub seconds: i64,
+    /// Of the database, with its search indexes.
+    pub bytes: i64,
+}
+
 // `seq` is the order: the highest is the newest. `folded` is what both indexes contain.
 const SCHEMA: &str = "
 CREATE TABLE items (
@@ -135,12 +151,17 @@ impl Store {
 
     /// Remove everything that isn't pinned, and give the space back.
     pub fn clear(&mut self) -> Result<()> {
+        self.remove_most(i64::MAX)
+    }
+
+    /// Remove all unpinned items that were last used before a time. Fast if not much is left.
+    fn remove_most(&mut self, before: i64) -> Result<()> {
         self.vocabulary = None;
         // Taking items out of the indexes one by one is very slow: 2,000 short ones took 15 s.
         // Instead, the indexes are emptied and filled again with what is left.
         let tx = self.db.transaction()?;
         tx.execute_batch("DROP TRIGGER items_deleted")?;
-        if tx.execute("DELETE FROM items WHERE NOT pinned", [])? == 0 {
+        if tx.execute("DELETE FROM items WHERE NOT pinned AND used_at < ?", [before])? == 0 {
             return Ok(()); // rolls back
         }
         tx.execute_batch(
@@ -155,6 +176,74 @@ impl Store {
             Err(error) if is_damage(&error) => Err(error),
             _ => Ok(()),
         }
+    }
+
+    /// Remove some of the oldest unpinned items that are over a limit, and return their ids. Repeat
+    /// until nothing is left to remove.
+    pub fn expire(&mut self, limits: &Limits, now: i64) -> Result<Vec<String>> {
+        let before = now.saturating_sub(limits.seconds);
+        let mut items = self.oldest("used_at < ?1", before, STEP_ITEMS)?;
+        if !items.is_empty() && self.is_mostly_older(before)? {
+            // After a holiday, for example. One by one could take minutes.
+            items = {
+                let mut old = self.db.prepare("SELECT id FROM items WHERE NOT pinned AND used_at < ?")?;
+                old.query_map([before], |row| row.get(0))?.collect::<Result<_>>()?
+            };
+            self.remove_most(before)?;
+            return Ok(items);
+        }
+        if items.is_empty() {
+            let count: u32 = self.db.query_row("SELECT count(*) FROM items", [], |row| row.get(0))?;
+            let over = count.saturating_sub(limits.items);
+            let step = if self.used_bytes()? > limits.bytes { STEP_ITEMS } else { over.min(STEP_ITEMS) };
+            if step > 0 {
+                let older = "seq <= (SELECT seq FROM items ORDER BY seq DESC LIMIT 1 OFFSET ?1)";
+                items = self.oldest(older, ALWAYS_KEPT.into(), step)?;
+            }
+        }
+        if !items.is_empty() {
+            self.vocabulary = None;
+            let tx = self.db.transaction()?;
+            for id in &items {
+                tx.execute("DELETE FROM items WHERE id = ?", [id])?;
+            }
+            tx.commit()?;
+        }
+        Ok(items)
+    }
+
+    /// Whether removing the unpinned items from before a time leaves less than a tenth.
+    fn is_mostly_older(&self, before: i64) -> Result<bool> {
+        self.db.query_row(
+            "SELECT total(size) FILTER (WHERE NOT pinned AND used_at < ?) > 0.9 * total(size) FROM items",
+            [before],
+            |row| row.get(0),
+        )
+    }
+
+    /// Unpinned items, oldest first, but not much more than `STEP_BYTES`.
+    fn oldest(&self, which: &str, value: i64, limit: u32) -> Result<Vec<String>> {
+        let query = format!("SELECT id, size FROM items WHERE NOT pinned AND {which} ORDER BY seq LIMIT ?2");
+        let mut query = self.db.prepare_cached(&query)?;
+        let mut rows = query.query(params![value, limit])?;
+        let (mut items, mut bytes) = (Vec::new(), 0);
+        while bytes < STEP_BYTES
+            && let Some(row) = rows.next()?
+        {
+            items.push(row.get(0)?);
+            bytes += row.get::<_, i64>(1)? as usize;
+        }
+        Ok(items)
+    }
+
+    /// Without the space that removed items left behind in the file. New items use that first.
+    pub fn used_bytes(&self) -> Result<i64> {
+        self.db.query_row(
+            "SELECT (page_count - freelist_count) * page_size
+             FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+            [],
+            |row| row.get(0),
+        )
     }
 
     /// Newest first. Stops early once `max_bytes` is reached, but always returns at least one

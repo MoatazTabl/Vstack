@@ -27,11 +27,6 @@ Found by trying everyday cases after milestone 3.
 - Needed because Vstack can only skip passwords that the app marks.
 - First step: check how reliably the shell can tell which app a copy came from. The focused window may not be the source.
 
-**History limits**
-- In total: 10,000 copies, 30 days and 1 GB.
-- The 1 GB counts the real size on disk. With the search index, 100 KB texts took 5.6 times their own size in a small test.
-- The oldest unpinned copies are removed first. Pinned ones never expire.
-
 **One-time codes**
 - Short numeric codes are deleted after a few minutes. Optional and off by default, because it will sometimes guess wrong.
 - Pinned copies are never deleted this way.
