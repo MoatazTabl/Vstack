@@ -58,10 +58,10 @@ KDE's own clipboard history keeps working next to it, in the system tray, and ke
 
 ## Windows and macOS (early versions)
 
-Both show the same popup, list, search and settings as on KDE. GitHub builds them when you ask: under "Actions", choose "CI", then "Run workflow". When it is done, download `Vstack-windows` or `Vstack-mac` at the bottom of the page.
+Both show the same popup, list, search and settings as on KDE. Download them from the [latest release](https://github.com/MoatazTabl/Vstack/releases/latest).
 
 - **Windows 10 or 11:** unpack the folder, and start `Vstack.exe`. Then press Win+V. That key opened the clipboard history of Windows before; Vstack takes it over, and you can pick other keys in its settings.
-- **macOS 13 or newer:** move Vstack to your Applications, and open it. Then press Control+Command+V. macOS asks once whether Vstack may control the computer (Accessibility), which it needs to paste for you. Without it, the copy waits on the clipboard for Command+V.
+- **macOS 13 or newer:** open the `.dmg`, move Vstack to your Applications, and open it. Then press Control+Command+V. macOS asks once whether Vstack may control the computer (Accessibility), which it needs to paste for you. Without it, the copy waits on the clipboard for Command+V.
 - **The first warning:** both systems warn, because neither version is signed by a developer that they know. On Windows choose "More info", then "Run anyway". On macOS open System Settings, Privacy & Security, and choose "Open anyway".
 - **Start by itself:** choose "Open at login" in the menu of the icon, in the tray or the menu bar.
 - **Updates:** once a day Vstack asks GitHub for a new version, downloads it, and tells you when it is ready. It is installed when Vstack starts again, or at once with "Restart to update" in the menu of the icon. In the settings you can choose "Only tell me" or "Off". Vstack only takes versions that are signed with its own key. If a new one can't start on Windows, the old one comes back. macOS may ask for the Accessibility permission again after an update.
@@ -183,6 +183,13 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - Formatted pastes need Xwayland and a small helper process, started with the first formatted copy. Without it, Vstack pastes plain text.
 - VS Code's built-in terminal can't be told apart from its editor.
 - App-private formats are not saved, so spreadsheet formulas may paste as values. Copies with RTF only are skipped.
+
+## Release a version
+
+1. Set the new `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` has it too, and add a part for it at the top of `CHANGELOG.md`. That becomes the text of the release.
+2. Push that to `main`, and then its tag: `git tag v0.2.0 && git push origin v0.2.0`. Or press "Run workflow" under "Actions", "Release".
+
+GitHub then runs every check on every system. Only if all of them pass, it signs the files and publishes them, and every Vstack finds the new version. It needs the secrets `VSTACK_KEY` (the text of the secret key file) and `VSTACK_KEY_PASSWORD`. Everybody who can write to this repository can publish a version.
 
 ## Test
 

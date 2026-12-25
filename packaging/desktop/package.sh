@@ -24,6 +24,12 @@ Darwin)
     codesign --force --deep --sign - "$app"
     codesign --verify --deep "$app"
     ditto -c -k --keepParent "$app" "$out/Vstack-$version-macos.zip"
+    # The zip is for updates. This is easier for people.
+    mkdir "$out/disk"
+    ditto "$app" "$out/disk/Vstack.app"
+    ln -s /Applications "$out/disk/Applications"
+    hdiutil create -quiet -volname Vstack -srcfolder "$out/disk" -format UDZO "$out/Vstack-$version.dmg"
+    rm -r "$out/disk"
     ;;
 *)
     mkdir "$out/Vstack"

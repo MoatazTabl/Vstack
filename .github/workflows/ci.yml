@@ -8,6 +8,7 @@ on:
   # schedule:
   #   - cron: '17 4 * * 1' # Monday
   workflow_dispatch:
+  workflow_call: # by a release, with everything
 permissions:
   contents: read
 jobs:
@@ -15,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name)) && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +34,7 @@ jobs:
       - run: cargo build --locked --workspace --exclude vstack-kde --exclude vstack-app
   desktop:
     # The versions for Windows and macOS. What they make can be downloaded from the page of the run.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' # a Mac costs ten times as many minutes
+    if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name) # a Mac costs ten times as many minutes
     strategy:
       fail-fast: false
       matrix:
@@ -78,7 +79,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Vstack-${{ matrix.host }}
-          path: out/*.zip
+          path: |
+            out/*.zip
+            out/*.dmg
       - name: Try it on Windows
         if: runner.os == 'Windows'
         run: target/release/examples/try.exe out/Vstack/Vstack.exe
@@ -93,12 +96,14 @@ jobs:
           if-no-files-found: ignore
   arch:
     # Rolling release: this also shows whether today's packages still work.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name)
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
       - run: pacman -Syu --noconfirm --needed git rust
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version has the number of commits
       - run: pacman -Si gnome-shell mutter-devkit | grep -E '^(Name|Version)'
       - name: Build, test and install the package
         run: |
@@ -108,8 +113,12 @@ jobs:
           cd packaging/arch
           runuser -u build -- makepkg -si --noconfirm
           pacman -Qi vstack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vstack-gnome
+          path: packaging/arch/*.pkg.tar.zst
   arch-kde:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name)
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -117,6 +126,8 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm --needed git rust kwin kwindowsystem kwrite layer-shell-qt qt6-declarative qt6-svg ttf-dejavu wl-clipboard
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version has the number of commits
       - name: Build, test and install the package
         run: |
           useradd -m build
@@ -125,6 +136,10 @@ jobs:
           cd packaging/arch-kde
           runuser -u build -- makepkg -si --noconfirm
           pacman -Qi vstack-kde
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vstack-kde
+          path: packaging/arch-kde/*.pkg.tar.zst
       - name: Try it in KDE on Wayland
         run: |
           pacman -Q kwin

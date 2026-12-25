@@ -5,7 +5,8 @@
 //!
 //! The first asks for a password, and prints what belongs in `crates/update/release.pub`. The second signs
 //! `Vstack-<version>-windows.zip` and `-macos.zip`, those that are there, and writes `latest.json`.
-//! For tests, `VSTACK_NO_PASSWORD` makes and uses a key without one.
+//! It asks for the password too, unless `VSTACK_KEY_PASSWORD` has it. For tests, `VSTACK_NO_PASSWORD` makes and uses
+//! a key without one.
 
 use std::error::Error;
 use std::fs::{self, File, OpenOptions};
@@ -13,7 +14,7 @@ use std::io::{Cursor, Read, Seek, Write};
 use std::path::Path;
 
 use minisign::{KeyAlgorithm, KeyPair, SecretKey, SecretKeyBox};
-use vstack_update::{Program, Release, Version};
+use vstack_update::{Program, Release, Source, Version};
 
 fn sign(key: &SecretKey, data: impl Read + Seek, about: &str) -> Result<String, Box<dyn Error>> {
     Ok(minisign::sign(None, key, data, Some(about), Some("signature of a Vstack release"))?.into_string())
@@ -42,7 +43,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["sign", secret, version, folder] => {
             let _: Version = version.parse()?;
             let key = SecretKeyBox::from_string(&fs::read_to_string(secret)?)?;
-            let key = if is_open { key.into_unencrypted_secret_key() } else { key.into_secret_key(None) }?;
+            let password = std::env::var("VSTACK_KEY_PASSWORD").ok();
+            let key =
+                if is_open { key.into_unencrypted_secret_key() } else { key.into_secret_key(password) }?;
             let mut release = Release { version: version.into(), ..Release::default() };
             for system in ["windows", "macos", "linux"] {
                 let file = format!("Vstack-{version}-{system}.zip");
@@ -52,10 +55,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             let text = serde_json::to_string_pretty(&release)?;
             let about = format!("Vstack {version}");
-            fs::write(
-                Path::new(folder).join("latest.json.minisig"),
-                sign(&key, Cursor::new(&text), &about)?,
-            )?;
+            let signature = sign(&key, Cursor::new(&text), &about)?;
+            if !is_open {
+                // Or nobody could install it.
+                Release::read(text.as_bytes(), &signature, &Source::default().key)
+                    .map_err(|error| format!("this isn't the key that Vstack knows: {error}"))?;
+            }
+            fs::write(Path::new(folder).join("latest.json.minisig"), signature)?;
             fs::write(Path::new(folder).join("latest.json"), text)?;
             println!("Signed: {:?}", release.programs.keys().collect::<Vec<_>>());
         }

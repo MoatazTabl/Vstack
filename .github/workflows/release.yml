@@ -1,0 +1,64 @@
+name: Release
+# Publishes the version in Cargo.toml, after every check passed. Push a tag with its name, such as v0.1.0, or press
+# "Run workflow". What is new comes from CHANGELOG.md. Everybody who can write to this repository can do that.
+#
+# Needs two secrets: VSTACK_KEY, which is the text of the secret key file, and VSTACK_KEY_PASSWORD.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  ready:
+    # Before anything takes long.
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.VSTACK_KEY != '' && secrets.VSTACK_KEY_PASSWORD != '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "$HAS_KEY" = true ] || fail 'The secrets VSTACK_KEY and VSTACK_KEY_PASSWORD are missing.'
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$version" ] || fail "Cargo.toml has version $version."
+          packaging/notes.sh "$version" > /dev/null || fail "CHANGELOG.md has nothing about $version."
+          ! gh release view "v$version" > /dev/null 2>&1 || fail "Version $version is out already."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+  build:
+    needs: ready
+    uses: ./.github/workflows/ci.yml
+  publish:
+    needs: [ready, build]
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel # for the repository of pacman
+    permissions:
+      contents: write
+    steps:
+      - run: pacman -Syu --noconfirm --needed git rust github-cli
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Vstack-*
+          path: release/files
+          merge-multiple: true
+      - name: Sign it
+        env:
+          VSTACK_KEY: ${{ secrets.VSTACK_KEY }}
+          VSTACK_KEY_PASSWORD: ${{ secrets.VSTACK_KEY_PASSWORD }}
+        run: |
+          (umask 077 && printf '%s\n' "$VSTACK_KEY" > "$RUNNER_TEMP/key")
+          packaging/release.sh release/files "$RUNNER_TEMP/key"
+          rm "$RUNNER_TEMP/key"
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.ready.outputs.version }}
+        run: |
+          gh release create "v$VERSION" release/files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Vstack $VERSION" --notes-file release/notes.md
