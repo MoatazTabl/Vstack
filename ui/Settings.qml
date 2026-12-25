@@ -423,17 +423,36 @@ Sheet {
         y: 104
 
         Card {
-            height: 72
+            height: 124
             visible: !apps.picking
 
             Secrets {
                 width: parent.width
                 y: 10
             }
+            Switch {
+                accent: Theme.code
+                more: "Copies of only 6 to 8 digits. They are deleted after five minutes"
+                on: Ui.settings.codes ?? false
+                path: "M2 5.250h12v5.500h-12zM4.750 8h0.010M8 8h0.010M11.250 8h0.010"
+                title: "Hide one-time codes"
+                width: parent.width
+                y: 62
+
+                onFlipped: on => {
+                    Ui.settings = Object.assign({}, Ui.settings, {
+                        codes: on
+                    });
+                    Ui.call({
+                        do: "codes",
+                        hide: on
+                    });
+                }
+            }
         }
         Card {
-            height: apps.picking ? 324 : 240
-            y: apps.picking ? 0 : 84
+            height: apps.picking ? 324 : 188
+            y: apps.picking ? 0 : 136
 
             ExcludedApps {
                 id: apps

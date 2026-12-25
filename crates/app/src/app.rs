@@ -22,7 +22,7 @@ use vstack_logic::state;
 use crate::copy::{self, Copied};
 use crate::large::{self, Files};
 use crate::settings::{Settings, Theme};
-use crate::{Limits, Mailbox, News, Order, Picked, Request, Showing, export, lock, system, trace};
+use crate::{Hides, Limits, Mailbox, News, Order, Picked, Request, Showing, export, lock, system, trace};
 
 pub struct App {
     inbox: mpsc::Receiver<News>,
@@ -178,6 +178,9 @@ enum Call {
         limits: Limits,
     },
     Secrets {
+        hide: bool,
+    },
+    Codes {
         hide: bool,
     },
     /// Tell the settings how much is used now.
@@ -641,6 +644,7 @@ impl App {
             Call::Restart => system().request(Request::Restart),
             Call::Refresh => system().request(Request::Limits(Showing::Update)),
             Call::Secrets { hide } => system().request(Request::HideSecrets(hide)),
+            Call::Codes { hide } => system().request(Request::HideCodes(hide)),
             Call::Limits { limits } => system().request(Request::SetLimits(limits)),
         }
         Value::Null
@@ -699,7 +703,7 @@ impl App {
         self.messages.push(json!({"welcome": {"tray": system().has_tray()}}));
     }
 
-    fn show_settings(&mut self, showing: Showing, known: Option<(Limits, (u32, u64), bool)>) {
+    fn show_settings(&mut self, showing: Showing, known: Option<(Limits, (u32, u64), Hides)>) {
         let token = match showing {
             Showing::Open(token) => Some(token),
             Showing::Update => None,
@@ -719,7 +723,8 @@ impl App {
         let excluded = self.excluded();
         self.messages.push(json!({"light": self.is_light(), "settings": {
             "limits": known.map(|(limits, ..)| limits),
-            "secrets": known.map(|(.., hides)| hides),
+            "secrets": known.map(|(.., hides)| hides.secrets),
+            "codes": known.map(|(.., hides)| hides.codes),
             "count": count,
             "used": used,
             "full": full,

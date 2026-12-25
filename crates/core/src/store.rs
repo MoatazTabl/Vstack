@@ -26,6 +26,29 @@ const GLANCE_CHARS: usize = 10_000;
 /// How long passwords and keys are kept after they were last used, unless they are pinned.
 pub const SECRET_SECONDS: i64 = 60;
 
+/// The same for codes to log in once, if the user wants to hide those.
+pub const CODE_SECONDS: i64 = 5 * 60;
+
+/// Of the history file. A program that only knows older ones refuses it, see [`is_newer`].
+pub const VERSION: i64 = 8;
+
+/// A later version of Vstack made the file, so nobody knows here what is in it.
+#[derive(Debug)]
+struct Newer;
+
+impl std::fmt::Display for Newer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this history was made by a newer Vstack")
+    }
+}
+
+impl std::error::Error for Newer {}
+
+/// Whether the history can only be opened by a newer Vstack. It isn't damaged, and wasn't changed.
+pub fn is_newer(error: &Error) -> bool {
+    matches!(error, Error::ToSqlConversionFailure(reason) if reason.is::<Newer>())
+}
+
 /// Why an item is treated as a password or key, or not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mark {
@@ -33,6 +56,8 @@ pub enum Mark {
     Guess,
     /// It is one: it is hidden, and deleted soon.
     Certain,
+    /// It is a code to log in once: hidden, and deleted a bit later.
+    Code,
     /// The user says that it is one.
     Yes,
     /// The user says that it isn't. That stays, whatever else is found out about it.
@@ -157,6 +182,12 @@ CREATE INDEX items_kind ON items(kind, seq);
 PRAGMA user_version = 6;
 ";
 
+/// Version 8: how many seconds a password, key or code is kept after its last use.
+const ADD_LASTS: &str = "
+ALTER TABLE items ADD COLUMN lasts INTEGER NOT NULL DEFAULT 60;
+PRAGMA user_version = 8;
+";
+
 const DELETE_TRIGGER: &str = "
 CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
     INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
@@ -195,13 +226,17 @@ impl Store {
     }
 
     fn new(mut db: Connection, folder: PathBuf) -> Result<Self> {
+        // Before anything is changed.
+        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version > VERSION {
+            return Err(Error::ToSqlConversionFailure(Newer.into()));
+        }
         // Not WAL: it would keep deleted copies around in a second file. Temporary data stays in
         // memory, so copies don't end up in files elsewhere.
         db.execute_batch(
             "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;
              PRAGMA temp_store = MEMORY;",
         )?;
-        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version == 0 {
             let tx = db.transaction()?;
             tx.execute_batch(SCHEMA)?;
@@ -238,6 +273,11 @@ impl Store {
             let tx = db.transaction()?;
             fold_digits(&tx)?;
             tx.execute_batch("PRAGMA user_version = 7")?;
+            tx.commit()?;
+        }
+        if version < VERSION {
+            let tx = db.transaction()?;
+            tx.execute_batch(ADD_LASTS)?;
             tx.commit()?;
         }
         let last_batch =
@@ -462,8 +502,8 @@ impl Store {
         if !pinned {
             // It would be gone at once.
             self.db.execute(
-                "UPDATE items SET expires = ? WHERE id = ? AND expires > 0",
-                params![now() + SECRET_SECONDS, id],
+                "UPDATE items SET expires = ? + lasts WHERE id = ? AND expires > 0",
+                params![now(), id],
             )?;
         }
         Ok(())
@@ -472,14 +512,16 @@ impl Store {
     /// Hide a password or key, or show it again.
     pub fn mark(&mut self, id: &str, mark: Mark) -> Result<()> {
         let soon = now() + SECRET_SECONDS;
-        let (expires, only) = match mark {
-            Mark::Guess => (GUESSED, "expires = 0"),
-            Mark::Certain => (soon, "expires != -2"),
-            Mark::Yes => (soon, "true"),
-            Mark::No => (REFUSED, "true"),
+        let (expires, lasts, only) = match mark {
+            Mark::Guess => (GUESSED, SECRET_SECONDS, "expires = 0"),
+            Mark::Certain => (soon, SECRET_SECONDS, "expires != -2"),
+            // Not later than what is already known about it.
+            Mark::Code => (now() + CODE_SECONDS, CODE_SECONDS, "expires IN (0, -1)"),
+            Mark::Yes => (soon, SECRET_SECONDS, "true"),
+            Mark::No => (REFUSED, SECRET_SECONDS, "true"),
         };
-        let sql = format!("UPDATE items SET expires = ? WHERE id = ? AND {only}");
-        self.db.execute(&sql, params![expires, id])?;
+        let sql = format!("UPDATE items SET expires = ?, lasts = ? WHERE id = ? AND {only}");
+        self.db.execute(&sql, params![expires, lasts, id])?;
         Ok(())
     }
 
@@ -492,27 +534,35 @@ impl Store {
         Ok((ids("expires > 0")?, ids("expires = -1")?))
     }
 
-    /// Treat them like everything else from now on.
+    /// Treat them like everything else from now on, except for codes.
     pub fn forget_secrets(&mut self) -> Result<()> {
-        self.db.execute("UPDATE items SET expires = 0 WHERE expires != 0 AND expires != -2", [])?;
+        let sql = "UPDATE items SET expires = 0 WHERE expires != 0 AND expires != -2 AND lasts != ?";
+        self.db.execute(sql, [CODE_SECONDS])?;
+        Ok(())
+    }
+
+    /// The same for codes.
+    pub fn forget_codes(&mut self) -> Result<()> {
+        let sql = "UPDATE items SET expires = 0 WHERE expires != 0 AND expires != -2 AND lasts = ?";
+        self.db.execute(sql, [CODE_SECONDS])?;
         Ok(())
     }
 
     /// In how many seconds the next one has to be deleted, or none if there are only pinned ones.
     pub fn next_secret(&self, now: i64) -> Result<Option<i64>> {
-        const NEXT: &str = "SELECT min(expires) FROM kept WHERE expires != 0 AND expires > 0 AND NOT pinned";
-        let next: Option<i64> = self.db.query_row(NEXT, [], |row| row.get(0))?;
-        // More than that, if the clock was set back.
-        Ok(next.map(|time| time - now).map(|left| if left > SECRET_SECONDS { 0 } else { left.max(0) }))
+        // More than it lasts, if the clock was set back.
+        const NEXT: &str = "SELECT min(CASE WHEN expires - ?1 > lasts THEN 0 ELSE max(expires - ?1, 0) END)
+            FROM kept WHERE expires != 0 AND expires > 0 AND NOT pinned";
+        self.db.query_row(NEXT, [now], |row| row.get(0))
     }
 
     /// Delete the ones whose time is up, and return their ids.
     pub fn expire_secrets(&mut self, now: i64) -> Result<Vec<String>> {
         const OVER: &str =
-            "expires != 0 AND expires > 0 AND NOT pinned AND expires NOT BETWEEN ?1 + 1 AND ?1 + ?2";
+            "expires != 0 AND expires > 0 AND NOT pinned AND expires NOT BETWEEN ?1 + 1 AND ?1 + lasts";
         let ids = {
             let mut over = self.db.prepare(&format!("SELECT id FROM kept WHERE {OVER}"))?;
-            over.query_map([now, SECRET_SECONDS], |row| row.get(0))?.collect::<Result<Vec<String>>>()?
+            over.query_map([now], |row| row.get(0))?.collect::<Result<Vec<String>>>()?
         };
         if !ids.is_empty() {
             let tx = self.db.transaction()?;
@@ -829,18 +879,20 @@ fn merge(tx: &Transaction, old: i64, new: i64) -> Result<()> {
          FROM (SELECT copied_at, pasted_at, paste_count FROM items WHERE n = ?2) AS new WHERE n = ?1",
         [old, new],
     )?;
-    let (seq, used_at, pinned, app, expires): (i64, i64, bool, String, i64) =
-        tx.query_row("SELECT seq, used_at, pinned, app, expires FROM items WHERE n = ?", [new], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+    let sql = "SELECT seq, used_at, pinned, app, expires, lasts FROM items WHERE n = ?";
+    let (seq, used_at, pinned, app, expires, lasts): (i64, i64, bool, String, i64, i64) =
+        tx.query_row(sql, [new], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
         })?;
     tx.execute("DELETE FROM items WHERE n = ?", [new])?;
     // What the user said about the old one still counts. Otherwise, the new one was looked at last.
     tx.execute(
         "UPDATE items SET seq = ?2, used_at = ?3, pinned = pinned OR ?4, app = iif(?5 = '', app, ?5),
              expires = CASE WHEN expires = ?7 THEN expires WHEN ?6 != 0 THEN ?6
-                            WHEN expires > 0 THEN ?8 ELSE expires END
+                            WHEN expires > 0 THEN ?8 + lasts ELSE expires END,
+             lasts = iif(?6 = 0, lasts, ?9)
          WHERE n = ?1",
-        params![old, seq, used_at, pinned, app, expires, REFUSED, now() + SECRET_SECONDS],
+        params![old, seq, used_at, pinned, app, expires, REFUSED, now(), lasts],
     )?;
     Ok(())
 }
@@ -855,10 +907,7 @@ fn to_top(db: &Connection, id: &str) -> Result<()> {
         "UPDATE items SET used_at = ?, seq = (SELECT max(seq) + 1 FROM items) WHERE id = ?",
         params![now, id],
     )?;
-    db.execute(
-        "UPDATE items SET expires = ? WHERE id = ? AND expires > 0",
-        params![now + SECRET_SECONDS, id],
-    )?;
+    db.execute("UPDATE items SET expires = ? + lasts WHERE id = ? AND expires > 0", params![now, id])?;
     Ok(())
 }
 

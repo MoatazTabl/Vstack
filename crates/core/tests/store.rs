@@ -492,6 +492,34 @@ fn secrets_are_deleted_a_minute_after_their_last_use() {
 }
 
 #[test]
+fn a_code_is_kept_for_five_minutes_after_its_last_use() {
+    let mut store = store(&["code", "pin", "key", "refused"]);
+    for id in ["code", "pin", "refused"] {
+        store.mark(id, Mark::Code).unwrap();
+    }
+    store.mark("key", Mark::Certain).unwrap();
+    store.mark("key", Mark::Code).unwrap(); // it stays what it was
+    store.mark("refused", Mark::No).unwrap();
+    store.mark("refused", Mark::Code).unwrap();
+    store.set_pinned("pin", true).unwrap();
+    assert!((55..=60).contains(&store.next_secret(now()).unwrap().unwrap()), "the key is first");
+    assert_eq!(store.expire_secrets(now() + 70).unwrap(), ["key"]);
+    assert!((290..=300).contains(&store.next_secret(now()).unwrap().unwrap()));
+    store.forget_secrets().unwrap();
+    assert_eq!(store.secrets().unwrap().0.len(), 2, "that is another setting");
+    store.touch("code").unwrap();
+    assert!(store.next_secret(now()).unwrap() > Some(290), "not only a minute");
+    assert_eq!(store.expire_secrets(now() + 290).unwrap(), [""; 0]);
+    assert_eq!(store.expire_secrets(now() + 310).unwrap(), ["code"]);
+    store.set_pinned("pin", false).unwrap();
+    assert!(store.next_secret(now()).unwrap() > Some(290));
+    assert_eq!(store.next_secret(now() - 1000).unwrap(), Some(0), "the clock was set back");
+    store.forget_codes().unwrap();
+    assert_eq!(store.secrets().unwrap(), (vec![], vec![]));
+    assert_eq!(order(&store), ["pin", "refused"].into_iter().rev().collect::<Vec<_>>());
+}
+
+#[test]
 fn a_guess_is_never_deleted_and_the_user_knows_best() {
     let mut store = store(&["a", "b", "c"]);
     let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -566,6 +594,7 @@ fn opens_a_history_from_before_apps_were_saved() {
         DROP INDEX items_expires; ALTER TABLE items DROP COLUMN expires;
         DROP INDEX items_kind; ALTER TABLE items DROP COLUMN kind; ALTER TABLE items DROP COLUMN copied_at;
         ALTER TABLE items DROP COLUMN pasted_at; ALTER TABLE items DROP COLUMN paste_count;
+        ALTER TABLE items DROP COLUMN lasts;
         PRAGMA user_version = 1;";
     rusqlite::Connection::open(&path).unwrap().execute_batch(old).unwrap();
     let mut store = Store::open(&path).unwrap();
@@ -855,4 +884,31 @@ fn a_search_in_a_tab_finds_what_is_older_than_many_others() {
     assert_eq!(found("report", Tab::Files), [""; 0]);
     assert_eq!(found("report", Tab::All).len(), 50);
     assert_eq!(found("reprot", Tab::Links), ["link link"], "with a typo");
+}
+
+#[test]
+fn a_history_of_a_newer_version_is_left_alone() {
+    let folder = folder("newer");
+    let path = folder.join("history.db");
+    Store::open(&path).unwrap().add(&item("a", "kept")).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+    assert_eq!(version, vstack_core::VERSION, "what is made here can be opened here");
+    // This is in the file as well, and the first thing that would be changed.
+    db.execute_batch(&format!("PRAGMA journal_mode = WAL; PRAGMA user_version = {}", version + 1)).unwrap();
+    drop(db);
+    let before = std::fs::read(&path).unwrap();
+    for _ in 0..3 {
+        let error = Store::resume(&path).err().unwrap();
+        assert!(vstack_core::is_newer(&error) && !vstack_core::is_damage(&error), "{error}");
+    }
+    assert!(std::fs::read(&path).unwrap() == before, "not one byte is different");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "and nothing is beside it");
+
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(&format!("PRAGMA user_version = {version}"))
+        .unwrap();
+    assert_eq!(order(&Store::resume(&path).unwrap()), ["a"]);
+    std::fs::remove_dir_all(folder).unwrap();
 }

@@ -6,14 +6,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use vstack_ipc::{Item, Match};
+use vstack_ipc::{Item, Match, NEWER};
 use vstack_logic::Rank;
 use vstack_logic::kind::Tab;
 use vstack_logic::list::{Found, MAX_ITEMS, Origin, Secrets};
 use vstack_logic::queue::{Change, Queue, RETRY_REFUSED};
 
 use crate::large::{self, Files};
-use crate::{Limits, Mailbox, News, Request, Showing, system};
+use crate::{Hides, Limits, Mailbox, News, Request, Showing, system};
 
 /// How many older ones to load at once.
 const OLDER: u32 = 200;
@@ -31,12 +31,16 @@ pub enum Trouble {
     Refused(String),
     /// It can't be reached.
     Away(String),
+    /// A later version made the history.
+    Newer,
 }
 
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::Refused(text) | Self::Away(text)) = self;
-        f.write_str(text)
+        f.write_str(match self {
+            Self::Refused(text) | Self::Away(text) => text,
+            Self::Newer => NEWER,
+        })
     }
 }
 
@@ -56,10 +60,11 @@ pub trait History {
     fn load(&self, id: &str) -> Result<Option<(Item, Files)>>;
     fn origins(&self, ids: &[&str]) -> Result<Vec<Origin>>;
     fn secrets(&self) -> Result<Secrets>;
-    /// The limits, how much is used, and whether passwords and keys are hidden.
-    fn limits(&self) -> Result<(Limits, (u32, u64), bool)>;
+    /// The limits, how much is used, and what is hidden.
+    fn limits(&self) -> Result<(Limits, (u32, u64), Hides)>;
     fn set_limits(&self, limits: Limits) -> Result<()>;
     fn hide_secrets(&self, hide: bool) -> Result<()>;
+    fn hide_codes(&self, hide: bool) -> Result<()>;
     /// Where the last damaged file is kept, if there was one.
     fn damaged_file(&self) -> Result<String>;
 
@@ -95,6 +100,7 @@ pub fn run(
         down: None,
         told: false,
         outdated: false,
+        told_newer: false,
     };
     sync.flush();
     loop {
@@ -122,6 +128,11 @@ pub fn run(
             }
             Ok(Request::HideSecrets(hide)) => {
                 tell_unsaved(sync.history.hide_secrets(hide));
+                sync.secrets();
+                sync.limits(Showing::Update);
+            }
+            Ok(Request::HideCodes(hide)) => {
+                tell_unsaved(sync.history.hide_codes(hide));
                 sync.secrets();
                 sync.limits(Showing::Update);
             }
@@ -160,6 +171,8 @@ struct Sync<'a, H> {
     told: bool,
     /// Whether it is from another version than we are.
     outdated: bool,
+    /// Whether the user knows that a later version made the history.
+    told_newer: bool,
 }
 
 impl<H: History> Sync<'_, H> {
@@ -176,7 +189,9 @@ impl<H: History> Sync<'_, H> {
             Err(error) => {
                 let down = self.down.get_or_insert_with(Instant::now).elapsed();
                 self.delay = down.clamp(RETRY, MAX_RETRY);
-                if down >= TELL {
+                if matches!(error, Trouble::Newer) {
+                    self.tell_newer();
+                } else if down >= TELL {
                     self.tell("The history can't be reached. Vstack will keep trying.", &error);
                 }
             }
@@ -326,6 +341,7 @@ impl<H: History> Sync<'_, H> {
     fn secrets(&self) {
         match self.history.secrets() {
             Ok(secrets) => self.news.send(News::Secrets(secrets)),
+            Err(Trouble::Newer) => {} // nothing of it is shown
             Err(error) => eprintln!("vstack: passwords and keys may be visible: {error}"),
         }
     }
@@ -348,6 +364,16 @@ impl<H: History> Sync<'_, H> {
             }
         }
         Ok(())
+    }
+
+    /// Only once: nothing changes until another version starts.
+    fn tell_newer(&mut self) {
+        // Otherwise the user knows already that a restart is needed, which may be enough.
+        if !self.told_newer && !self.outdated {
+            self.told_newer = true;
+            eprintln!("vstack: {NEWER}");
+            system().notify(NEWER);
+        }
     }
 
     /// Once until everything is saved, not once per change.

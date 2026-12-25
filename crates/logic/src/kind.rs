@@ -1,7 +1,7 @@
 //! How each kind of copy is shown and pasted. What it is comes from `vstack-kind`.
 
 use vstack_ipc::Item;
-pub use vstack_kind::{Kind, Language, Tab};
+pub use vstack_kind::{Kind, Language, Tab, is_code};
 
 pub fn of_item(item: &Item) -> Kind {
     let small = item.formats.iter().map(|(mime, _)| mime);

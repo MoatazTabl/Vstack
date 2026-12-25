@@ -237,6 +237,13 @@ if [ "${PART:-}" = edit ]; then
     expect 'the settings turn that off' '0 0' "$(hidden)"
     printf 'Winter2023!' | wl-copy; sleep 0.6
     expect 'for new copies too' '0 0' "$(hidden)"
+    printf 482913 | wl-copy; sleep 0.6
+    expect 'codes to log in are shown' '0 0' "$(hidden)"
+    busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
+    sleep 0.6
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..5}) key 57 wait 600 key 1 wait 300
+    printf 482914 | wl-copy; sleep 0.6
+    expect 'the settings can hide them, without the other setting' '1 0' "$(hidden)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi
@@ -484,7 +491,7 @@ if [ "${PART:-}" = start ]; then
 
     copy="$clean key 25 key 24 key 24 key 23" # p o o i
     settings
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..5}) key 57 wait 900 # "Add app" on the last page
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 900 # "Add app" on the last page
     press key 37 key 17 key 19 wait 200 key 28 wait 500 key 1 wait 400 # k w r
     expect 'an app can be excluded' '*"id": "org.kde.kwrite"*' "$(cat ~/.config/vstack/settings.json)"
     press move 640,360 click wait 200 $copy key 42+105 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
@@ -495,7 +502,7 @@ if [ "${PART:-}" = start ]; then
     press key 107 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
     expect 'not after a restart either' 'ooi 0' "$(wl-paste --no-newline) $(count ooi)"
     settings
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 500 key 1 wait 400 # "Remove"
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 500 key 1 wait 400 # "Remove"
     press move 640,360 click wait 200 key 107 key 42+105 key 42+105 key 29+46 wait 600
     expect 'until it is taken off the list' 'oi 1' "$(wl-paste --no-newline) $(count oi)"
 
@@ -518,6 +525,23 @@ if [ "${PART:-}" = start ]; then
         press $open wait 500 move 932,698 wait 100 click wait 900 key 1 wait 300
         expect 'the button asks for a restart' '*the restart failed*' "$(cat ~/vstack.log)"
     fi
+    # As if a newer version was here before. Everything is tried again for a while, but that is told once.
+    file=~/.local/share/vstack/history.db
+    version() { # the four bytes where SQLite keeps it
+        printf "\\0\\0\\0\\x$1" | dd of="$file" bs=1 seek=60 conv=notrunc status=none
+    }
+    was=$(od -An -tx1 -j63 -N1 "$file" | tr -d ' ')
+    kill $kde "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; wait $kde 2> /dev/null; sleep 0.3
+    version 63
+    cp "$file" ~/newer.db
+    start
+    printf 'for later' | wl-copy; sleep 7
+    expect 'a newer history is told about once' 1 "$(grep -c '^vstack: This history was made by a newer Vstack' ~/vstack.log)"
+    expect 'and not changed or replaced' 'same 1' "$(cmp "$file" ~/newer.db && echo same) $(ls ~/.local/share/vstack/*.db | wc -l)"
+    kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.3
+    version "$was"
+    sleep 6
+    expect 'the right version opens it, and saves what waited' '1 1' "$(count 'for later') $(count two)"
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed
 fi

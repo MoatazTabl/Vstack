@@ -9,7 +9,7 @@ use vstack_app::kind::Tab;
 use vstack_app::large::{Files, is_image};
 use vstack_app::list::{Origin, Secrets};
 use vstack_app::queue::{Change, Lasting};
-use vstack_app::{Limits, Mailbox, News, lock};
+use vstack_app::{Hides, Limits, Mailbox, News, lock};
 use vstack_ipc::{Item, Match};
 use vstack_service::{Error, Event, Service};
 
@@ -21,8 +21,10 @@ pub struct Saved {
 }
 
 fn trouble(error: Error) -> Trouble {
-    let (Error::Invalid(text) | Error::Failed(text)) = error;
-    Trouble::Refused(text)
+    match error {
+        Error::Invalid(text) | Error::Failed(text) => Trouble::Refused(text),
+        Error::Newer => Trouble::Newer,
+    }
 }
 
 impl Saved {
@@ -121,8 +123,11 @@ impl History for Here {
         Ok((certain.into_iter().collect(), guessed.into_iter().collect()))
     }
 
-    fn limits(&self) -> Result<(Limits, (u32, u64), bool)> {
-        self.0.ask(|service| Ok((service.limits(), service.usage()?, service.hide_secrets())))
+    fn limits(&self) -> Result<(Limits, (u32, u64), Hides)> {
+        self.0.ask(|service| {
+            let hides = Hides { secrets: service.hide_secrets(), codes: service.hide_codes() };
+            Ok((service.limits(), service.usage()?, hides))
+        })
     }
 
     fn set_limits(&self, (items, days, megabytes): Limits) -> Result<()> {
@@ -131,6 +136,10 @@ impl History for Here {
 
     fn hide_secrets(&self, hide: bool) -> Result<()> {
         self.0.ask(|service| service.set_hide_secrets(hide))
+    }
+
+    fn hide_codes(&self, hide: bool) -> Result<()> {
+        self.0.ask(|service| service.set_hide_codes(hide))
     }
 
     fn damaged_file(&self) -> Result<String> {

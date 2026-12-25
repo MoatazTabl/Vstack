@@ -14,9 +14,9 @@ mod words;
 
 pub use damage::{is_damage, set_aside};
 pub use rusqlite::Error;
-pub use secret::{is_key, is_like_password, is_password_app};
-pub use store::{Added, Limits, Mark, Origin, SECRET_SECONDS, Store};
-pub use vstack_kind::{Kind, Rank, Tab, fold};
+pub use secret::{holds_key, is_like_password, is_password_app};
+pub use store::{Added, CODE_SECONDS, Limits, Mark, Origin, SECRET_SECONDS, Store, VERSION, is_newer};
+pub use vstack_kind::{Kind, Rank, Tab, fold, is_code};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

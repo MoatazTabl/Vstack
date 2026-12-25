@@ -34,7 +34,8 @@ export default class VstackExtension extends Extension {
         this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
             () => Main.notify('Vstack', 'Some changes could not be saved. Vstack will keep trying.'),
             path => this._onDamaged(path), ids => this._history.expire(ids),
-            (certain, guessed) => this._history.setSecrets(certain, guessed));
+            (certain, guessed) => this._history.setSecrets(certain, guessed),
+            () => Main.notify('Vstack', 'This history was made by a newer Vstack. Update Vstack to open it.'));
         this._clipboard = new Clipboard(`${this.path}/helper.js`, (item, source) => this._history.add(item, source),
             number => this._onPasted(number), number => {
                 if (this._sequence.isWaiting(number))

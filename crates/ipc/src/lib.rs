@@ -17,6 +17,9 @@ pub const BUILD: &str = match option_env!("VSTACK_BUILD") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// What the user hears if a later version made the history. The daemon answers everything with it then.
+pub const NEWER: &str = "This history was made by a newer Vstack. Update Vstack to open it.";
+
 /// How long a client offers to undo a delete.
 pub const UNDO: Duration = Duration::from_secs(10);
 

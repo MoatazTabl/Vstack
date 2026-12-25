@@ -19,7 +19,7 @@ use vstack_app::kind::Tab;
 use vstack_app::large::{self, Files};
 use vstack_app::list::{Origin, Secrets};
 use vstack_app::queue::{Change, Lasting, Queue};
-use vstack_app::{Limits, Mailbox, News, Request};
+use vstack_app::{Hides, Limits, Mailbox, News, Request};
 
 use crate::state;
 
@@ -64,6 +64,10 @@ trait Daemon {
     fn hide_secrets(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn set_hide_secrets(&self, hide: bool) -> zbus::Result<()>;
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn hide_codes(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_hide_codes(&self, hide: bool) -> zbus::Result<()>;
     #[zbus(signal)]
     fn expired(&self, ids: Vec<String>) -> zbus::Result<()>;
     // Asked for after every change instead: the daemon only finds damage while it does something.
@@ -212,7 +216,9 @@ struct Daemon<'a> {
 
 fn ask<T>(answer: impl Future<Output = zbus::Result<T>>) -> Result<T> {
     block_on(answer).map_err(|error| {
-        if is_refusal(&error) {
+        if matches!(&error, zbus::Error::FDO(error) if matches!(**error, fdo::Error::NotSupported(_))) {
+            Trouble::Newer
+        } else if is_refusal(&error) {
             Trouble::Refused(error.to_string())
         } else {
             Trouble::Away(error.to_string())
@@ -262,9 +268,13 @@ impl History for Daemon<'_> {
         ask(self.proxy.secrets())
     }
 
-    fn limits(&self) -> Result<(Limits, (u32, u64), bool)> {
+    fn limits(&self) -> Result<(Limits, (u32, u64), Hides)> {
         ask(async {
-            let hides = self.proxy.hide_secrets().await?;
+            let codes = match self.proxy.hide_codes().await {
+                Err(error) if is_unknown(&error) => false, // it is from before that
+                codes => codes?,
+            };
+            let hides = Hides { secrets: self.proxy.hide_secrets().await?, codes };
             Ok((self.proxy.limits().await?, self.proxy.usage().await?, hides))
         })
     }
@@ -275,6 +285,10 @@ impl History for Daemon<'_> {
 
     fn hide_secrets(&self, hide: bool) -> Result<()> {
         ask(self.proxy.set_hide_secrets(hide))
+    }
+
+    fn hide_codes(&self, hide: bool) -> Result<()> {
+        ask(self.proxy.set_hide_codes(hide))
     }
 
     fn damaged_file(&self) -> Result<String> {

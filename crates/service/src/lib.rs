@@ -4,16 +4,18 @@
 mod limits;
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{io, mem};
 
 pub use limits::Picked;
 pub use vstack_core::Tab;
-use vstack_core::{Mark, Store, is_damage, is_key, is_like_password, is_password_app, set_aside};
+use vstack_core::{
+    Mark, Store, holds_key, is_code, is_damage, is_like_password, is_newer, is_password_app, set_aside,
+};
 use vstack_ipc::{Item, MAX_BYTES, Match, UNDO};
 
 /// Per reply, so the client never has to unpack much at once.
@@ -38,6 +40,8 @@ pub enum Error {
     Invalid(String),
     /// It may work later, for example once the disk has space again.
     Failed(String),
+    /// A later version made the history. This one doesn't touch it.
+    Newer,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -75,6 +79,8 @@ struct State {
     damaged: Option<PathBuf>,
     /// What the last "Clear all" removed, by its number.
     cleared: Option<i64>,
+    /// Whether it was logged that a later version made the history.
+    is_newer: bool,
 }
 
 impl State {
@@ -104,7 +110,10 @@ impl Service {
         let (state, tell) = (Mutex::default(), Box::new(tell));
         let service = Arc::new(Self { path, state, tell, on_add, on_remove, on_secret });
         // The last one may have stopped before that was wiped. It can still be undone for as long as usual.
-        let (removals, cleared) = service.run(|store| store.removals())?;
+        let (removals, cleared) = match service.run(|store| store.removals()) {
+            Err(Error::Newer) => (Vec::new(), None), // everything else will say so too
+            removals => removals?,
+        };
         removals.into_iter().for_each(|number| service.wipe_later(Some(number)));
         service.state().cleared = cleared;
         let weak = || Arc::downgrade(&service);
@@ -128,6 +137,11 @@ impl Service {
     /// Exists if passwords and keys are treated like everything else.
     fn keep_secrets(&self) -> PathBuf {
         self.path.with_file_name("keep-secrets")
+    }
+
+    /// Exists if codes to log in once are hidden and deleted.
+    fn hidden_codes(&self) -> PathBuf {
+        self.path.with_file_name("hide-codes")
     }
 
     fn look_for_secrets(&self) {
@@ -161,6 +175,12 @@ impl Service {
                 (self.tell)(Event::Damaged);
                 result
             }
+            Err(error) if is_newer(&error) => {
+                if !mem::replace(&mut state.is_newer, true) {
+                    eprintln!("database: {error}");
+                }
+                return Err(Error::Newer);
+            }
             result => result,
         }
         .map_err(failed)
@@ -180,10 +200,11 @@ impl Service {
         let item = vstack_core::Item { id, text, pinned, formats, large: Vec::new() };
         let is_text =
             item.formats.iter().all(|(mime, _)| mime.starts_with("text/") && mime != "text/uri-list");
+        let hides = is_text && self.hide_secrets();
         let mark = match &item.text {
-            _ if !is_text || !self.hide_secrets() => None,
-            text if is_key(text) => Some(Mark::Certain),
-            text => is_like_password(text).then_some(Mark::Guess),
+            text if hides && holds_key(text) => Some(Mark::Certain),
+            text if hides && is_like_password(text) => Some(Mark::Guess),
+            text => (is_text && is_code(text) && self.hide_codes()).then_some(Mark::Code),
         };
         let pinned = self.run(|store| {
             let pinned = store.add(&item)?;
@@ -192,7 +213,7 @@ impl Service {
             }
             Ok(pinned)
         })?;
-        if mark == Some(Mark::Certain) {
+        if matches!(mark, Some(Mark::Certain | Mark::Code)) {
             self.look_for_secrets();
         }
         let _ = self.on_add.send(()); // nobody listens while quitting
@@ -387,16 +408,18 @@ impl Service {
     }
 
     pub fn set_hide_secrets(&self, hide: bool) -> Result<()> {
-        let done = if hide {
-            fs::remove_file(self.keep_secrets()).or_else(|error| match error.kind() {
-                io::ErrorKind::NotFound => Ok(()),
-                _ => Err(error),
-            })
-        } else {
-            File::create(self.keep_secrets()).map(drop)
-        };
-        done.map_err(|error| Error::Failed(format!("the setting can't be saved: {error}")))?;
+        remember(&self.keep_secrets(), !hide)?;
         if hide { Ok(()) } else { self.run(Store::forget_secrets) }
+    }
+
+    /// Whether to hide codes to log in once, and delete them after five minutes.
+    pub fn hide_codes(&self) -> bool {
+        self.hidden_codes().exists()
+    }
+
+    pub fn set_hide_codes(&self, hide: bool) -> Result<()> {
+        remember(&self.hidden_codes(), hide)?;
+        if hide { Ok(()) } else { self.run(Store::forget_codes) }
     }
 
     /// One item, or none.
@@ -424,6 +447,19 @@ impl Service {
     pub fn damaged_file(&self) -> String {
         self.state().damaged.as_ref().map_or_else(String::new, |path| path.display().to_string())
     }
+}
+
+/// A setting is a file that is there or not.
+fn remember(file: &Path, exists: bool) -> Result<()> {
+    let done = if exists {
+        File::create(file).map(drop)
+    } else {
+        fs::remove_file(file).or_else(|error| match error.kind() {
+            io::ErrorKind::NotFound => Ok(()),
+            _ => Err(error),
+        })
+    };
+    done.map_err(|error| Error::Failed(format!("the setting can't be saved: {error}")))
 }
 
 fn failed(error: vstack_core::Error) -> Error {

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
-use vstack_ipc::{APP_ID, BUILD, Item, Match, OBJECT_PATH};
+use vstack_ipc::{APP_ID, BUILD, Item, Match, NEWER, OBJECT_PATH};
 use vstack_service::{Event, Picked, Service, Tab};
 use zbus::OwnedFd as Fd;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
@@ -20,6 +20,8 @@ fn to_fdo(error: vstack_service::Error) -> fdo::Error {
     match error {
         vstack_service::Error::Invalid(reason) => fdo::Error::InvalidArgs(reason),
         vstack_service::Error::Failed(reason) => fdo::Error::Failed(reason),
+        // Clients know it by this name.
+        vstack_service::Error::Newer => fdo::Error::NotSupported(NEWER.into()),
     }
 }
 
@@ -162,6 +164,17 @@ impl History {
     #[zbus(property)]
     fn set_hide_secrets(&self, hide: bool) -> fdo::Result<()> {
         self.0.set_hide_secrets(hide).map_err(to_fdo)
+    }
+
+    /// Whether codes to log in once are hidden too, and deleted after five minutes.
+    #[zbus(property)]
+    fn hide_codes(&self) -> bool {
+        self.0.hide_codes()
+    }
+
+    #[zbus(property)]
+    fn set_hide_codes(&self, hide: bool) -> fdo::Result<()> {
+        self.0.set_hide_codes(hide).map_err(to_fdo)
     }
 
     /// One item, or none.

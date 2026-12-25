@@ -112,12 +112,22 @@ pub enum Request {
     Limits(Showing),
     SetLimits(Limits),
     HideSecrets(bool),
+    HideCodes(bool),
     /// Replace the daemon, and then us if we are the older one.
     Restart,
 }
 
 /// How many items are kept, for how many days (0 is forever), and how many megabytes.
 pub type Limits = (u32, u32, u32);
+
+/// What is hidden in the list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hides {
+    /// Passwords and keys.
+    pub secrets: bool,
+    /// Codes to log in once.
+    pub codes: bool,
+}
 
 /// What to do once the limits are known.
 #[derive(Clone, Debug)]
@@ -142,9 +152,9 @@ pub enum News {
     Recent(Vec<Item>, usize),
     /// The items after the one with this id. Of their contents only the types.
     Older(String, Vec<Item>),
-    /// The limits, how many items and bytes there are, and whether passwords and keys are hidden. Nothing
-    /// if the daemon can't tell.
-    Limits(Showing, Option<(Limits, (u32, u64), bool)>),
+    /// The limits, how many items and bytes there are, and what is hidden. Nothing if the daemon
+    /// can't tell.
+    Limits(Showing, Option<(Limits, (u32, u64), Hides)>),
     /// The ids of all items that look like passwords and keys.
     Secrets(Secrets),
     /// Something was picked in the menu of the system tray. The token lets a window come to the front.

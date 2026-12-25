@@ -65,6 +65,48 @@ const PASSWORD_SIGNS: &str = "!@#$%^&*+?~|";
 /// Of code.
 const OPERATORS: [&str; 9] = ["&&", "||", "->", "=>", "==", "!=", "+=", "::", "/"];
 
+/// How the names of variables end that hold a password or token, in capitals.
+const SECRET_NAMES: [&str; 6] = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "_PASS"];
+/// What people write where a password or token has to go.
+const PLACEHOLDERS: [&str; 19] = [
+    "password",
+    "passwd",
+    "mypassword",
+    "secret",
+    "mysecret",
+    "token",
+    "mytoken",
+    "changeme",
+    "change-me",
+    "change_me",
+    "example",
+    "placeholder",
+    "redacted",
+    "todo",
+    "none",
+    "null",
+    "undefined",
+    "true",
+    "false",
+];
+/// How the numbers of payment cards start, and how long those are: Visa, Mastercard, American Express, Discover,
+/// JCB, Diners Club and UnionPay. Not the 13 digits of old Visa cards: barcodes look the same.
+const CARDS: [(std::ops::RangeInclusive<u32>, &[usize]); 13] = [
+    (4000..=4999, &[16, 19]),
+    (5100..=5599, &[16]),
+    (2221..=2720, &[16]),
+    (3400..=3499, &[15]),
+    (3700..=3799, &[15]),
+    (6011..=6011, &[16, 19]),
+    (6440..=6599, &[16, 19]),
+    (3528..=3589, &[16, 19]),
+    (3000..=3059, &[14]),
+    (3095..=3095, &[14]),
+    (3600..=3699, &[14]),
+    (3800..=3999, &[14]),
+    (6200..=6299, &[16, 17, 18, 19]),
+];
+
 /// The ids of their extensions for Chromium and browsers made from it, from the pages where they are offered.
 const PASSWORD_EXTENSIONS: [&str; 10] = [
     "nngceckbapebfimnlniiiahkandclblb", // Bitwarden
@@ -103,13 +145,138 @@ pub fn is_key(text: &str) -> bool {
         })
 }
 
-/// Whether this may be a password.
+/// Whether this is a key, or only gives one to a program: in an address, a header or a variable.
+pub fn holds_key(text: &str) -> bool {
+    is_key(text) || inside(text.trim()).is_some_and(|(value, _)| is_key(value))
+}
+
+/// Whether this may be a password, or hold one, or be the number of a payment card.
 pub fn is_like_password(text: &str) -> bool {
     let text = text.trim();
+    if is_card(text) || inside(text).is_some_and(|(_, is_likely)| is_likely) {
+        return true;
+    }
     // Only if it was copied alone: nobody wants to hide a whole text because of a password in it.
     text.bytes().all(|byte| byte.is_ascii_graphic())
         && !is_address(text)
         && (is_password(text) || is_random(text))
+}
+
+/// What an address, a header or a variable gives as the password or token, and whether it looks like a real one.
+/// Only if there is nothing else in the text.
+fn inside(text: &str) -> Option<(&str, bool)> {
+    if text.contains(['\n', '\r']) {
+        return None;
+    }
+    in_address(text).or_else(|| in_header(text)).or_else(|| in_variable(text))
+}
+
+/// `scheme://user:password@host`, or a token instead of the user.
+fn in_address(text: &str) -> Option<(&str, bool)> {
+    let (scheme, rest) = text.split_once("://")?;
+    let is_scheme =
+        !scheme.is_empty() && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    let (login, host) = rest.split(['/', '?', '#']).next()?.rsplit_once('@')?;
+    if !is_scheme || host.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let (user, password) = login.split_once(':').unwrap_or((login, ""));
+    if is_key(user) {
+        return Some((user, true));
+    }
+    if password.is_empty() {
+        Some((user, is_random(user)))
+    } else {
+        Some((password, !is_placeholder(password)))
+    }
+}
+
+/// `Authorization: Bearer token`, also without the name.
+fn in_header(text: &str) -> Option<(&str, bool)> {
+    let text = without_start(text, "authorization:").unwrap_or(text).trim_start();
+    let value = without_start(text, "bearer ")?.trim_start();
+    let is_token = value.chars().all(|c| c.is_ascii_alphanumeric() || "-._~+/=".contains(c));
+    let is_likely = value.len() >= KEY_LENGTH && value.contains(|c: char| c.is_ascii_digit());
+    is_token.then(|| (value, is_likely && !is_placeholder(value)))
+}
+
+/// `NAME=value`, also with `export`.
+fn in_variable(text: &str) -> Option<(&str, bool)> {
+    let (name, value) = text.strip_prefix("export ").unwrap_or(text).trim_start().split_once('=')?;
+    let is_name = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let quoted = |quote| value.strip_prefix(quote)?.strip_suffix(quote);
+    let value = quoted('"').or_else(|| quoted('\'')).unwrap_or(value);
+    if !is_name || value.contains(char::is_whitespace) {
+        return None;
+    }
+    Some(in_address(value).unwrap_or_else(|| (value, is_likely_value(name, value))))
+}
+
+fn is_likely_value(name: &str, value: &str) -> bool {
+    let has = |test: fn(&u8) -> bool| value.as_bytes().iter().any(test);
+    let is_path = value.split('.').all(|part| part.chars().all(|c| c.is_ascii_alphabetic() || c == '_'));
+    let is_code = value.ends_with([';', ',']) || value.starts_with('=') || is_call(value);
+    if is_placeholder(value) || is_address(value) || is_code || (value.contains('.') && is_path) {
+        return false;
+    }
+    let capitals = name.to_ascii_uppercase();
+    if SECRET_NAMES.iter().any(|end| capitals.ends_with(end)) {
+        // Code has variables with such names too, but those are small, and they get other variables.
+        let least = if has(|byte| !byte.is_ascii_digit()) { 4 } else { 6 };
+        return value.len() >= least && (name == capitals || has(u8::is_ascii_digit));
+    }
+    let is_long = |part: &str| {
+        let has = |test: fn(&u8) -> bool| part.as_bytes().iter().any(test);
+        part.len() >= KEY_LENGTH && has(u8::is_ascii_digit) && has(u8::is_ascii_alphabetic)
+    };
+    is_password(value)
+        || is_random(value)
+        || (capitals.ends_with("KEY") && value.split(|c: char| !c.is_ascii_alphanumeric()).any(is_long))
+}
+
+fn is_placeholder(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    let first = value.chars().next();
+    let is_name = |rest: &str| rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    PLACEHOLDERS.contains(&value.as_str())
+        || value.starts_with("your")
+        || value.ends_with("here")
+        || value.starts_with(['<', '{', '['])
+        || value.contains("${")
+        || value.contains("{{")
+        || value.strip_prefix('$').is_some_and(|rest| rest.starts_with('(') || is_name(rest))
+        || value.chars().all(|c| Some(c) == first)
+}
+
+/// Without a start in small letters, however it is written here.
+fn without_start<'a>(text: &'a str, start: &str) -> Option<&'a str> {
+    let (first, rest) = text.split_at_checked(start.len())?;
+    first.eq_ignore_ascii_case(start).then_some(rest)
+}
+
+/// The number of a payment card, in one piece or in groups. Its last digit confirms the others (Luhn).
+fn is_card(text: &str) -> bool {
+    let sign = if text.contains('-') { '-' } else { ' ' };
+    let groups: Vec<&str> = text.split(sign).collect();
+    let is_grouped =
+        groups.len() == 1 || (groups[0].len() == 4 && groups.iter().all(|group| group.len() >= 2));
+    let digits: Vec<u32> = groups.concat().chars().map_while(|c| c.to_digit(10)).collect();
+    if !is_grouped || digits.len() != groups.concat().len() || digits.len() < 14 {
+        return false;
+    }
+    let start = digits[..4].iter().fold(0, |number, digit| number * 10 + digit);
+    let sum: u32 = digits
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(place, digit)| match place % 2 {
+            0 => *digit,
+            _ => digit * 2 / 10 + digit * 2 % 10,
+        })
+        .sum();
+    CARDS.iter().any(|(starts, lengths)| starts.contains(&start) && lengths.contains(&digits.len()))
+        && sum.is_multiple_of(10)
 }
 
 /// A JSON web token.
@@ -229,6 +396,146 @@ mod tests {
         }
     }
 
+    /// Made up, and only put together here.
+    fn key() -> String {
+        ["gh", "p_16C7e42F292c6912E7710c838347Ae178B4a"].concat()
+    }
+
+    #[test]
+    fn keys_are_found_inside_addresses_headers_and_variables() {
+        let token = ["eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N"].concat();
+        for key in [key(), token] {
+            for text in [
+                format!("https://{key}@github.com/a/b.git"),
+                format!("https://x-access-token:{key}@github.com/a/b.git"),
+                format!("https://{key}:x-oauth-basic@github.com/a/b.git"),
+                format!("Authorization: Bearer {key}"),
+                format!("authorization:bearer {key}\n"),
+                format!("Bearer {key}"),
+                format!("export GITHUB_TOKEN={key}"),
+                format!("GITHUB_TOKEN=\"{key}\""),
+                format!("anything='{key}'"),
+            ] {
+                assert!(holds_key(&text), "{text}");
+            }
+            for text in [
+                format!("curl -H \"Authorization: Bearer {key}\" https://example.com"),
+                format!("GITHUB_TOKEN={key}\nPORT=80"),
+                format!("GITHUB_TOKEN={key} cargo run"),
+                format!("let token = \"{key}\";"),
+                format!("My token is {key}"),
+            ] {
+                assert!(!holds_key(&text) && !is_like_password(&text), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_holds_a_password_is_a_guess() {
+        let visa = ["4111 1111", " 1111 1111"].concat();
+        for text in [
+            "postgres://user:pass@host/db",
+            "redis://:hunter2@localhost:6379",
+            "mongodb+srv://admin:Xy7%21k@cluster0.example.net/?retryWrites=true",
+            "https://aB3xK9mP2vL5qR8t@example.com/a.git",
+            "Authorization: Bearer 5d41402abc4b2a76b9719d911017c592",
+            "bearer de305d54-75b4-431b-adb2-eb6b9e546014",
+            "export DB_PASSWORD=sunshine",
+            "DB_PASS='correct-horse'",
+            "client_secret=ab12cd34",
+            "API_KEY=5d41402abc4b2a76b9719d911017c592",
+            "LOGIN=Summer2024!",
+            "DATABASE_URL=postgres://user:pass@host/db",
+            &visa,
+            &visa.replace(' ', "-"),
+            &visa.replace(' ', ""),
+            "3782 822463 10005",
+            "5555555555554444",
+            "2223003122003222",
+            "6011111111111117",
+            "3530111333300000",
+            "30569309025904",
+        ] {
+            assert!(is_like_password(text), "{text}");
+            assert!(!holds_key(text), "only a guess, or it would be deleted: {text}");
+        }
+    }
+
+    #[test]
+    fn what_only_looks_like_that_is_not() {
+        for text in [
+            // Addresses
+            "https://example.com",
+            "https://user@example.com/a.git",
+            "ssh://git@github.com/a/b.git",
+            "git@github.com:a/b.git",
+            "https://example.com:8080/a:b@c",
+            "https://medium.com/@someone/a-post-1234",
+            "user:password@localhost",
+            "postgres://user:password@localhost/db",
+            "postgres://user:${DB_PASSWORD}@host/db",
+            "postgres://user:$DB_PASSWORD@host/db",
+            "postgres://user:<password>@host/db",
+            "postgres://user:****@host/db",
+            "https://user:your-token@example.com",
+            // Headers
+            "Bearer",
+            "Bearer bonds",
+            "Bearer token",
+            "Bearer ${TOKEN}",
+            "Bearer $TOKEN",
+            "Bearer <token>",
+            "Authorization: Bearer YOUR_TOKEN_2_GOES_HERE",
+            "Authorization: Bearer",
+            // Variables
+            "${TOKEN}",
+            "TOKEN=${TOKEN}",
+            "TOKEN=$TOKEN",
+            "TOKEN=",
+            "export TOKEN=\"\"",
+            "PASSWORD=password",
+            "PASSWORD=changeme",
+            "PASSWORD=xxxxxxxx",
+            "SHOW_PASSWORD=true",
+            "MAX_TOKENS=4096",
+            "MIN_PASSWORD=12",
+            "PATH=/usr/bin",
+            "export PATH=/usr/bin:/bin",
+            "export PATH=$HOME/.local/bin:$PATH",
+            "EDITOR=vim",
+            "RUST_LOG=debug",
+            "PORT=8080",
+            "PRIMARY_KEY=user_id",
+            "CACHE_KEY=linux-x64-node-22",
+            "COMMIT=5d41402abc4b2a76b9719d911017c592",
+            "SITE_URL=https://example.com/a",
+            "token=getToken();",
+            "token=self.token",
+            "password=password",
+            "secret=other",
+            "a==b",
+            // Numbers
+            "4111 1111 1111 1112", // the last digit is wrong
+            "1234567890123456",    // an order
+            "4006381333931",       // a barcode
+            "9999 9999 9999 9995", // no card starts like that
+            "4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",
+            "+20 100 123 4567",
+            "+49 30 1234567890",
+            "01001234567",
+            "DE89 3704 0044 0532 0130 00",
+            "EG380019000500000000263180002",
+            "1798202015305",
+            "1798202015305123",
+            "20261225101500",
+            "2026-12-25 10:15:00",
+            "490154203237518", // a phone's own number (IMEI)
+            "978-3-16-148410-0",
+        ] {
+            assert!(!is_like_password(text) && !holds_key(text), "{text}");
+        }
+    }
+
     #[test]
     fn everyday_copies_are_not() {
         for text in [
@@ -263,7 +570,7 @@ mod tests {
             "let Key1 = \"sk-proj-Ab12Cd34Ef56Gh78Ij90\";",
             "sk-learn-is-a-python-library",
         ] {
-            assert!(!is_like_password(text) && !is_key(text), "{text}");
+            assert!(!is_like_password(text) && !holds_key(text), "{text}");
         }
     }
 }

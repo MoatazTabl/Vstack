@@ -241,7 +241,7 @@ fn finds_arabic_digits_that_were_saved_before() {
         }
         db.execute("UPDATE items SET folded = ? WHERE n = ?", rusqlite::params![old, row.0]).unwrap();
     }
-    db.execute_batch("PRAGMA user_version = 6").unwrap();
+    db.execute_batch("ALTER TABLE items DROP COLUMN lasts; PRAGMA user_version = 6").unwrap();
     drop(db);
 
     let mut store = Store::resume(&path).unwrap();

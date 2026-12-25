@@ -13,6 +13,7 @@ const CLEAR_TIMEOUT_MS = 60000;  // takes seconds with many large pinned copies
 const SEARCH_LIMIT = 50;
 // What the daemon itself answers. Other errors mean that it isn't there or didn't answer in time.
 const REJECTIONS = ['org.freedesktop.DBus.Error.Failed', 'org.freedesktop.DBus.Error.InvalidArgs'];
+const NEWER = 'org.freedesktop.DBus.Error.NotSupported';
 
 Gio._promisify(Gio.DBusConnection.prototype, 'call');
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
@@ -28,6 +29,7 @@ let saved = false;
 // These two outlive the screen lock as well, so nobody is told twice.
 let damagedFile = '';
 let rejected = false;
+let toldNewer = false;
 
 const string = value => GLib.Variant.new_string(value.toWellFormed().replaceAll('\0', ''));
 const children = variant => Array.from({length: variant.n_children()}, (_, i) => variant.get_child_value(i));
@@ -63,8 +65,10 @@ export class Daemon {
      * @param {Function} onExpired called with the ids of copies that were removed: they were over a limit,
      *     or passwords and keys
      * @param {Function} onSecrets called with the ids of all passwords and keys, and of what only looks like one
+     * @param {Function} onNewer called once if a later version made the history, so this one can't open it
      */
-    constructor(onRecent, onPinned, onRejected, onDamaged, onExpired, onSecrets) {
+    constructor(onRecent, onPinned, onRejected, onDamaged, onExpired, onSecrets, onNewer) {
+        this._onNewer = onNewer;
         this._onRecent = onRecent;
         this._onPinned = onPinned;
         this._onRejected = onRejected;
@@ -252,6 +256,10 @@ export class Daemon {
         if (this._cancellable.is_cancelled() || this._warned === error.message)
             return;
         this._warned = error.message;
+        if (!toldNewer && error instanceof GLib.Error && Gio.DBusError.get_remote_error(error) === NEWER) {
+            toldNewer = true;
+            this._onNewer();
+        }
         console.warn(`Vstack: the history service can't be reached: ${error.message}`);
     }
 

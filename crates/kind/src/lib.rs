@@ -7,6 +7,12 @@ pub use text::{Rank, fold, fold_char, is_arabic_digit, is_plain_arabic};
 
 pub const URI_LIST: &str = "text/uri-list";
 
+/// Whether this looks like a code that is sent to log in once.
+pub fn is_code(text: &str) -> bool {
+    let text = text.trim();
+    (6..=8).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 pub fn is_image(mime: &str) -> bool {
     mime.starts_with("image/")
 }
@@ -373,6 +379,16 @@ mod tests {
             }
         }
         assert_eq!(Tab::named("else"), None);
+    }
+
+    #[test]
+    fn codes_have_6_to_8_digits_and_nothing_else() {
+        assert!(["123456", " 1234567\n", "12345678"].iter().all(|text| is_code(text)));
+        assert!(
+            ["", "12345", "123456789", "12 34 56", "123-456", "12345a", "١٢٣٤٥٦"]
+                .iter()
+                .all(|text| !is_code(text))
+        );
     }
 
     #[test]

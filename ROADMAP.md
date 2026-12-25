@@ -29,6 +29,9 @@ Found by trying everyday cases after milestone 3.
 
 **Passwords and keys** (done)
 - What is certainly one is covered in the list and deleted a minute after its last use, unless it is pinned: copies from password managers, keys with a known form, and what the user says is one.
+- Also inside an address, a header or a variable that was copied alone. Without a known form it is only hidden, like the numbers of payment cards.
+- One-time codes have a setting of their own, off at first.
+- Not found: a key in the query of an address (`?key=`). Many of those are public, and deleting them would be worse.
 - What only looks like one is covered, but never deleted. The user can say that it isn't one.
 - It can be turned off.
 
@@ -127,7 +130,7 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 ## Milestone 5: ready for daily use
 
-- More settings for GNOME: its page only has the switch for hiding passwords and keys.
+- More settings for GNOME: its page only has the switches for hiding passwords, keys and one-time codes.
 - Notice when another GNOME extension uses Super+V too, and say so.
 - Top bar icon for GNOME: pause capture, clear history, settings.
 - Start at login.

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use vstack_ipc::Item;
 
 use crate::files::{self, Known};
-use crate::kind::{Kind, Part, color_values, parts};
+use crate::kind::{Kind, Part, color_values, is_code, parts};
 use crate::large::is_image;
 use crate::links;
 use crate::list::Excerpt;
@@ -45,9 +45,10 @@ pub enum Secret {
 }
 
 impl Secret {
-    fn about(self, pinned: bool) -> &'static str {
+    fn about(self, text: &str, pinned: bool) -> &'static str {
         match self {
             _ if pinned => "Pinned, password or key",
+            Self::Certain if is_code(text) => "Code, deleted soon",
             Self::Certain => "Password or key, deleted soon",
             Self::Guessed => "Looks like a password",
         }
@@ -62,7 +63,7 @@ pub fn face(item: &Item, kind: Kind, around: Around, excerpt: Option<&Excerpt>, 
             "id": item.id,
             "title": "•".repeat(12),
             "place": place,
-            "details": secret.about(item.pinned),
+            "details": secret.about(&item.text, item.pinned),
             "icon": around.icon,
             "kind": "text",
             "secret": true,
@@ -161,12 +162,14 @@ fn file_icon(path: &str, known: &Known) -> String {
 
 /// In the window beside the list, instead of a password or key.
 pub fn covered(item: &Item, secret: Secret, around: Around) -> Value {
+    let is_code = secret == Secret::Certain && is_code(&item.text);
     json!({
         "id": item.id,
         "kind": "secret",
-        "title": "Password or key",
+        "title": if is_code { "Code" } else { "Password or key" },
         "text": match secret {
             _ if item.pinned => "Hidden, but kept because it is pinned.",
+            _ if is_code => "Hidden, and deleted five minutes after its last use.\nPin it to keep it.",
             Secret::Certain => "Hidden, and deleted a minute after its last use.\nPin it to keep it.",
             Secret::Guessed => "Hidden, because it looks like a password.\nThat is only a guess, so it is kept.",
         },

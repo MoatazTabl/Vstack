@@ -41,7 +41,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Tray icon:** a click opens Vstack. Its menu can pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
 - **Theme:** light, dark, or like KDE. You can pick one in the settings.
-- **Settings:** the shortcut, the theme, how much history to keep, whether to hide passwords and keys, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
+- **Settings:** the shortcut, the theme, how much history to keep, whether to hide passwords, keys and one-time codes, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
 - **Shortcut:** click "Change" and press the new keys. Vstack names what uses them already, and only takes them if you want that. Keys that are needed to type, copy or paste are refused.
 - **Excluded apps:** copies made in these apps are never saved. Wayland doesn't tell which app a copy comes from, so Vstack goes by the app that has the focus, or had it half a second before.
 - **After an update:** if a part of the old version is still running, the list says so and has a button to restart it.
@@ -153,11 +153,14 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 
 - The history is in `~/.local/share/vstack/history.db` on Linux. Only your user can read it, but it is **not encrypted**. Besides each copy, it holds what kind it is, the app it came from, when it was copied and last pasted, and how often it was pasted. For copies from before Vstack remembered that, it stays unknown.
 - Passwords are skipped if the app marks them, in the way that each system has for it (`x-kde-passwordManagerHint` on Linux).
-- Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`) or from its extension in Chromium, Chrome and similar browsers, keys in a form that only keys have, such as those of GitHub, and whatever you call a password.
-- Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess.
+- Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`) or from its extension in Chromium, Chrome and similar browsers, keys in a form that only keys have, such as those of GitHub, and whatever you call a password. Such a key also counts inside an address (`https://KEY@github.com/a/b.git`), a header (`Authorization: Bearer KEY`) or a variable (`export NAME=KEY`), if that is all you copied.
+- Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess. That includes an address with a password in it (`postgres://user:pass@host/db`), a token or password in a header or variable, and the numbers of payment cards.
+- A longer text, a command or code is never hidden because of a password in it. Nor are placeholders, such as `${TOKEN}`.
+- **One-time codes:** the settings can also hide copies of only 6 to 8 digits, and delete them five minutes after you last used them. This is off at first, because dates and order numbers look the same.
 - **You decide:** "It's a password" and "Not a password" are in the actions (Tab) on KDE, and in the editor (Ctrl+E) on GNOME. "Not a password" stays, also if you copy the same thing again.
 - **What Vstack can't know:** a simple password, such as `sunshine`, that you copy from a note, from an extension in Firefox, or from a password field after making it visible. Say that it's a password, or pause Vstack first. While a password field shows dots, browsers copy nothing from it, and the password managers built into Chromium and Firefox mark what they copy.
 - To turn all this off, use the settings on KDE, or `gnome-extensions prefs vstack@moataztabl.github.io` on GNOME.
+- **After going back to an older Vstack:** it doesn't open a history that a newer one made, and doesn't change it either. It tells you once to update. Versions from before this was added can't tell.
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.

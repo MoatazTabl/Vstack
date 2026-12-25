@@ -66,7 +66,7 @@ Item {
             color: Theme.second
             height: 40
             size: 12
-            text: "None yet. What you copy in a password manager is hidden and deleted after a minute, as long as the switch above is on."
+            text: "None yet. What you copy in a password manager is hidden and deleted after a minute, as long as \"Hide passwords and keys\" is on."
             visible: root.excluded.length === 0
             width: root.width - 76
             wrapMode: Text.Wrap
