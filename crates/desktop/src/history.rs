@@ -52,6 +52,10 @@ impl Saved {
         question(&service).map_err(trouble)
     }
 
+    pub fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
+        self.ask(|service| service.thumbnail(id)).ok().flatten()
+    }
+
     pub fn image(&self, id: &str) -> Option<(String, File)> {
         let files = self.ask(|service| service.open_large(id));
         let files = files.inspect_err(|error| eprintln!("vstack: an image can't be loaded: {error}")).ok()?;
@@ -140,6 +144,10 @@ impl History for Here {
 
     fn hide_codes(&self, hide: bool) -> Result<()> {
         self.0.ask(|service| service.set_hide_codes(hide))
+    }
+
+    fn keep_thumbnail(&self, id: &str, picture: &[u8]) -> Result<()> {
+        self.0.ask(|service| service.keep_thumbnail(id, picture))
     }
 
     fn damaged_file(&self) -> Result<String> {

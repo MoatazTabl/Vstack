@@ -2,6 +2,7 @@
 #include "ui.h"
 
 #include <QAbstractListModel>
+#include <QBuffer>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QFontDatabase>
@@ -33,6 +34,8 @@ char *vstack_call(const char *request);
 void vstack_free(char *text);
 void vstack_wake();
 int vstack_picture(const char *id);
+size_t vstack_thumbnail(const char *id, uint8_t *to, size_t room);
+void vstack_keep_thumbnail(const char *id, const uint8_t *picture, size_t size);
 }
 
 /// The clips of the list. There may be thousands, so the views only get those around the visible ones.
@@ -534,9 +537,18 @@ public:
         connect(m_view, &QQuickWindow::frameSwapped, this, [this] {
             qInfo("vstack: popup drawn after %.1f ms", m_clock.nsecsElapsed() / 1e6);
         }, Qt::SingleShotConnection);
+        if (const qint64 pressed = std::exchange(m_pressed, 0)) {
+            // On the thread that draws, or it would also measure what this one does after that.
+            connect(m_view, &QQuickWindow::frameSwapped, this, [pressed] {
+                const auto now = std::chrono::system_clock::now().time_since_epoch();
+                const qint64 drawn = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
+                qInfo("vstack: first frame %.1f ms after the shortcut", (drawn - pressed) / 1e3);
+            }, Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
+        }
     }
 
     void deliver(const QVariantMap &message) {
+        m_pressed = message.value(QStringLiteral("pressed"), m_pressed).toLongLong();
         if (const auto rows = message.constFind(QStringLiteral("rows")); rows != message.constEnd()) {
             emit rowsComing();
             m_rows.update(rows->toList(), message.value(QStringLiteral("before")).toInt(),
@@ -640,6 +652,8 @@ private:
     QRegion m_region;
     QSet<int> m_held;
     QElapsedTimer m_clock;
+    /// When the shortcut was pressed, in microseconds since 1970, or 0.
+    qint64 m_pressed = 0;
     int m_repeats = 0, m_tokens = 0, m_place = 0;
     bool m_recording = false, m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
 };
@@ -681,6 +695,11 @@ public:
     QImage requestImage(const QString &id, QSize *size, const QSize &wanted) override {
         const QString name = QUrl::fromPercentEncoding(id.toUtf8());
         const QString how = name.section(u'/', 0, 0), where = name.section(u'/', 1, 1), what = name.section(u'/', 2);
+        const bool isThumb = how == u"thumb" && wanted.isValid();
+        const bool isKept = isThumb && where == u"clip" && wanted.width() <= KEPT && wanted.height() <= KEPT;
+        if (isKept)
+            if (const QImage image = kept(what); !image.isNull())
+                return finished(image, wanted, size);
         QFile file;
         if (where == u"clip") {
             const int opened = vstack_picture(what.toUtf8().constData());
@@ -698,24 +717,53 @@ public:
         const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
         if (turned)
             full.transpose(); // the way it is shown
-        const bool isThumb = how == u"thumb";
+        // Reading a small one is fast anyway.
+        const bool keeps = isKept && qint64(full.width()) * full.height() > 500'000;
         QSize target = full;
-        if (isThumb && wanted.isValid())
-            target = full.scaled(wanted, Qt::KeepAspectRatioByExpanding);
+        if (isThumb)
+            target = full.scaled(keeps ? QSize(KEPT, KEPT) : wanted, Qt::KeepAspectRatioByExpanding);
         else if (const QSize most = how == u"full" || !wanted.isValid() ? QSize(4096, 4096) : wanted;
                  full.width() > most.width() || full.height() > most.height())
             target = full.scaled(most, Qt::KeepAspectRatio);
         if (full.isValid() && target != full)
             reader.setScaledSize((turned ? target.transposed() : target).expandedTo(QSize(1, 1)));
         QImage image = reader.read();
+        if (keeps && !image.isNull()) {
+            image = image.copy((image.width() - KEPT) / 2, (image.height() - KEPT) / 2, KEPT, KEPT);
+            keep(what, image);
+        }
         if (isThumb && !image.isNull())
-            image = rounded(image, wanted.isValid() ? wanted : image.size());
+            return finished(image, wanted, size);
         if (size)
             *size = image.size();
         return image;
     }
 
 private:
+    /// How wide and high the kept thumbnails are: enough for a screen at three times the size.
+    static constexpr int KEPT = 96;
+
+    static QImage kept(const QString &id) {
+        QByteArray bytes(64 * 1024, Qt::Uninitialized);
+        const size_t size = vstack_thumbnail(id.toUtf8().constData(), reinterpret_cast<uint8_t *>(bytes.data()), bytes.size());
+        return QImage::fromData(QByteArrayView(bytes).first(size), "PNG");
+    }
+
+    static void keep(const QString &id, const QImage &image) {
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        if (buffer.open(QIODevice::WriteOnly) && image.save(&buffer, "PNG"))
+            vstack_keep_thumbnail(id.toUtf8().constData(), reinterpret_cast<const uint8_t *>(bytes.constData()), bytes.size());
+    }
+
+    static QImage finished(const QImage &image, const QSize &wanted, QSize *size) {
+        const QImage thumb =
+            rounded(image.scaled(wanted, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation), wanted);
+        if (size)
+            *size = thumb.size();
+        return thumb;
+    }
+
     /// The middle of it, with round corners.
     static QImage rounded(const QImage &image, const QSize &size) {
         QImage thumb(size, QImage::Format_ARGB32_Premultiplied);

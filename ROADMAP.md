@@ -62,9 +62,13 @@ Found by trying everyday cases after milestone 3.
 **Arabic digits** (done)
 - 2026 finds ٢٠٢٦, and the other way round. What was saved before is indexed again once.
 
-**Search index in memory** (a prototype, not used yet)
-- It finds the same exact matches as the index of SQLite, which a test compares. `cargo bench -p vstack-core --bench indexes` measures both.
-- To decide: whether it replaces the index of SQLite. The history file would be up to half as large. The table of whole words in there isn't used anymore, and would go too.
+**Search index in memory** (done)
+- It replaces the index of SQLite. Both found the same in 150 random histories. The history file is a third to a half smaller, and is converted once.
+- It needs more memory: about 3 MB instead of 1 MB for 5,000 short copies, and 15 MB instead of 6 MB if each has 1.2 KB.
+- `cargo bench -p vstack-core --bench indexes` measures it.
+
+**Small pictures of images** (done)
+- Saved the first time an image is in the list, so that scrolling doesn't read the large ones again.
 
 **Undo delete** (done)
 - Ctrl+Z brings back the last delete or "Clear all" for 10 seconds, with pins and order.

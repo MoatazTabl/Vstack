@@ -65,6 +65,8 @@ pub trait History {
     fn set_limits(&self, limits: Limits) -> Result<()>;
     fn hide_secrets(&self, hide: bool) -> Result<()>;
     fn hide_codes(&self, hide: bool) -> Result<()>;
+    /// Keep the small picture of an image.
+    fn keep_thumbnail(&self, id: &str, picture: &[u8]) -> Result<()>;
     /// Where the last damaged file is kept, if there was one.
     fn damaged_file(&self) -> Result<String>;
 
@@ -136,6 +138,8 @@ pub fn run(
                 sync.secrets();
                 sync.limits(Showing::Update);
             }
+            // Without one the list only takes longer. An older daemon keeps none.
+            Ok(Request::KeepThumbnail(id, picture)) => drop(sync.history.keep_thumbnail(&id, &picture)),
             Ok(Request::Restart) => sync.restart(),
             Ok(Request::Change(change)) => {
                 sync.queue.push(change);

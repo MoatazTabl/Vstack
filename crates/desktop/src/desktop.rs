@@ -136,7 +136,7 @@ extern "C" fn copied(json: *const c_char) {
 }
 
 extern "C" fn shortcut() {
-    desktop().news.send(News::Open);
+    vstack_app::pressed(&desktop().news);
 }
 
 extern "C" fn picked(what: c_int) {
@@ -270,6 +270,10 @@ impl System for Vstack {
 
     fn image(&self, id: &str) -> Option<(String, File)> {
         self.saved.image(id)
+    }
+
+    fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
+        self.saved.thumbnail(id)
     }
 
     fn folders(&self) -> &Folders {

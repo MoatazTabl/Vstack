@@ -140,6 +140,37 @@ unsafe extern "C" fn vstack_picture(id: *const std::ffi::c_char) -> std::ffi::c_
     image(&id).map_or(-1, |(_, file)| descriptor(file))
 }
 
+/// Writes the small picture of an item to `to`, and returns how long it is. 0 if there is none that fits.
+///
+/// # Safety
+/// `id` ends with a zero, and `to` has room for `room` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vstack_thumbnail(id: *const std::ffi::c_char, to: *mut u8, room: usize) -> usize {
+    // SAFETY: the caller promises that.
+    let id = unsafe { std::ffi::CStr::from_ptr(id) }.to_string_lossy();
+    let is_new = lock(&NEW).as_ref().is_some_and(|new| new.contains_key(&*id));
+    match if is_new { None } else { system().thumbnail(&id) } {
+        Some(picture) if picture.len() <= room => {
+            // SAFETY: it fits, and nobody else knows this vector.
+            unsafe { picture.as_ptr().copy_to_nonoverlapping(to, picture.len()) };
+            picture.len()
+        }
+        _ => 0,
+    }
+}
+
+/// Keep the small picture of an item for the next time.
+///
+/// # Safety
+/// `id` ends with a zero, and `picture` has `size` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vstack_keep_thumbnail(id: *const std::ffi::c_char, picture: *const u8, size: usize) {
+    // SAFETY: the caller promises that.
+    let (id, picture) = unsafe { (std::ffi::CStr::from_ptr(id), std::slice::from_raw_parts(picture, size)) };
+    // After the item itself, if that isn't saved yet.
+    system().request(crate::Request::KeepThumbnail(id.to_string_lossy().into(), picture.into()));
+}
+
 #[cfg(unix)]
 fn descriptor(file: File) -> std::ffi::c_int {
     std::os::fd::IntoRawFd::into_raw_fd(file)

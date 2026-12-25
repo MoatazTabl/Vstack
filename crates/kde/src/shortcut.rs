@@ -127,7 +127,7 @@ async fn run(news: Mailbox) -> zbus::Result<()> {
     news.send(News::Shortcut(current(&shortcuts).await?));
     while let Some(press) = presses.next().await {
         if press.args().is_ok_and(|args| args.action == ACTION[1]) {
-            news.send(News::Open);
+            vstack_app::pressed(&news);
         }
     }
     Ok(())

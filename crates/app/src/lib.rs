@@ -14,7 +14,7 @@ mod ui;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,8 +31,8 @@ use pause::{Left, Pause};
 use queue::Change;
 use settings::Settings;
 
-/// What Vstack needs from the system that it runs on. Nothing here may take long, except for `apps`, `icons` and
-/// `image`: answers come later, as `News`.
+/// What Vstack needs from the system that it runs on. Nothing here may take long, except for `apps`, `icons`,
+/// `image` and `thumbnail`: answers come later, as `News`.
 pub trait System: Send + Sync {
     fn order(&self, order: Order);
     /// For the history. Done in this order.
@@ -60,6 +60,8 @@ pub trait System: Send + Sync {
     fn apps(&self, running: &[String]) -> Vec<App>;
     /// The image of an item and its type, from the history.
     fn image(&self, id: &str) -> Option<(String, File)>;
+    /// Its small picture, if the history has one.
+    fn thumbnail(&self, id: &str) -> Option<Vec<u8>>;
     fn folders(&self) -> &Folders;
 }
 
@@ -113,6 +115,8 @@ pub enum Request {
     SetLimits(Limits),
     HideSecrets(bool),
     HideCodes(bool),
+    /// The small picture of an item.
+    KeepThumbnail(String, Vec<u8>),
     /// Replace the daemon, and then us if we are the older one.
     Restart,
 }
@@ -228,6 +232,17 @@ impl Mailbox {
             ui::wake();
         }
     }
+}
+
+/// When the shortcut was pressed last, in microseconds since 1970.
+static PRESSED: AtomicU64 = AtomicU64::new(0);
+
+/// The shortcut was pressed. Call it on whatever thread hears that first, so that all of the way to the popup is
+/// measured.
+pub fn pressed(news: &Mailbox) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    PRESSED.store(now.as_micros() as u64, Ordering::Relaxed);
+    news.send(News::Open);
 }
 
 /// Tell when something happened, for tests that ask for it with `VSTACK_DEBUG`. The interface does the same.

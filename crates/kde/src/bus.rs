@@ -38,6 +38,8 @@ trait Daemon {
         large: &[(&str, Fd<'_>)],
     ) -> zbus::Result<(bool, String)>;
     fn open_large(&self, id: &str) -> zbus::Result<Vec<(String, OwnedFd)>>;
+    fn thumbnail(&self, id: &str) -> zbus::Result<Vec<u8>>;
+    fn keep_thumbnail(&self, id: &str, picture: &[u8]) -> zbus::Result<()>;
     fn touch(&self, id: &str) -> zbus::Result<()>;
     fn pasted(&self, id: &str, at: i64) -> zbus::Result<()>;
     fn remove(&self, id: &str) -> zbus::Result<()>;
@@ -183,19 +185,27 @@ fn file_of(file: OwnedFd) -> File {
     std::os::fd::OwnedFd::from(file).into()
 }
 
+/// The daemon, for the thread that reads images.
+async fn images() -> zbus::Result<DaemonProxy<'static>> {
+    static BUS: OnceLock<Connection> = OnceLock::new();
+    let bus = match BUS.get() {
+        Some(bus) => bus,
+        None => {
+            let bus = Connection::session().await?;
+            BUS.get_or_init(|| bus)
+        }
+    };
+    DaemonProxy::builder(bus).destination(APP_ID).path(OBJECT_PATH).build().await
+}
+
+/// The small picture of an item, from the daemon. One from before that has none.
+pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
+    block_on(async { images().await?.thumbnail(id).await }).ok().filter(|picture| !picture.is_empty())
+}
+
 /// The image of an item and its type, from the daemon.
 pub fn image(id: &str) -> Option<(String, File)> {
-    static BUS: OnceLock<Connection> = OnceLock::new();
-    let opened = block_on(async {
-        let bus = match BUS.get() {
-            Some(bus) => bus,
-            None => {
-                let bus = Connection::session().await?;
-                BUS.get_or_init(|| bus)
-            }
-        };
-        DaemonProxy::builder(bus).destination(APP_ID).path(OBJECT_PATH).build().await?.open_large(id).await
-    });
+    let opened = block_on(async { images().await?.open_large(id).await });
     let files =
         opened.inspect_err(|error| eprintln!("vstack-kde: an image can't be loaded: {error}")).ok()?;
     files.into_iter().find(|(mime, _)| large::is_image(mime)).map(|(mime, file)| (mime, file_of(file)))
@@ -289,6 +299,10 @@ impl History for Daemon<'_> {
 
     fn hide_codes(&self, hide: bool) -> Result<()> {
         ask(self.proxy.set_hide_codes(hide))
+    }
+
+    fn keep_thumbnail(&self, id: &str, picture: &[u8]) -> Result<()> {
+        ask(self.proxy.keep_thumbnail(id, picture))
     }
 
     fn damaged_file(&self) -> Result<String> {

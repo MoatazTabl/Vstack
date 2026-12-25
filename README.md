@@ -161,6 +161,7 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - **What Vstack can't know:** a simple password, such as `sunshine`, that you copy from a note, from an extension in Firefox, or from a password field after making it visible. Say that it's a password, or pause Vstack first. While a password field shows dots, browsers copy nothing from it, and the password managers built into Chromium and Firefox mark what they copy.
 - To turn all this off, use the settings on KDE, or `gnome-extensions prefs vstack@moataztabl.github.io` on GNOME.
 - **After going back to an older Vstack:** it doesn't open a history that a newer one made, and doesn't change it either. It tells you once to update. Versions from before this was added can't tell.
+- **The search index** is only in memory. An update from a version that kept it in the history file removes it from there once, which needs some free space on the disk.
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
@@ -168,7 +169,7 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 
 ## Known limits
 
-- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk with the search index. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. On KDE you can change the limits in the settings; lowering one deletes older copies after a minute. The choice is in `~/.local/share/vstack/limits`.
+- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. On KDE you can change the limits in the settings; lowering one deletes older copies after a minute. The choice is in `~/.local/share/vstack/limits`.
 - On GNOME, the popup lists the latest 200 copies and every pinned one; search finds the rest.
 - The heading of a day, and its place in the list, come from when a copy was last copied or pasted.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
@@ -176,7 +177,7 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.
 - Text over 64 KB can't be edited before pasting.
 - A copy over 50 MB (100 KB on GNOME) is not saved, and you get a notice.
-- Anything over 64 KB, and every image, is a file of its own in `~/.local/share/vstack/history.files`. It is passed on as an open file, so it never has to fit in the memory of Vstack. It is overwritten and deleted together with its copy.
+- Anything over 64 KB, and every image, is a file of its own in `~/.local/share/vstack/history.files`. It is passed on as an open file, so it never has to fit in the memory of Vstack. It is overwritten and deleted together with its copy. A large image also has a small picture for the list beside it, which is deleted with it, or as soon as the image is hidden.
 - GNOME doesn't show images and long text that the KDE version saved.
 - Formatted pastes need Xwayland and a small helper process, started with the first formatted copy. Without it, Vstack pastes plain text.
 - VS Code's built-in terminal can't be told apart from its editor.
@@ -192,7 +193,7 @@ gjs -m tests/sequence.test.js   # paste order
 tests/daemon.sh                 # the extension's side of the daemon, against a real one
 cargo test                      # storage, search and the rules of the popup
 cargo test -p vstack-service    # also random histories; SEED=7 repeats one of them
-cargo bench -p vstack-core      # search over 5,000 items, and SQLite's index against one in memory
+cargo bench -p vstack-core      # search over 5,000 items, and the index with up to 100,000
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
 tests/desktop/mac.sh Vstack.app pictures                          # on a Mac; fills the clipboard and presses keys
 cargo run -p vstack-desktop --example try -- path/to/vstack.exe   # the same on Windows

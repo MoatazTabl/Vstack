@@ -22,7 +22,9 @@ use vstack_logic::state;
 use crate::copy::{self, Copied};
 use crate::large::{self, Files};
 use crate::settings::{Settings, Theme};
-use crate::{Hides, Limits, Mailbox, News, Order, Picked, Request, Showing, export, lock, system, trace};
+use crate::{
+    Hides, Limits, Mailbox, News, Order, PRESSED, Picked, Request, Showing, export, lock, system, trace,
+};
 
 pub struct App {
     inbox: mpsc::Receiver<News>,
@@ -390,7 +392,11 @@ impl App {
                 trace("shortcut heard");
                 self.look();
                 self.show(false); // the times have changed
-                self.messages.push(json!({"toggle": true, "calm": self.is_calm(), "light": self.is_light()}));
+                // 0 if it was opened in another way.
+                let pressed = PRESSED.swap(0, Ordering::Relaxed);
+                self.messages.push(json!({
+                    "toggle": true, "calm": self.is_calm(), "light": self.is_light(), "pressed": pressed,
+                }));
                 return false;
             }
             News::Shortcut(shortcut) => {

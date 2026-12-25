@@ -430,15 +430,31 @@ mod windows {
         let pasted = field.pasted();
         check("Ctrl+V pastes it again", pasted == "first copy", &format!(": {pasted:?}"));
 
+        // Enough to know how long opening takes.
+        while vstack.says("first frame") < 50 {
+            let before = vstack.says("first frame");
+            vstack.open();
+            press(&[VK_ESCAPE]);
+            pump(250);
+            if vstack.says("first frame") == before {
+                break;
+            }
+        }
         let log = vstack.log();
         let mut times: Vec<f64> = log
             .lines()
-            .filter_map(|line| line.split_once("popup drawn after ")?.1.split(' ').next()?.parse().ok())
+            .filter_map(|line| line.split_once("first frame ")?.1.split(' ').next()?.parse().ok())
             .collect();
         times.sort_by(f64::total_cmp);
         if !times.is_empty() {
-            let (middle, last) = (times[times.len() / 2], times[times.len() - 1]);
-            println!("The popup was drawn after {middle} ms (median of {}, slowest {last} ms)", times.len());
+            let at = |percent: usize| times[(times.len() * percent / 100).min(times.len() - 1)];
+            println!(
+                "The first frame came {} ms after the shortcut (median of {}), 95% within {} ms, the slowest after {} ms",
+                at(50),
+                times.len(),
+                at(95),
+                at(100)
+            );
         }
         let problems: Vec<&str> = log
             .lines()

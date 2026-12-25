@@ -59,6 +59,16 @@ impl History {
         Ok(files.into_iter().map(|(mime, file)| (mime, OwnedFd::from(file).into())).collect())
     }
 
+    /// The small picture of an image. Empty if there is none.
+    fn thumbnail(&self, id: &str) -> fdo::Result<Vec<u8>> {
+        Ok(self.0.thumbnail(id).map_err(to_fdo)?.unwrap_or_default())
+    }
+
+    /// Keep one, so that the list doesn't have to read the image again.
+    fn keep_thumbnail(&self, id: &str, picture: Vec<u8>) -> fdo::Result<()> {
+        self.0.keep_thumbnail(id, &picture).map_err(to_fdo)
+    }
+
     fn touch(&self, id: &str) -> fdo::Result<()> {
         self.0.touch(id).map_err(to_fdo)
     }

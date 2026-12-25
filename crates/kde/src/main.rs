@@ -85,6 +85,10 @@ impl System for Kde {
         bus::image(id)
     }
 
+    fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
+        bus::thumbnail(id)
+    }
+
     fn folders(&self) -> &Folders {
         &self.folders
     }

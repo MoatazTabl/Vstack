@@ -6,6 +6,7 @@
 # before it is pasted, and passwords and keys, and with PART=days only older copies, links, the menu in the
 # system tray and the settings. That one also needs sqlite3 or python3. PART=start tries the first start, the
 # shortcut, excluded apps, and with OLD=folder also an update while the daemon of another build is running.
+# PART=speed opens the popup 50 times, and tells how long its first frame takes from the shortcut on.
 # PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`.
 # With BIN=target/debug it tries the programs in that folder instead of the installed ones.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
@@ -125,6 +126,16 @@ if [ "${SCREENS:-1}" = 2 ]; then
     exit $failed
 fi
 for text in one two three; do printf $text | wl-copy; sleep 0.4; done
+if [ "${PART:-}" = speed ]; then
+    press move 640,360 click wait 500
+    for _ in $(seq 50); do press $open wait 350 key 1 wait 250; done
+    grep -oP 'first frame \K[0-9.]+' ~/vstack.log | sort -n > ~/frames.txt
+    count=$(wc -l < ~/frames.txt)
+    expect 'every opening is measured' 50 "$count"
+    echo "The first frame came $(sed -n "$((count / 2 + 1))p" ~/frames.txt) ms after the shortcut (median of $count)," \
+        "95% within $(sed -n "$((count * 95 / 100 + 1))p" ~/frames.txt) ms, the slowest after $(tail -1 ~/frames.txt) ms"
+    exit $failed
+fi
 if [ "${PART:-}" = order ]; then
     found() { count "$1"; }
     paste='key 29+47 wait 600'
@@ -311,6 +322,15 @@ if [ "${PART:-}" = images ]; then
         "$(find "$XDG_RUNTIME_DIR/vstack/images" -type f | wc -l) $(find ~/Pictures -type f | wc -l)"
     # Reading the first image above counted as a paste, so the second one was next.
     same 'but what is on the clipboard stays whole' image/png ~/large.png
+    # A white image of 1000 by 800: large enough to keep a small picture for the list.
+    small() { find ~/.local/share/vstack/history.files -name '*.small' | wc -l; }
+    base64 -d <<< iVBORw0KGgoAAAANSUhEUgAAA+gAAAMgAQAAAACYY3WQAAABcElEQVR42u3NMQEAAAwCIPuX1g579kAB0k+x2+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u/1kxzIwLGgTkxEAAAAASUVORK5CYII= |
+        wl-copy --type image/png
+    sleep 0.6
+    press $open wait 700
+    expect 'the list keeps a small picture of a large image' '1 2' "$(small) $(saved)"
+    press key 29+42+111 wait 300 key 1 wait 12500
+    expect 'which is deleted with it' '0 0' "$(small) $(saved)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi
@@ -516,6 +536,7 @@ if [ "${PART:-}" = start ]; then
         printf '[D-BUS Service]\nName=io.github.MoatazTabl.Vstack\nExec=%s/vstack-daemon\n' "$OLD" > "$service"
         dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig > /dev/null
         kill "$(daemon)"; sleep 0.4
+        mv ~/.local/share/vstack ~/new-history # the old one runs on what it made itself
         printf 'to the old one' | wl-copy; sleep 0.8
         expect 'a daemon from another build is noticed' "*but the daemon is 'old'*" "$(cat ~/vstack.log)"
         expect 'and still used' 1 "$(count 'to the old one')"
@@ -524,6 +545,11 @@ if [ "${PART:-}" = start ]; then
         # "Restart" is in the last line of the popup. There is no systemd here, so it can only say that.
         press $open wait 500 move 932,698 wait 100 click wait 900 key 1 wait 300
         expect 'the button asks for a restart' '*the restart failed*' "$(cat ~/vstack.log)"
+        kill "$(daemon)"; sleep 0.4
+        expect 'the new daemon takes over its history' 1 "$(count 'to the old one')" # starts it
+        kill "$(daemon)"; sleep 0.4
+        rm -r ~/.local/share/vstack
+        mv ~/new-history ~/.local/share/vstack
     fi
     # As if a newer version was here before. Everything is tried again for a while, but that is told once.
     file=~/.local/share/vstack/history.db
