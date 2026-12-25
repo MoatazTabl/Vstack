@@ -124,3 +124,12 @@ fn remove(path: &Path) -> io::Result<()> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_key_of_releases_is_a_whole_one() {
+        assert!(super::is_on());
+        minisign_verify::PublicKey::from_base64(super::key()).unwrap();
+    }
+}
