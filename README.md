@@ -11,10 +11,15 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 1 | Popup beside the mouse, with sample cards | Done |
 | 2 | Real copy and paste, with or without formatting | Done |
 | 3 | Stored history, full search, automatic checks | Done |
-| 4 | First: fixes from the review. Second: pause, excluded apps and history limits. A: better search, undo and pasting in order. B: images, files and full view | Next |
-| 5 | Settings, top bar icon, start at login, `.deb` installer | Planned |
-| 6 | KDE, Windows and macOS | KDE and Windows: early versions. macOS: first version, not tried on a real Mac yet |
-| 7 | Search text inside screenshots | Planned |
+| 4 | A stable base: checks that pass, more secrets recognised, version 0.1 | Next |
+| 5 | The shell: every feature becomes a module that can be turned off | Planned |
+| 6 | Network speed: which apps are downloading, and how fast | Planned |
+| 7 | File shelf | Planned |
+| 8 | Send and receive with LocalSend | Planned |
+| 9 | Flyouts for media, volume and lock keys | Planned |
+| 10 | Panel widget and visualizer | Planned |
+| 11 | Windows | Early version of the clipboard |
+| 12 | macOS | First version of the clipboard, not tried on a real Mac yet |
 
 Details are in the [roadmap](ROADMAP.md).
 

@@ -1,22 +1,235 @@
 # Roadmap
 
-What is left to build. Milestones 1 to 3 are done; the [README](README.md) describes what works today. Work stops for review after each milestone, and between the parts of milestone 4.
+Vstack grows from a clipboard history into one small app with several modules: the clipboard, network speed, a file shelf, sending to other devices, and flyouts for media, volume and lock keys. The [README](README.md) describes what works today. Work stops for review after each milestone.
 
-## Milestone 4, first: fixes from the review
+It has two aims, in this order:
 
-Found by trying everyday cases after milestone 3.
+1. **Light and fast.** It uses almost no processor time and little memory, and the clipboard popup never gets slower because of another module.
+2. **The quickest way to move things** between apps and devices.
 
-**Popup**
-- Only 5 one-line copies fit at once, because the icons are stacked. Put them side by side, so about 8 fit.
-- Skip blank lines in the preview, and label copies that contain only spaces. Pasting stays exact.
-- Add a small search icon to the header, so people know they can type to search.
-- Home, End, Page Up and Page Down move through the list.
-- The search box keeps its height when typing Arabic.
+## Modules
+
+Every module can be turned off, and works without the others.
+
+| Module | What it does | Status |
+|---|---|---|
+| Clipboard | History, search, preview, pasting in order | Works on KDE. Early versions on Windows and macOS |
+| Network speed | Which apps are downloading or uploading, and how fast | Milestone 6 |
+| File shelf | Holds files, images, text and links while you go where they belong | Milestone 7 |
+| LocalSend | Sends to and receives from phones and computers nearby | Milestone 8 |
+| Media | What is playing, its controls, and what comes next | Milestone 9 |
+| Volume | The volume of the system and of each app | Milestone 9 |
+| Lock keys | Shows when Caps Lock, Num Lock or Scroll Lock changes | Milestone 9 |
+| Panel widget | Media, the visualizer and the network speed in the taskbar, panel or menu bar | Milestone 10 |
+
+KDE comes first, then Windows, then macOS. GNOME keeps the clipboard; the other modules don't come there for now.
+
+## Low use of processor and memory
+
+This is part of every milestone, not something for the end. A module that is over a limit isn't done.
+
+**Three states.** Each module is always in one of them:
+
+- **Off:** nothing is loaded. No thread, no connection, no memory.
+- **Waiting:** it only listens for events of the system, such as a new copy or a new track. It never looks at something again and again.
+- **Visible:** it may do its full work, such as drawing or measuring, and stops when it is hidden.
+
+**Limits.** These are targets. The first step is to measure where Vstack is today.
+
+| | Target |
+|---|---|
+| Processor, nothing visible | Below 0.1% of one core on average, and no timers |
+| Memory, only the clipboard, nothing visible | Not more than before the modules |
+| Memory, all modules on, nothing visible | Below 100 MB for all programs of Vstack together |
+| From the key press to the first picture of the clipboard | Below 50 ms in 95 of 100 cases, with all modules on |
+| Network speed, while visible | Below 1% of one core |
+| Visualizer, while music plays | Below 3% of one core, and nothing when it is paused or hidden |
+| Memory after a day of use | The same as after the first hour, within 10 MB |
+
+- Memory is counted with shared parts split between the programs that use them (PSS on Linux).
+- A script measures all of this, and its numbers are compared before and after each module.
+- Windows, pictures and helpers are only made when they are needed, and given back afterwards.
+
+## How it is built
+
+| Part | What it does | Network |
+|---|---|---|
+| Main program | The popup, flyouts, shelf, tray icon and settings | None. It may ask the kernel about connections, but can't make any. That needs one more line in its service: `AF_NETLINK` |
+| `vstack-daemon` | The history | None |
+| `vstack-net` | LocalSend. Runs only while it sends or may receive | Local network |
+| Panel widget | A small widget for Plasma, and a program of its own on Windows, so a crash there can't touch the clipboard | None |
+
+- `crates/app` does two things now: it holds the window together, and it is the clipboard. These are split into a shell and a clipboard module. The shell has the windows, tray, shortcuts, settings, theme and translations, which all modules share.
+- What a module decides is tested without a window, as in `crates/logic`. Each system only adds what it does differently.
+- A module that fails is turned off with a notice. The others go on.
+- All texts can be translated. English and Arabic come first, with the layout from right to left.
+
+## Milestone 4: a stable base
 
 **Checks**
+- The checks that failed on GitHub have fixes. Run all of them once by hand, to see that they pass, also on Windows and macOS.
+- On Windows, the latest copy came late in the test. The popup selects it now when it arrives. Find out from the log why it is late.
+- Then resume the checks: the quick ones with every change, and all of them once a week. That is prepared in `ci.yml`.
 - Run the extension's JavaScript unit tests on GitHub too.
 
-## Milestone 4, second: privacy and limits
+**History** (done)
+- Recognise more secrets: addresses with a password or token in them, `Bearer` lines, `NAME=token`, and card numbers.
+- An older Vstack refuses to open the history of a newer one, and leaves it as it is.
+- The search index is only in memory. See "Clipboard" below.
+
+**Release**
+- A license, and version 0.1. GitHub makes, signs and publishes a release when a version tag is pushed, and Vstack updates itself on Windows and macOS. For Arch Linux each release has a repository for pacman.
+- Later the Arch package in the AUR.
+- Measure processor use, memory and the time to open, as the starting point for the limits above.
+
+**Done when** all checks pass, and Vstack was used every day for a week without a problem.
+
+## Milestone 5: the shell and its modules
+
+- Split `crates/app` into the shell and the clipboard module, without changing what the user sees.
+- The three states, with a test that a module which is off costs nothing.
+- A page in the settings to turn modules on and off. New modules start off after an update.
+- Shared settings: on which screen, light or dark, how see-through, and hiding while a game or a video fills the screen.
+- Translations, with Arabic.
+
+**Done when** the clipboard works as before, opens as fast, and needs no more memory.
+
+## Milestone 6: network speed
+
+The smallest new module, so it also proves that the three states work.
+
+- The total speed, down and up.
+- A list of the apps that use the network now, with their icon and speed, the fastest first.
+- How much each app has used since the module was opened.
+- Only measured while it is visible, once per second. Nothing is saved, and it never looks at what is sent or where to.
+- A small speed in the panel is possible, but off by default: it is the one thing that has to measure all the time.
+
+**How, on each system**
+
+| | Total | For each app |
+|---|---|---|
+| KDE | From `/proc/net/dev` | The kernel counts the bytes of each TCP connection, and tells every user (`sock_diag`). `/proc` tells which app has it |
+| Windows | From the system | Needs an administrator, so it is optional and a small service of its own |
+| macOS | From the system | `nettop` can tell, but is said to need much processor time. Measure that first |
+
+- Tried on Linux as a normal user: one look at 314 connections took 0.44 ms of processor time, and the speed was right. That was without finding the app of each connection, which is still to be measured.
+- Not done by reading every packet, as the helper of KDE's System Monitor does. That needs more rights, and has used a whole core with many connections.
+- **What it can't tell:** the kernel doesn't count bytes for UDP, which browsers use for much video (QUIC). The rest of the total is shown as "Other", never guessed. The same goes for programs of other users, such as pacman, which runs as root.
+- **To find out:** whether the name and progress of a file that is downloading can be shown too. The kernel doesn't know them. Plasma does for some apps, such as Dolphin, and for browsers with its add-on.
+
+**Done when** a download over TCP in Firefox, Chromium and Steam is shown with the right speed, within 10%, and everything stops when it is hidden.
+
+## Milestone 7: the file shelf
+
+- Drop files, folders, images, text and links on it, go somewhere else, and drag them out again. One, several or all.
+- Four ways to open it: shake the mouse while dragging, the edge of the screen, a shortcut, and the tray icon.
+- Put a copy from the clipboard on the shelf, and copy from the shelf.
+- Preview, pin, undo, and copy or move when dragging out.
+- It only remembers where a file is. Removing it from the shelf never deletes the file. Only what has no file, such as an image from a web page, is saved until it is removed.
+- A file that was moved or deleted is marked, and stays until the user removes it.
+- Text is dragged out as text, not as a file.
+
+**First steps**
+- Try whether KWin tells where the mouse is during a drag. Wayland doesn't, but a script of KWin may. Without it, the edge and the shortcut remain.
+- The script finds the shake by itself, and only then tells Vstack. The droplet can use the same one, instead of loading a script for each copy.
+
+**Done when** files go between Dolphin, Firefox, Chromium, VS Code and a chat app, on two screens.
+
+## Milestone 8: LocalSend
+
+- Send a copy, or what is on the shelf, to any device with the LocalSend app.
+- Then receive: files land in Downloads and on the shelf, text on the clipboard.
+- Receiving is off by default. It can be on for 10 minutes, or always. Every transfer has to be accepted.
+- Names of files are cleaned, the free space is checked first, and what was only half received is deleted.
+- A hidden password is never sent without asking.
+- `vstack-net` starts when it is needed and ends by itself. It looks for devices only while the list of them is open.
+- If the LocalSend app is running already, both want the same port. Vstack says so.
+- Later, perhaps: a QR code with an address, so a phone can fetch a file without an app.
+
+The README says that Vstack never uses the network. It has to say then that only this module does, and only on the local network.
+
+**Done when** it works in both directions with the official app on Android and iPhone, also with a file of 2 GB, while memory stays the same.
+
+## Milestone 9: flyouts
+
+Everything that [FluentFlyout](https://fluentflyout.com/) does, built from scratch. Its code is under the GPL, so none of it is copied.
+
+**Media**
+- Cover, title, artist, play, pause, next and back. Seek, shuffle and repeat where the player allows it.
+- "Up next" when the track changes. It goes away after a few seconds.
+- Choose which apps count as players, and what to show if there are several.
+- On KDE through MPRIS. Covers from the internet are off by default, because the main program has no network.
+
+**Volume**
+- The volume of the system and of each app, mute, and the choice of the output.
+- Plasma shows its own volume popup, and turning that off also hides its others. So this flyout is optional.
+
+**Lock keys**
+- A short notice for Caps Lock, Num Lock and Scroll Lock.
+
+**For all of them**
+- Layouts, the place on the screen, how long they stay, and the color of the cover as an accent.
+- They never take the focus.
+
+**Done when** it works with Spotify, Firefox, Chromium and VLC, and a player that crashes leaves nothing behind.
+
+## Milestone 10: the panel widget
+
+- A widget for the Plasma panel: the track with its controls, and if wanted the network speed. Long titles can scroll, and it can hide while nothing plays.
+- A visualizer that moves with the sound. It listens only while music plays and the widget is visible.
+- A click opens the flyout, the shelf or the clipboard.
+
+## Milestone 11: Windows
+
+One interface for every system, made with Qt, in `ui/`. Each system only gets its own window placement, shortcut, copy detection and paste.
+
+- First the clipboard on a real computer: how fast it opens, the look of the glass, several screens with different scaling, and pasting into Office, browsers and terminals. Vstack opens in about 45 ms in the tests on GitHub.
+- Check that typing never gets slower because of Win+V, which needs to see every key.
+- Update it on a real computer: so far that was only tried with Wine.
+- An installer, and a signature so that Windows doesn't warn.
+- Starting Vstack again while it runs should open the popup.
+- Then the modules, in the same order as on KDE. Media comes from the media controls of Windows.
+- The widget in the taskbar comes last. Windows has no official way for that, and updates may break it.
+
+## Milestone 12: macOS
+
+- First the clipboard on a real Mac. It pastes in the tests on GitHub. The shortcut is Control+Command+V, because Command+V pastes there.
+- Try an update there: macOS may not let one app replace another without asking.
+- A signature, which needs a paid Apple developer account.
+- Then the shelf, LocalSend and network speed, with an icon in the menu bar.
+- Media comes last. Since macOS 15.4 apps can't ask what is playing without a way around it, and that may stop working.
+
+## Later
+
+**Search text inside screenshots**
+- Find an image by the words in it, in Arabic or English.
+- Runs on this computer only, in the background, never while the popup opens.
+- Needs a text recognition program such as Tesseract, so it is optional and off by default.
+- First step: measure accuracy, speed and memory on real screenshots, then decide whether to build it.
+
+## Clipboard
+
+What the module can do, and what is left. Unless it says otherwise, KDE is the version that is worked on.
+
+**Still to do**
+- Popup on GNOME: only 5 one-line copies fit at once, because the icons are stacked. Put them side by side, so about 8 fit.
+- Popup on GNOME: a small search icon in the header, Home, End, Page Up and Page Down, and a search box that keeps its height when typing Arabic.
+- Skip blank lines in the preview, and label copies that contain only spaces. Pasting stays exact.
+- Copies that carry only HTML.
+- Try input methods such as Chinese in the search field.
+- The shortcut in keyboard layouts where the V key gives neither V nor ر, which is what Arabic gives.
+- Test in a real session, and paste into browsers, VS Code, Files and LibreOffice.
+- Test with a screen reader.
+- The first open after start sometimes takes more than 16 ms. Measure it in a real session and fix it if it happens there.
+
+**GNOME, when there is time**
+- Pause, excluded apps, and more settings: its page only has the switches for hiding passwords, keys and one-time codes.
+- Notice when another extension uses Super+V too, and say so.
+- Top bar icon: pause capture, clear history, settings.
+- A `.deb` package for Ubuntu.
+- Check whether the extension can show the same popup instead of its own. GNOME doesn't let other programs place a window beside the pointer.
+
+### Privacy and limits
 
 **Pause capture** (done on KDE, still to do on GNOME)
 - Pause for 10 minutes, or until turned back on. The popup shows when capture is paused.
@@ -39,7 +252,7 @@ Found by trying everyday cases after milestone 3.
 - Short numeric codes are deleted after a few minutes. Optional and off by default, because it will sometimes guess wrong.
 - Pinned copies are never deleted this way.
 
-## Milestone 4, part A: better search, undo and pasting in order
+### Search, undo and pasting in order
 
 **Search typed in the wrong keyboard layout** (done)
 - `lvpfh` typed with the English layout finds "مرحبا", and `اثممخ` finds "hello".
@@ -79,7 +292,7 @@ Found by trying everyday cases after milestone 3.
 - Select a few copies in the popup. Each paste then gives the next one, for example to fill in a form.
 - A pill at the top of the screen shows the next one, and its × cancels the rest. So does a new copy.
 
-## Milestone 4, part B: images, files and full view
+### Images, files and full view
 
 **Images** (done on KDE)
 - Saved and pasted byte for byte, never resized or recompressed.
@@ -113,14 +326,11 @@ Found by trying everyday cases after milestone 3.
 **Less memory**
 - The daemon takes over formatted pasting from the separate helper process, which uses about 21 MB.
 
-## The new design
+### The design
 
 Tinted glass, one color per kind of copy, and a preview that drips out of the list like honey. KDE comes first; GNOME keeps its current look until then.
 
 **Done on KDE:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
-
-**Still to do, in this order**
-- Send a copy to a phone with LocalSend.
 
 **Timeline** (done on KDE)
 - Scroll back through the history by day, with a heading for each day.
@@ -132,21 +342,7 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 - It never takes the focus or a click, and it doesn't move if animations are turned off in the system.
 - On KDE a small KWin script tells where the pointer is. On Wayland an app only learns that while its own window is under it, so other systems need their own way.
 
-## Milestone 5: ready for daily use
-
-- More settings for GNOME: its page only has the switches for hiding passwords, keys and one-time codes.
-- Notice when another GNOME extension uses Super+V too, and say so.
-- Top bar icon for GNOME: pause capture, clear history, settings.
-- Start at login.
-- A `.deb` package for Ubuntu.
-- Publish the Arch package in the AUR, so CachyOS can install it by name. Needs a public repository and a license.
-- Test in a real session, and paste into browsers, VS Code, Files and LibreOffice.
-- Test with a screen reader.
-- The first open after start sometimes takes more than 16 ms. Measure it in a real session and fix it if it happens there.
-
-## Milestone 6: other systems
-
-One interface for every system, made with Qt, in `ui/`. The history, search and list are Rust. Each system only gets its own window placement, shortcut, copy detection and paste.
+### What the systems share
 
 Qt was the only one of the toolkits tried on KDE that opened in under 50 ms on every screen setup and got every step of typing Arabic right. The others were iced, GPUI, Slint, GTK, a web view and Electron.
 
@@ -157,33 +353,10 @@ What the systems share is tested on Linux, Windows and macOS. Apart from `crates
 - `crates/app`: what the popup and the settings do, on KDE, Windows and macOS. This one needs Qt.
 - `crates/logic`: the list, tabs, links, paste order, QR codes, and changes that wait for the service.
 
-**KDE Plasma:** an early version in `crates/kde` works on Wayland. Next, in this order:
-
-- Try input methods such as Chinese in the search field.
-- Copies that carry only HTML.
-- The shortcut in keyboard layouts where the V key gives neither V nor ر, which is what Arabic gives.
-
-**GNOME:** check whether the extension can show the same popup instead of its own. GNOME doesn't let other programs place a window beside the pointer.
-
-**Windows:** an early version in `crates/desktop`. It was tried with Wine, where the popup is drawn after 37 ms, and has a test for real Windows. Next, in this order:
-
-- Try it on a real computer: how fast it opens, the look of the glass, several screens with different scaling, and pasting into Office, browsers and terminals.
-- Update it on a real computer: so far that was only tried with Wine.
-- An installer, and a signature so that Windows doesn't warn.
-- Starting Vstack again while it runs should open the popup.
-
-**macOS:** the same program, with its own `ui/mac.mm`. The shortcut is Control+Command+V, because Command+V pastes there. It has never run on a real Mac yet, so that is next, and then an update there: macOS may not let one app replace another without asking. Then a signature, which needs a paid Apple developer account.
-
-## Milestone 7: search text inside screenshots
-
-- Find an image by the words in it, in Arabic or English.
-- Runs on this computer only, in the background, never while the popup opens.
-- Needs a text recognition program such as Tesseract, so it is optional and off by default.
-- First step: measure accuracy, speed and memory on real screenshots, then decide whether to build it.
-
 ## Decided against
 
 - Quick paste with Ctrl+1 to 9
-- Syncing between devices in the background: Vstack only sends a copy when you ask it to
+- Syncing between devices in the background: Vstack only sends something when you ask it to
 - AI features
-- Tags, scripting and themes: pins, tabs for each kind and good search cover most of it
+- Notes, a calendar, tasks and a camera mirror: they don't move things between apps or devices
+- Tags, scripting and packs of themes: pins, tabs for each kind and good search cover most of it
