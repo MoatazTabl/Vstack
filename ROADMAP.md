@@ -48,6 +48,10 @@ Found by trying everyday cases after milestone 3.
 - The matching words are highlighted.
 - Only the card changes. Pasting still gives the full, exact copy.
 
+**Search index in memory** (a prototype, not used yet)
+- It finds the same as the index of SQLite, which a test compares. `cargo bench -p vstack-core --bench indexes` measures both.
+- To decide: whether it replaces the index of SQLite. The history file would be up to half as large.
+
 **Undo delete** (done)
 - Ctrl+Z brings back the last delete or "Clear all" for 10 seconds, with pins and order.
 - It uses the physical key, so it works with the Arabic layout.

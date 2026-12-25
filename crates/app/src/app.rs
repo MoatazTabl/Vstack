@@ -13,7 +13,7 @@ use vstack_logic::face::{self, Around, Secret};
 use vstack_logic::files::{self, Known};
 use vstack_logic::kind::{Kind, Tab, color_values};
 use vstack_logic::links;
-use vstack_logic::list::List;
+use vstack_logic::list::{List, Texts};
 use vstack_logic::pause::{Left, Pause};
 use vstack_logic::queue::Change;
 use vstack_logic::sequence::Sequence;
@@ -50,6 +50,10 @@ pub struct App {
     full: Option<Item>,
     /// The chosen item still has to be loaded, to be pasted like this.
     loading: Option<(String, Paste)>,
+    /// Looks through the recent items, so that typing never waits for it.
+    looker: mpsc::Sender<(u64, Texts)>,
+    /// The list is still the one from before the last letter.
+    looking: bool,
     /// For the interface.
     messages: Vec<Value>,
     /// The rows that it has.
@@ -95,6 +99,8 @@ enum Call {
     Search {
         text: String,
     },
+    /// Show what the last search found, before a key does something with it.
+    Settle,
     Tab {
         tab: usize,
     },
@@ -194,6 +200,18 @@ enum Call {
     Restart,
 }
 
+/// Runs until the app is gone.
+fn look_through(texts: &mpsc::Receiver<(u64, Texts)>, news: &Mailbox) {
+    while let Ok(mut latest) = texts.recv() {
+        // More may have been typed since.
+        while let Ok(later) = texts.try_recv() {
+            latest = later;
+        }
+        let (number, texts) = latest;
+        news.send(News::Matching(number, texts.look()));
+    }
+}
+
 impl App {
     pub fn new(
         inbox: mpsc::Receiver<News>,
@@ -202,6 +220,9 @@ impl App {
         pause: Arc<Mutex<Pause>>,
         settings: Settings,
     ) -> Self {
+        let (looker, texts) = mpsc::channel();
+        let news = mailbox.clone();
+        thread::spawn(move || look_through(&texts, &news));
         let mut app = Self {
             inbox,
             searches,
@@ -218,6 +239,8 @@ impl App {
             mailbox,
             full: None,
             loading: None,
+            looker,
+            looking: false,
             messages: Vec::new(),
             shown: Vec::new(),
         };
@@ -297,6 +320,13 @@ impl App {
                 self.list.load(items, count);
                 self.show(false);
                 self.messages.push(json!({"ready": true}));
+                return false;
+            }
+            News::Matching(number, matching) => {
+                if self.looking && number == self.searches.load(Ordering::Relaxed) {
+                    self.list.finish_search(matching);
+                    self.show(true);
+                }
                 return false;
             }
             News::Found(number, items) if number == self.searches.load(Ordering::Relaxed) => {
@@ -420,7 +450,11 @@ impl App {
 
     /// Tell the interface what is in the list. After a search it starts at the top again, otherwise the
     /// same item stays selected.
-    fn show(&mut self, restart: bool) {
+    fn show(&mut self, mut restart: bool) {
+        if std::mem::take(&mut self.looking) {
+            self.list.finish_search(HashMap::new()); // it looks through the rest itself
+            restart = true;
+        }
         let ids = (0..self.list.len()).filter_map(|index| Some(self.list.get(index)?.id.as_str()));
         self.learn_icons(ids.map(|id| self.list.origin(id).0.to_string()).collect());
         let items = || (0..self.list.len()).filter_map(|index| self.list.get(index));
@@ -485,6 +519,8 @@ impl App {
                 self.search(String::new());
             }
             Call::Search { text } => self.search(text),
+            Call::Settle if self.looking => self.show(true),
+            Call::Settle => {}
             Call::Tab { tab } => {
                 self.list.show_tab(Tab::ALL.get(tab).copied().unwrap_or_default());
                 self.search_all(); // the daemon only looked for what the last tab shows
@@ -696,9 +732,14 @@ impl App {
 
     /// Show what matches, first from the recent items and then also from the full history.
     fn search(&mut self, query: String) {
-        self.list.search(query);
+        let texts = self.list.start_search(query);
         self.search_all();
-        self.show(true);
+        let number = self.searches.load(Ordering::Relaxed);
+        self.looking = !texts.is_empty() && self.looker.send((number, texts)).is_ok();
+        if !self.looking {
+            self.list.finish_search(HashMap::new());
+            self.show(true);
+        }
     }
 
     /// Ask for matches from the full history.

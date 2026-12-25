@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::search::{fold, fold_char};
+use crate::search::{fold, fold_char, is_plain_arabic};
 
 pub(crate) const EXCERPT_CHARS: usize = 400;
 /// A list shows about this much of the first line. A match in there doesn't need an excerpt.
@@ -40,9 +40,10 @@ impl Wanted {
     }
 }
 
-fn words(text: &str) -> impl Iterator<Item = (usize, usize)> {
+pub(crate) fn words(text: &str) -> impl Iterator<Item = (usize, usize)> {
     let start = |word: &str| word.as_ptr() as usize - text.as_ptr() as usize;
-    text.split(|c: char| !c.is_alphanumeric())
+    // The first is only quicker.
+    text.split(|c: char| !(is_plain_arabic(c) || c.is_alphanumeric()))
         .filter(|word| !word.is_empty())
         .map(move |word| (start(word), start(word) + word.len()))
 }
@@ -61,7 +62,8 @@ pub(crate) fn excerpt_at_start(start: &str, phrase: &str, wanted: &Wanted) -> Op
             places.iter().map(|&(place, _)| place).max().filter(|_| places.len() == sets.len())?
         }
     };
-    (start_of_excerpt(start, unfolded(start, place)) == 0).then(|| (start.into(), marks(start, wanted)))
+    (start_of_excerpt(start, unfolded(start, place)) == 0)
+        .then(|| (start.into(), marks(start, &folded, wanted)))
 }
 
 /// The start of the text, or the lines from the match on if it wouldn't be visible there.
@@ -74,7 +76,7 @@ pub(crate) fn excerpt(text: &str, folded: &str, phrase: &str, wanted: &Wanted) -
     let start = place.map_or(0, |place| start_of_excerpt(text, unfolded(text, place)));
     let mut excerpt: String = if start > 0 { "…".into() } else { String::new() };
     excerpt.extend(text[start..].chars().take(EXCERPT_CHARS));
-    let marks = marks(&excerpt, wanted);
+    let marks = marks(&excerpt, &fold(excerpt.chars()), wanted);
     (excerpt, marks)
 }
 
@@ -119,19 +121,22 @@ fn start_of_excerpt(text: &str, place: usize) -> usize {
 }
 
 /// In characters, in order and without overlaps.
-fn marks(text: &str, wanted: &Wanted) -> Vec<(u32, u32)> {
-    let folded = fold(text.chars());
-    let mut places = wanted.places(&folded, true);
+fn marks(text: &str, folded: &str, wanted: &Wanted) -> Vec<(u32, u32)> {
+    let mut places = wanted.places(folded, true);
     if places.is_empty() {
         return Vec::new();
     }
     places.sort_unstable();
     // Which character each byte of the folded text came from.
-    let sources: Vec<u32> = text
-        .chars()
-        .zip(0..)
-        .flat_map(|(c, index)| fold_char(c).flat_map(move |c| std::iter::repeat_n(index, c.len_utf8())))
-        .collect();
+    let mut sources: Vec<u32> = Vec::with_capacity(folded.len());
+    for (c, index) in text.chars().zip(0..) {
+        let bytes = match c {
+            '\0'..='\x7f' => 1,
+            _ if is_plain_arabic(c) => 2,
+            _ => fold_char(c).map(char::len_utf8).sum(),
+        };
+        sources.extend(std::iter::repeat_n(index, bytes));
+    }
     let mut marks: Vec<(u32, u32)> = Vec::new();
     for (start, end) in places {
         let (start, end) = (sources[start], sources[end - 1] + 1);

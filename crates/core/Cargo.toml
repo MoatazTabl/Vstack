@@ -6,8 +6,14 @@ rust-version.workspace = true
 
 [dependencies]
 vstack-kind = { path = "../kind" }
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
+# Finds text in memory several times faster than the standard library.
+memchr = "2"
 
 [[bench]]
 name = "search"
+harness = false
+
+[[bench]]
+name = "indexes"
 harness = false

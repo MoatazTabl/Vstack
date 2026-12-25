@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params};
 use vstack_kind::Kind;
 
+use crate::memory::Index;
 use crate::search::fold;
 use crate::{Error, Item, Result, is_damage, large};
 
@@ -170,6 +171,8 @@ pub struct Store {
     pub(crate) db: Connection,
     /// Every distinct word, one per line. Read on the first typo search after a change.
     pub(crate) vocabulary: Option<String>,
+    /// Used instead of the indexes in the file, if it is there.
+    pub(crate) index: Option<Index>,
     last_batch: i64,
     /// Where large contents are.
     folder: PathBuf,
@@ -236,9 +239,25 @@ impl Store {
         }
         let last_batch =
             db.query_row("SELECT coalesce(max(abs(batch)), 0) FROM removed", [], |row| row.get(0))?;
-        let store = Self { db, vocabulary: None, last_batch, folder };
+        let store = Self { db, vocabulary: None, index: None, last_batch, folder };
         let _ = store.sweep(); // what a crash left behind. It is tried again
         Ok(store)
+    }
+
+    /// Search with an index in memory from now on, instead of the ones in the file. They find the same.
+    /// This is a prototype, to compare them: the ones in the file are still kept up to date.
+    pub fn search_in_memory(&mut self) -> Result<()> {
+        self.index = Some(Index::load(&mut self.db)?);
+        Ok(())
+    }
+
+    /// After something was deleted, so that it isn't in memory any longer than in the file.
+    fn forget(&mut self) -> Result<()> {
+        self.vocabulary = None;
+        match &mut self.index {
+            Some(index) => index.refresh(&self.db),
+            None => Ok(()),
+        }
     }
 
     /// Save a copy as the newest item. An identical one is moved to the top instead, takes over
@@ -431,8 +450,8 @@ impl Store {
         if items > STEP_ITEMS || (items > 1 && bytes > STEP_BYTES as f64) {
             return self.remove_most(WIPED, batch);
         }
-        self.vocabulary = None;
         self.db.execute(&format!("DELETE FROM items WHERE {WIPED}"), [batch])?;
+        self.forget()?;
         self.sweep()
     }
 
@@ -494,12 +513,12 @@ impl Store {
             over.query_map([now, SECRET_SECONDS], |row| row.get(0))?.collect::<Result<Vec<String>>>()?
         };
         if !ids.is_empty() {
-            self.vocabulary = None;
             let tx = self.db.transaction()?;
             for id in &ids {
                 tx.execute("DELETE FROM items WHERE id = ?", [id])?;
             }
             tx.commit()?;
+            self.forget()?;
         }
         Ok(ids)
     }
@@ -535,7 +554,6 @@ impl Store {
 
     /// Delete many items and give the space back. Fast if not much is left. `which` is fixed SQL.
     fn remove_most(&mut self, which: &str, value: Option<i64>) -> Result<()> {
-        self.vocabulary = None;
         // Taking items out of the indexes one by one is very slow: 2,000 short ones took 15 s.
         // Instead, the indexes are emptied and filled again with what is left.
         let tx = self.db.transaction()?;
@@ -547,6 +565,7 @@ impl Store {
         )?;
         tx.execute_batch(DELETE_TRIGGER)?;
         tx.commit()?;
+        self.forget()?;
         self.sweep()?;
         // The copies are gone by now. A file that can't shrink, on a full disk for example, is no
         // reason to report that clearing failed.
@@ -584,12 +603,12 @@ impl Store {
             }
         }
         if !items.is_empty() {
-            self.vocabulary = None;
             let tx = self.db.transaction()?;
             for id in &items {
                 tx.execute("DELETE FROM items WHERE id = ?", [id])?;
             }
             tx.commit()?;
+            self.forget()?;
             self.sweep()?;
         }
         Ok(items)

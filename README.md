@@ -177,7 +177,7 @@ gjs -m tests/sequence.test.js   # paste order
 tests/daemon.sh                 # the extension's side of the daemon, against a real one
 cargo test                      # storage, search and the rules of the popup
 cargo test -p vstack-service    # also random histories; SEED=7 repeats one of them
-cargo bench -p vstack-core      # search over 5,000 items
+cargo bench -p vstack-core      # search over 5,000 items, and SQLite's index against one in memory
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
 tests/desktop/mac.sh Vstack.app pictures                          # on a Mac; fills the clipboard and presses keys
 cargo run -p vstack-desktop --example try -- path/to/vstack.exe   # the same on Windows

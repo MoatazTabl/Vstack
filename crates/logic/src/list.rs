@@ -47,6 +47,10 @@ pub struct List {
     /// Where the daemon found the query, in recent items too.
     excerpts: HashMap<String, Excerpt>,
     query: String,
+    /// Whether `found` and `excerpts` are still those of the last query, like the rows.
+    outdated: bool,
+    /// Whether each item matches it, as far as somebody looked.
+    matching: HashMap<String, bool>,
     tab: Tab,
     rows: Vec<Row>,
     /// What each item is, once it was asked for.
@@ -194,14 +198,30 @@ impl List {
 
     /// Show what matches, or everything if the query is empty.
     pub fn search(&mut self, query: String) {
+        self.start_search(query);
+        self.filter();
+    }
+
+    /// The same, but first somebody else can look through these texts, because that may take a while. What
+    /// they find goes to `finish_search`. If something else happens before, the list looks itself.
+    pub fn start_search(&mut self, query: String) -> Texts {
         self.query = query;
-        self.found.clear();
-        self.excerpts.clear();
+        self.matching.clear();
+        self.outdated = true;
+        let terms = terms(&self.query);
+        let texts = self.items.iter().filter(|_| !terms.is_empty());
+        let texts = texts.map(|item| (item.id.clone(), start(&item.text).to_string())).collect();
+        Texts { terms, texts }
+    }
+
+    pub fn finish_search(&mut self, matching: HashMap<String, bool>) {
+        self.matching.extend(matching);
         self.filter();
     }
 
     /// Matches from the full history.
     pub fn found(&mut self, found: Vec<Found>) {
+        self.outdated = false;
         self.excerpts = found
             .iter()
             .map(|found| (found.item.id.clone(), (found.item.text.clone(), found.marks.clone())))
@@ -458,13 +478,19 @@ impl List {
     }
 
     fn filter(&mut self) {
-        let query = self.query.to_lowercase();
-        let terms: Vec<&str> = query.split_whitespace().collect();
-        let matches = |item: &Item| {
-            terms.is_empty() || {
-                let text = item.text.chars().take(SEARCH_CHARS).collect::<String>().to_lowercase();
-                terms.iter().all(|term| text.contains(term))
-            }
+        if std::mem::take(&mut self.outdated) {
+            self.found.clear();
+            self.excerpts.clear();
+        }
+        let terms = terms(&self.query);
+        let known = &mut self.matching;
+        let mut matches = |item: &Item| {
+            terms.is_empty()
+                || known.get(&item.id).copied().unwrap_or_else(|| {
+                    let matches = contains(&item.text, &terms);
+                    known.insert(item.id.clone(), matches);
+                    matches
+                })
         };
         let recent: Vec<usize> = (0..self.items.len()).filter(|&index| matches(&self.items[index])).collect();
         // The daemon also finds other spellings and typos, among the recent items too.
@@ -497,6 +523,40 @@ impl List {
             })
             .collect();
     }
+}
+
+/// The start of the texts of the recent items, to look for the words of a query.
+pub struct Texts {
+    terms: Vec<String>,
+    texts: Vec<(String, String)>,
+}
+
+impl Texts {
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty()
+    }
+
+    /// Which items match.
+    pub fn look(self) -> HashMap<String, bool> {
+        let Self { terms, texts } = self;
+        texts.into_iter().map(|(id, text)| (id, contains(&text, &terms))).collect()
+    }
+}
+
+fn terms(query: &str) -> Vec<String> {
+    query.to_lowercase().split_whitespace().map(String::from).collect()
+}
+
+fn contains(text: &str, terms: &[String]) -> bool {
+    let text = text.chars().take(SEARCH_CHARS).collect::<String>().to_lowercase();
+    terms.iter().all(|term| text.contains(term))
+}
+
+/// At least `SEARCH_CHARS` of a text, found without looking at each character.
+fn start(text: &str) -> &str {
+    let end = text.len().min(SEARCH_CHARS * 4);
+    let end = (0..=end).rev().find(|&end| text.is_char_boundary(end));
+    &text[..end.unwrap_or(0)]
 }
 
 /// In seconds since 1970.
@@ -759,6 +819,37 @@ mod tests {
         let ids: Vec<_> = (0..list.len()).map(|index| list.get(index).unwrap().id.clone()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
         assert!(list.get(1).unwrap().pinned);
+    }
+
+    #[test]
+    fn somebody_else_can_look_for_the_query() {
+        let mut list = List::default();
+        for (id, text) in [("a", "one apple"), ("b", "two"), ("c", &format!("{} apple", "é".repeat(20_000)))]
+        {
+            list.add(item(id, text), Files::new());
+        }
+        let ids = |list: &List| -> Vec<String> {
+            (0..list.len()).map(|index| list.get(index).unwrap().id.clone()).collect()
+        };
+        let texts = list.start_search("APPLE".into());
+        assert_eq!(ids(&list), ["c", "b", "a"], "nothing changes before that");
+        list.finish_search(texts.look());
+        assert_eq!(ids(&list), ["a"], "too far down in a long text");
+        // Something new comes meanwhile: then nobody has to wait.
+        let texts = list.start_search("two".into());
+        list.add(item("d", "two of them"), Files::new());
+        assert_eq!(ids(&list), ["d", "b"]);
+        list.finish_search(texts.look());
+        assert_eq!(ids(&list), ["d", "b"]);
+        assert!(list.start_search(" ".into()).is_empty());
+        list.finish_search(HashMap::new());
+        // What the history found stays until then, too.
+        list.search("old".into());
+        list.found(vec![match_of("old", "an old one")]);
+        list.start_search("older".into());
+        assert_eq!(ids(&list), ["old"]);
+        list.finish_search(HashMap::new());
+        assert!(list.is_empty());
     }
 
     #[test]

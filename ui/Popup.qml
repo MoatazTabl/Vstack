@@ -574,6 +574,9 @@ Item {
                     root.choosePreview();
                 return event.key === Qt.Key_Escape || enter && !shift;
             }
+            // Keys work on the clips that match what was typed, not on those from before the last letter.
+            if (panel.query)
+                root.tell("settle");
             if (isPin(event)) {
                 // Holding it would pin and unpin.
                 if (event.isAutoRepeat)

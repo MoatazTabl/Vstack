@@ -4,6 +4,7 @@ mod damage;
 mod excerpt;
 mod large;
 mod layout;
+mod memory;
 mod search;
 mod secret;
 mod store;
