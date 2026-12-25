@@ -63,6 +63,12 @@ pub(crate) fn plain_char(c: char) -> Option<char> {
 
 /// The same for a text. None if it has none.
 pub(crate) fn plain(folded: &str) -> Option<String> {
+    // The first bytes of everything that may have one. Many at once, because that is quicker than stopping early.
+    let is_first = |byte: u8| matches!(byte, 0 | 0xc2..=0xcf | 0xe1);
+    let may_have = |bytes: &[u8]| bytes.iter().fold(false, |any, &byte| any | is_first(byte));
+    if !folded.as_bytes().chunks(256).any(may_have) {
+        return None;
+    }
     let has_accent = folded.chars().any(|c| plain_char(c) != Some(c));
     has_accent.then(|| folded.chars().filter_map(plain_char).collect())
 }
@@ -76,5 +82,8 @@ mod tests {
         assert!(ACCENTS.keys().all(|&c| may_have_accent(c)));
         assert_eq!(plain("école việt"), Some("ecole viet".into()));
         assert_eq!(plain("ecole مرحبا"), None);
+        for c in ('\0'..=char::MAX).filter(|&c| plain_char(c) != Some(c)) {
+            assert!(plain(&format!("{}{c}", "a".repeat(300))).is_some(), "{c:?} is not overlooked");
+        }
     }
 }

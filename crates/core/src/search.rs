@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rusqlite::{ToSql, params_from_iter};
 use vstack_kind::{Rank, fold};
 
 use crate::accents::plain;
@@ -13,7 +12,7 @@ use crate::store::now;
 use crate::words::{INITIALS, MAX_WORD_CHARS, searchable, words};
 use crate::{Match, Result, Store, Tab};
 
-/// The trigram index can't find anything shorter.
+/// Shorter terms are looked for with their accents.
 pub(crate) const MIN_INDEXED_CHARS: usize = 3;
 /// With this many items that contain the query, nobody needs similar ones.
 const ENOUGH: usize = 10;
@@ -61,18 +60,6 @@ impl Hits {
     }
 }
 
-/// A GLOB pattern for "contains this". GLOB is several times faster than instr() on Arabic.
-fn contains(term: &str) -> String {
-    let mut pattern = String::from("*");
-    for c in term.chars() {
-        match c {
-            '*' | '?' | '[' => pattern.extend(['[', c, ']']),
-            _ => pattern.push(c),
-        }
-    }
-    pattern + "*"
-}
-
 /// One bit per letter, more or less. Each typo changes at most one letter of the query, so a term
 /// that lacks more of its letters than that can be skipped without counting typos.
 pub(crate) fn letters(word: impl Iterator<Item = char>) -> u64 {
@@ -87,10 +74,6 @@ pub(crate) fn pairs(word: &str) -> u64 {
         let both = (one as u32).wrapping_mul(31).wrapping_add(two as u32);
         bits | 1 << (both.wrapping_mul(0x9e37_79b1) >> 26)
     })
-}
-
-fn quote(term: &str) -> String {
-    format!("\"{}\"", term.replace('"', "\"\""))
 }
 
 impl Store {
@@ -164,36 +147,7 @@ impl Store {
         only: &Only,
         limit: usize,
     ) -> Result<Vec<(i64, bool)>> {
-        if self.is_in_memory {
-            return index.exact(query, only, limit, |n| self.column(n, "folded"));
-        }
-        let (long, short) = terms(query);
-        let mut values: Vec<String> = Vec::new();
-        let mut filters = only_in(only.tab);
-        if only.no_secrets {
-            // The first part is what its index knows.
-            filters += " AND n NOT IN (SELECT n FROM items WHERE expires != 0 AND expires != -2)";
-        }
-        let mut whole = "true";
-        if long.len() + short.len() > 1 {
-            whole = "folded GLOB ?";
-            values.push(contains(query));
-        }
-        if !long.is_empty() {
-            filters += " AND n IN (SELECT rowid FROM substrings WHERE substrings MATCH ?)";
-            values.push(all_of(&long));
-        }
-        for term in &short {
-            filters += " AND folded GLOB ?";
-            values.push(contains(term));
-        }
-        let sql = format!(
-            "SELECT n, {whole} AS whole FROM kept WHERE true{filters} ORDER BY whole DESC, seq DESC LIMIT ?"
-        );
-        let limit = limit as i64;
-        let values = values.iter().map(|value| value as &dyn ToSql).chain([&limit as &dyn ToSql]);
-        let mut query = self.db.prepare_cached(&sql)?;
-        query.query_map(params_from_iter(values), |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+        index.exact(query, only, limit, |n| self.column(n, "folded"))
     }
 
     /// Items from an app or a day that the query names, if they contain its other terms.
@@ -233,35 +187,8 @@ impl Store {
         if text.is_empty() {
             return Ok(index.items(only).filter(is_new).take(hits.limit).collect());
         }
-        if self.is_in_memory {
-            let found = self.exact(index, text, only, hits.limit + hits.known.len())?;
-            return Ok(found.into_iter().map(|(n, _)| n).filter(is_new).collect());
-        }
-        let (long, short) = terms(text);
-        let mut query = self.db.prepare_cached("SELECT rowid FROM substrings WHERE substrings MATCH ?")?;
-        let with_long: Option<HashSet<i64>> = match long.as_slice() {
-            [] => None,
-            long => Some(query.query_map([all_of(long)], |row| row.get(0))?.collect::<Result<_>>()?),
-        };
-        let mut has = self.db.prepare_cached("SELECT folded GLOB ? FROM items WHERE n = ?")?;
-        let short: Vec<String> = short.iter().map(|term| contains(term)).collect();
-        let mut found = Vec::new();
-        for n in index.items(only).filter(is_new) {
-            if with_long.as_ref().is_some_and(|with_long| !with_long.contains(&n)) {
-                continue;
-            }
-            let mut has_all = true;
-            for term in &short {
-                has_all = has_all && has.query_row((term, n), |row| row.get(0))?;
-            }
-            if has_all {
-                found.push(n);
-                if found.len() == hits.limit {
-                    break;
-                }
-            }
-        }
-        Ok(found)
+        let found = self.exact(index, text, only, hits.limit + hits.known.len())?;
+        Ok(found.into_iter().map(|(n, _)| n).filter(is_new).collect())
     }
 
     /// Items with words like those of one of these folded queries.
@@ -307,7 +234,7 @@ impl Store {
         match &mut self.index {
             Some(index) => index.refresh(&self.db),
             None => {
-                self.index = Some(Index::load(&mut self.db, self.is_in_memory)?);
+                self.index = Some(Index::load(&mut self.db)?);
                 Ok(())
             }
         }
@@ -360,16 +287,6 @@ impl Store {
     }
 }
 
-/// The terms of a query that the index in the file knows, and those that are too short for it.
-fn terms(query: &str) -> (Vec<&str>, Vec<&str>) {
-    query.split_whitespace().partition(|term| term.chars().count() >= MIN_INDEXED_CHARS)
-}
-
-/// What to ask that index for.
-fn all_of(terms: &[&str]) -> String {
-    terms.iter().map(|term| quote(term)).collect::<Vec<_>>().join(" AND ")
-}
-
 /// Whether a text has words like all of these: with how many typos, and the words like each.
 fn similar_in(text: &str, typed: &[Typed]) -> Option<(usize, Vec<HashSet<String>>)> {
     let mut found: Vec<HashMap<String, usize>> = vec![HashMap::new(); typed.len()];
@@ -393,16 +310,6 @@ fn keep_best(found: &mut Vec<(usize, u32)>) {
     if found.len() > MAX_SPELLINGS {
         found.select_nth_unstable(MAX_SPELLINGS);
         found.truncate(MAX_SPELLINGS);
-    }
-}
-
-/// SQL for what a tab shows.
-fn only_in(tab: Tab) -> String {
-    match tab.kinds() {
-        _ if tab == Tab::Pinned => " AND pinned".into(),
-        [] => String::new(),
-        // They are names of ours, without quotes.
-        kinds => format!(" AND kind IN ('{}')", kinds.join("', '")),
     }
 }
 

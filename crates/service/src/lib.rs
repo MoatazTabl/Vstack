@@ -16,7 +16,7 @@ pub use vstack_core::Tab;
 use vstack_core::{
     Mark, Store, holds_key, is_code, is_damage, is_like_password, is_newer, is_password_app, set_aside,
 };
-use vstack_ipc::{Item, MAX_BYTES, Match, UNDO};
+use vstack_ipc::{Item, LARGE, MAX_BYTES, Match, UNDO};
 
 /// Per reply, so the client never has to unpack much at once.
 const PAGE_BYTES: usize = 1 << 20;
@@ -251,6 +251,19 @@ impl Service {
     /// The large contents of an item, as files to read. Nothing if it is gone.
     pub fn open_large(&self, id: &str) -> Result<Vec<(String, File)>> {
         self.run(|store| store.open_large(id))
+    }
+
+    /// The small picture of an image, if there is one.
+    pub fn thumbnail(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        self.run(|store| store.thumbnail(id))
+    }
+
+    /// Keep one. Does nothing if the item is hidden or gone.
+    pub fn keep_thumbnail(&self, id: &str, picture: &[u8]) -> Result<()> {
+        if picture.is_empty() || picture.len() > LARGE {
+            return Err(Error::Invalid("this is no small picture".into()));
+        }
+        self.run(|store| store.keep_thumbnail(id, picture))
     }
 
     pub fn touch(&self, id: &str) -> Result<()> {

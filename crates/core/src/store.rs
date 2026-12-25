@@ -30,7 +30,7 @@ pub const SECRET_SECONDS: i64 = 60;
 pub const CODE_SECONDS: i64 = 5 * 60;
 
 /// Of the history file. A program that only knows older ones refuses it, see [`is_newer`].
-pub const VERSION: i64 = 8;
+pub const VERSION: i64 = 9;
 
 /// A later version of Vstack made the file, so nobody knows here what is in it.
 #[derive(Debug)]
@@ -132,6 +132,10 @@ CREATE TRIGGER items_added AFTER INSERT ON items BEGIN
     INSERT INTO substrings(rowid, folded) VALUES (new.n, new.folded);
     INSERT INTO words(rowid, folded) VALUES (new.n, new.folded);
 END;
+CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
+    INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
+    INSERT INTO words(words, rowid, folded) VALUES ('delete', old.n, old.folded);
+END;
 PRAGMA user_version = 1;
 ";
 
@@ -188,19 +192,20 @@ ALTER TABLE items ADD COLUMN lasts INTEGER NOT NULL DEFAULT 60;
 PRAGMA user_version = 8;
 ";
 
-const DELETE_TRIGGER: &str = "
-CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
-    INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
-    INSERT INTO words(words, rowid, folded) VALUES ('delete', old.n, old.folded);
-END;
+/// Version 9: searches use an index in memory. See `memory.rs`.
+const DROP_INDEXES: &str = "
+DROP TRIGGER items_added;
+DROP TRIGGER items_deleted;
+DROP TABLE vocabulary;
+DROP TABLE words;
+DROP TABLE substrings;
+PRAGMA user_version = 9;
 ";
 
 pub struct Store {
     pub(crate) db: Connection,
-    /// What isn't in the file. It is made for the first search.
+    /// What searches need. It is made for the first one.
     pub(crate) index: Option<Index>,
-    /// Whether it is also used instead of the index in the file.
-    pub(crate) is_in_memory: bool,
     last_batch: i64,
     /// Where large contents are.
     folder: PathBuf,
@@ -237,62 +242,18 @@ impl Store {
             "PRAGMA journal_mode = TRUNCATE; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;
              PRAGMA temp_store = MEMORY;",
         )?;
-        if version == 0 {
-            let tx = db.transaction()?;
-            tx.execute_batch(SCHEMA)?;
-            tx.execute_batch(DELETE_TRIGGER)?;
-            tx.commit()?;
-        }
-        if version < 2 {
-            let tx = db.transaction()?;
-            tx.execute_batch(ADD_APP)?;
-            tx.commit()?;
-        }
-        if version < 3 {
-            let tx = db.transaction()?;
-            tx.execute_batch(ADD_REMOVED)?;
-            tx.commit()?;
-        }
-        if version < 4 {
-            let tx = db.transaction()?;
-            tx.execute_batch(ADD_LARGE)?;
-            tx.commit()?;
-        }
-        if version < 5 {
-            let tx = db.transaction()?;
-            tx.execute_batch(ADD_SECRETS)?;
-            tx.commit()?;
-        }
-        if version < 6 {
-            let tx = db.transaction()?;
-            tx.execute_batch(ADD_USES)?;
-            find_kinds(&tx)?;
-            tx.commit()?;
-        }
-        if version < 7 {
-            let tx = db.transaction()?;
-            fold_digits(&tx)?;
-            tx.execute_batch("PRAGMA user_version = 7")?;
-            tx.commit()?;
-        }
-        if version < VERSION {
-            let tx = db.transaction()?;
-            tx.execute_batch(ADD_LASTS)?;
-            tx.commit()?;
+        // All of it or nothing, also if the power goes away.
+        let tx = db.transaction()?;
+        migrate(&tx, version)?;
+        tx.commit()?;
+        if (1..VERSION).contains(&version) || is_mostly_free(&db)? {
+            give_back(&db)?;
         }
         let last_batch =
             db.query_row("SELECT coalesce(max(abs(batch)), 0) FROM removed", [], |row| row.get(0))?;
-        let store = Self { db, index: None, is_in_memory: false, last_batch, folder };
+        let store = Self { db, index: None, last_batch, folder };
         let _ = store.sweep(); // what a crash left behind. It is tried again
         Ok(store)
-    }
-
-    /// Search with an index in memory from now on, instead of the ones in the file. They find the same.
-    /// This is a prototype, to compare them: the ones in the file are still kept up to date.
-    pub fn search_in_memory(&mut self) -> Result<()> {
-        self.is_in_memory = true;
-        self.index = None;
-        self.read_words()
     }
 
     /// After something was deleted, so that it isn't in memory any longer than in the file.
@@ -385,14 +346,36 @@ impl Store {
         Ok(files)
     }
 
-    /// Delete the files of items that are gone.
+    /// The small picture of an image, if there is one.
+    pub fn thumbnail(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        let Some(image) = self.shown_image(id)? else { return Ok(None) };
+        match fs::read(large::thumbnail(&self.folder, image)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            picture => picture.map(Some).map_err(file_error),
+        }
+    }
+
+    /// Keep one, because reading a large image takes long. Does nothing if the item is hidden or gone.
+    pub fn keep_thumbnail(&self, id: &str, picture: &[u8]) -> Result<()> {
+        let Some(image) = self.shown_image(id)? else { return Ok(()) };
+        fs::write(large::thumbnail(&self.folder, image), picture).map_err(file_error)
+    }
+
+    /// The file with the image of an item that isn't hidden.
+    fn shown_image(&self, id: &str) -> Result<Option<i64>> {
+        const IMAGE: &str = "SELECT file FROM large WHERE mime LIKE 'image/%'
+            AND item = (SELECT n FROM kept WHERE id = ? AND expires IN (0, -2)) ORDER BY file LIMIT 1";
+        self.db.prepare_cached(IMAGE)?.query_row([id], |row| row.get(0)).optional()
+    }
+
+    /// Delete the files of items that are gone, and the small pictures of hidden ones.
     fn sweep(&self) -> Result<()> {
-        let used = self
-            .db
-            .prepare("SELECT file FROM large")?
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<HashSet<_>>>()?;
-        large::sweep(&self.folder, &used).map_err(file_error)
+        let files = |which: &str| -> Result<HashSet<i64>> {
+            let sql = format!("SELECT file FROM large {which}");
+            self.db.prepare(&sql)?.query_map([], |row| row.get(0))?.collect()
+        };
+        let shown = files("WHERE item IN (SELECT n FROM items WHERE expires IN (0, -2))")?;
+        large::sweep(&self.folder, &files("")?, &shown).map_err(file_error)
     }
 
     pub fn touch(&mut self, id: &str) -> Result<()> {
@@ -522,7 +505,8 @@ impl Store {
         };
         let sql = format!("UPDATE items SET expires = ?, lasts = ? WHERE id = ? AND {only}");
         self.db.execute(&sql, params![expires, lasts, id])?;
-        Ok(())
+        const IS_LARGE: &str = "SELECT EXISTS (SELECT 1 FROM large JOIN items ON n = item WHERE id = ?)";
+        if self.db.query_row(IS_LARGE, [id], |row| row.get(0))? { self.sweep() } else { Ok(()) }
     }
 
     /// The ids of everything that is hidden: what is deleted soon, and what is only a guess.
@@ -571,6 +555,7 @@ impl Store {
             }
             tx.commit()?;
             self.forget()?;
+            self.sweep()?;
         }
         Ok(ids)
     }
@@ -604,27 +589,12 @@ impl Store {
         Ok(origins)
     }
 
-    /// Delete many items and give the space back. Fast if not much is left. `which` is fixed SQL.
+    /// Delete many items and give the space back. `which` is fixed SQL.
     fn remove_most(&mut self, which: &str, value: Option<i64>) -> Result<()> {
-        // Taking items out of the indexes one by one is very slow: 2,000 short ones took 15 s.
-        // Instead, the indexes are emptied and filled again with what is left.
-        let tx = self.db.transaction()?;
-        tx.execute_batch("DROP TRIGGER items_deleted")?;
-        tx.execute(&format!("DELETE FROM items WHERE {which}"), [value])?;
-        tx.execute_batch(
-            "INSERT INTO substrings(substrings) VALUES ('rebuild');
-             INSERT INTO words(words) VALUES ('rebuild');",
-        )?;
-        tx.execute_batch(DELETE_TRIGGER)?;
-        tx.commit()?;
+        self.db.execute(&format!("DELETE FROM items WHERE {which}"), [value])?;
         self.forget()?;
         self.sweep()?;
-        // The copies are gone by now. A file that can't shrink, on a full disk for example, is no
-        // reason to report that clearing failed.
-        match self.db.execute_batch("VACUUM") {
-            Err(error) if is_damage(&error) => Err(error),
-            _ => Ok(()),
-        }
+        give_back(&self.db)
     }
 
     /// Remove some of the oldest unpinned items that are over a limit, and return their ids. Repeat
@@ -800,23 +770,62 @@ fn find_kinds(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-/// Version 7: Arabic digits are found like the others. Only what has some is indexed again.
+/// Bring the tables from this version to the latest one, 0 for a new file. What the constants say must never
+/// change, because there are files like that.
+fn migrate(tx: &Transaction, version: i64) -> Result<()> {
+    if version < 1 {
+        tx.execute_batch(SCHEMA)?;
+    }
+    if version < 2 {
+        tx.execute_batch(ADD_APP)?;
+    }
+    if version < 3 {
+        tx.execute_batch(ADD_REMOVED)?;
+    }
+    if version < 4 {
+        tx.execute_batch(ADD_LARGE)?;
+    }
+    if version < 5 {
+        tx.execute_batch(ADD_SECRETS)?;
+    }
+    if version < 6 {
+        tx.execute_batch(ADD_USES)?;
+        find_kinds(tx)?;
+    }
+    if version < 7 {
+        fold_digits(tx)?;
+    }
+    if version < 8 {
+        tx.execute_batch(ADD_LASTS)?;
+    }
+    if version < VERSION {
+        tx.execute_batch(DROP_INDEXES)?;
+    }
+    Ok(())
+}
+
+/// Make the file as small as its contents. They are safe already, so a file that can't shrink, on a full disk for
+/// example, is no error.
+fn give_back(db: &Connection) -> Result<()> {
+    match db.execute_batch("VACUUM") {
+        Err(error) if is_damage(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Whether that failed the last time, and is worth it.
+fn is_mostly_free(db: &Connection) -> Result<bool> {
+    let sql = "SELECT freelist_count * 2 > page_count AND page_count > 1000 FROM pragma_freelist_count, pragma_page_count";
+    db.query_row(sql, [], |row| row.get(0))
+}
+
+/// Version 7: Arabic digits are found like the others. The indexes in the file don't know, but they go next.
 fn fold_digits(tx: &Transaction) -> Result<()> {
     let mut items = tx.prepare("SELECT n, folded FROM items WHERE folded GLOB '*[٠-٩۰-۹]*'")?;
     let items: Vec<(i64, String)> =
         items.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_>>()?;
     for (n, before) in items {
-        let folded = fold(before.chars());
-        for index in ["substrings", "words"] {
-            // This has to be exactly what is in there.
-            tx.prepare_cached(&format!(
-                "INSERT INTO {index}({index}, rowid, folded) VALUES ('delete', ?, ?)"
-            ))?
-            .execute(params![n, before])?;
-            tx.prepare_cached(&format!("INSERT INTO {index}(rowid, folded) VALUES (?, ?)"))?
-                .execute(params![n, folded])?;
-        }
-        tx.execute("UPDATE items SET folded = ? WHERE n = ?", params![folded, n])?;
+        tx.execute("UPDATE items SET folded = ? WHERE n = ?", params![fold(before.chars()), n])?;
     }
     Ok(())
 }
@@ -913,4 +922,185 @@ fn to_top(db: &Connection, id: &str) -> Result<()> {
 
 pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Tab;
+
+    const FILLER: usize = 400;
+
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("vstack-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// A history as this version left it, with what it had: Arabic digits, a pinned, a removed and a secret item,
+    /// a large one, and the traces of one that was wiped.
+    fn make(path: &Path, version: i64) {
+        let db = Connection::open(path).unwrap();
+        db.execute_batch("PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON;").unwrap();
+        let steps = [SCHEMA, ADD_APP, ADD_REMOVED, ADD_LARGE, ADD_SECRETS, ADD_USES];
+        steps.iter().take(version as usize).for_each(|step| db.execute_batch(step).unwrap());
+        if version >= 7 {
+            db.execute_batch("PRAGMA user_version = 7").unwrap();
+        }
+        if version >= 8 {
+            db.execute_batch(ADD_LASTS).unwrap();
+        }
+        let filler =
+            (0..FILLER).map(|n| (format!("filler{n}"), format!("filler {n} {}", "some words ".repeat(60))));
+        let named = [
+            ("year", "سنة ٢٠٢٦"),
+            ("pin", "pinned ۴۸۱۷"),
+            ("gone", "removed ٧١٩٣"),
+            ("wiped", "zqxjkvhunter"),
+            ("secret", "winter password"),
+            ("link", "https://example.com/report"),
+        ];
+        let named = named.map(|(id, text)| (id.to_string(), text.to_string()));
+        for (seq, (id, text)) in filler.chain(named).enumerate() {
+            let folded = if version < 7 { text.clone() } else { fold(text.chars()) };
+            db.execute(
+                "INSERT INTO items (id, seq, used_at, pinned, size, text, folded) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                params![id, seq as i64 + 1, now(), id == "pin", text.len() as i64, text, folded],
+            )
+            .unwrap();
+            let n = db.last_insert_rowid();
+            db.execute("INSERT INTO formats VALUES (?, 0, 'text/plain', CAST(? AS BLOB))", params![n, text])
+                .unwrap();
+        }
+        db.execute("DELETE FROM items WHERE id = 'wiped'", []).unwrap();
+        if version >= 3 {
+            db.execute("INSERT INTO removed SELECT n, 1 FROM items WHERE id = 'gone'", []).unwrap();
+        }
+        if version >= 4 {
+            let large = path.with_extension("files");
+            fs::create_dir_all(&large).unwrap();
+            db.execute("INSERT INTO large SELECT 1, n, 'image/png', 4 FROM items WHERE id = 'year'", [])
+                .unwrap();
+            fs::write(large.join("1"), b"\x89PNG").unwrap();
+        }
+        if version >= 5 {
+            db.execute("UPDATE items SET expires = ? WHERE id = 'secret'", [now() + SECRET_SECONDS]).unwrap();
+        }
+        if version >= 6 {
+            db.execute_batch(
+                "UPDATE items SET kind = 'text'; UPDATE items SET kind = 'link' WHERE id = 'link';",
+            )
+            .unwrap();
+        }
+    }
+
+    fn has(path: &Path, text: &str) -> bool {
+        memchr::memmem::find(&fs::read(path).unwrap(), text.as_bytes()).is_some()
+    }
+
+    /// The best ones.
+    fn found(store: &mut Store, query: &str) -> Vec<String> {
+        let found = store.search(query, 9).unwrap();
+        let best = found.first().map(|best| best.rank);
+        found.into_iter().take_while(|found| Some(found.rank) == best).map(|found| found.id).collect()
+    }
+
+    /// Everything that `make` put there.
+    fn check(path: &Path, version: i64) {
+        let mut store = Store::resume(path).unwrap();
+        let number = |sql: &str| store.db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(number("PRAGMA user_version"), VERSION);
+        let left = number(
+            "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' OR name GLOB 'words*'
+             OR name GLOB 'substrings*' OR name GLOB 'vocabulary*'",
+        );
+        assert_eq!(left, 0, "nothing of the indexes is left");
+        assert_eq!(number("SELECT freelist_count FROM pragma_freelist_count"), 0, "the space is given back");
+        let fine: String = store.db.query_row("PRAGMA integrity_check", [], |row| row.get(0)).unwrap();
+        assert_eq!(fine, "ok");
+        assert_eq!(store.count().unwrap() as usize, FILLER + if version < 3 { 5 } else { 4 });
+        assert_eq!(store.pinned(0, 9, usize::MAX).unwrap()[0].text, "pinned ۴۸۱۷");
+        assert_eq!(found(&mut store, "2026"), ["year"]);
+        assert_eq!(found(&mut store, "4817"), ["pin"]);
+        assert_eq!(found(&mut store, "reprot"), ["link"], "with a typo");
+        assert_eq!(store.search_in("example", Tab::Links, 9).unwrap().len(), 1);
+        assert_eq!(store.open_large("year").unwrap().len(), usize::from(version >= 4));
+        assert_eq!(store.secrets().unwrap().0, if version < 5 { vec![] } else { vec!["secret".to_string()] });
+        if version >= 3 {
+            assert!(!found(&mut store, "7193").contains(&"gone".into()), "it is still removed");
+            store.restore("gone").unwrap();
+        }
+        assert_eq!(found(&mut store, "7193"), ["gone"]);
+        assert!(!has(path, "zqxjkvhunter") && !has(path, "qxjkvhunter"));
+
+        // What is wiped from now on leaves both.
+        assert!(has(path, "removed ٧١٩٣") && store.index.as_ref().unwrap().holds("removed"));
+        let batch = store.remove("gone").unwrap();
+        store.wipe(batch).unwrap();
+        assert!(!has(path, "٧١٩٣") && !has(path, "removed 7193"));
+        assert!(!store.index.as_ref().unwrap().holds("removed"));
+        assert!(store.index.as_ref().unwrap().holds("report"));
+    }
+
+    #[test]
+    fn opens_every_older_version() {
+        for version in 1..VERSION {
+            let folder = folder(&format!("version{version}"));
+            let path = folder.join("history.db");
+            make(&path, version);
+            let size = fs::metadata(&path).unwrap().len();
+            check(&path, version);
+            assert!(fs::metadata(&path).unwrap().len() < size, "version {version}");
+            fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_crash_in_the_middle_changes_nothing() {
+        for version in [1, 5, VERSION - 1] {
+            let folder = folder(&format!("crash{version}"));
+            let path = folder.join("history.db");
+            make(&path, version);
+            let mut db = Connection::open(&path).unwrap();
+            // So that changes are in the file before they are complete.
+            db.execute_batch("PRAGMA cache_size = 5; PRAGMA secure_delete = ON;").unwrap();
+            let before = fs::read(&path).unwrap();
+            let tx = db.transaction().unwrap();
+            migrate(&tx, version).unwrap();
+            // What the disk has if the power goes away now.
+            let copy = folder.join("copy.db");
+            fs::copy(&path, &copy).unwrap();
+            fs::copy(folder.join("history.db-journal"), folder.join("copy.db-journal")).unwrap();
+            if version >= 4 {
+                fs::create_dir(folder.join("copy.files")).unwrap();
+                fs::copy(folder.join("history.files/1"), folder.join("copy.files/1")).unwrap();
+            }
+            drop(tx);
+            drop(db);
+            assert!(fs::read(&copy).unwrap() != before, "or there would be nothing to test");
+            check(&copy, version);
+            check(&path, version);
+            fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_full_disk_changes_nothing() {
+        let folder = folder("full");
+        let path = folder.join("history.db");
+        make(&path, 5);
+        Connection::open(&path).unwrap().execute_batch("VACUUM").unwrap(); // or it has space left
+        let before = fs::read(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        let pages: i64 = db.query_row("PRAGMA page_count", [], |row| row.get(0)).unwrap();
+        // As if there was no space for more. It returns the new limit.
+        db.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |row| row.get::<_, i64>(0)).unwrap();
+        let error = Store::new(db, large::folder(&path)).err().unwrap();
+        assert_eq!(error.sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull));
+        assert!(!is_damage(&error) && !is_newer(&error), "or a new history would be started");
+        assert!(fs::read(&path).unwrap() == before);
+        check(&path, 5);
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

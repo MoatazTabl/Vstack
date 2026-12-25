@@ -1,4 +1,4 @@
-//! The search index in the file against the one in memory, with few and many, short and long copies.
+//! Starting, searching, adding and deleting, with few and many, short and long copies.
 //! Run: cargo bench -p vstack-core --bench indexes
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::time::Instant;
 use std::{env, fs, process};
 
 use rusqlite::{Connection, params};
-use vstack_core::{Item, Store};
+use vstack_core::{Item, Limits, Store};
 
 const WORDS: &str = "invoice meeting server deploy password customer report budget database function \
     return error message window browser history clipboard project update version release branch \
@@ -94,75 +94,104 @@ fn size(path: &Path) -> f64 {
     fs::metadata(path).unwrap().len() as f64 / 1e6
 }
 
-/// What the file would be without its indexes, and also without the folded text.
-fn sizes_without(path: &Path) -> (f64, f64) {
-    let copy = path.with_extension("copy");
-    fs::copy(path, &copy).unwrap();
-    let db = Connection::open(&copy).unwrap();
-    db.execute_batch(
-        "DROP TRIGGER items_added; DROP TRIGGER items_deleted; DROP TABLE vocabulary; DROP TABLE substrings;
-         DROP TABLE words; VACUUM;",
-    )
-    .unwrap();
-    let without = size(&copy);
-    db.execute_batch("UPDATE items SET folded = ''; VACUUM;").unwrap();
-    let both = size(&copy);
-    drop(db); // Windows doesn't delete a file that is open
-    fs::remove_file(copy).unwrap();
-    (without, both)
+/// The middle one of these times, and the slowest.
+fn middle(mut times: Vec<f64>) -> (f64, f64) {
+    times.sort_by(f64::total_cmp);
+    (times[times.len() / 2], times[times.len() - 1])
 }
 
-/// Returns the p95.
-fn measure(path: &Path, in_memory: bool) -> f64 {
-    let before = USED.load(Ordering::Relaxed);
-    let start = Instant::now();
+fn copy(store: &mut Store, text: String) {
+    let formats = vec![("text/plain".to_string(), text.clone().into_bytes())];
+    store.add(&Item { id: text.clone(), text, pinned: false, formats, large: Vec::new() }).unwrap();
+}
+
+/// Of the whole program, in MB. Only on Linux.
+fn resident() -> f64 {
+    let pages = fs::read_to_string("/proc/self/statm").ok();
+    let pages = pages.and_then(|pages| pages.split(' ').nth(1)?.parse::<f64>().ok());
+    pages.unwrap_or(0.0) * 4096.0 / 1e6
+}
+
+/// Returns the p95 of a search.
+fn measure(path: &Path) -> f64 {
+    let (heap, whole) = (USED.load(Ordering::Relaxed), resident());
+    let starts = (0..5).map(|_| {
+        let start = Instant::now();
+        let mut store = Store::open(path).unwrap();
+        store.read_words().unwrap();
+        ms(start)
+    });
+    let (ready, _) = middle(starts.collect());
     let mut store = Store::open(path).unwrap();
-    if in_memory {
-        store.search_in_memory().unwrap();
-    }
     store.read_words().unwrap();
-    let ready = ms(start);
-    let memory = (USED.load(Ordering::Relaxed) - before) as f64 / 1e6;
+    let heap = (USED.load(Ordering::Relaxed) - heap) as f64 / 1e6;
+    let whole = resident() - whole;
+
     let mut all = Vec::new();
     let mut slowest = (0.0, "");
     for query in QUERIES {
-        let mut times: Vec<f64> = (0..RUNS)
-            .map(|_| {
-                let start = Instant::now();
-                std::hint::black_box(store.search(query, 50).unwrap());
-                ms(start)
-            })
-            .collect();
-        times.sort_by(f64::total_cmp);
-        if times[RUNS / 2] > slowest.0 {
-            slowest = (times[RUNS / 2], query);
+        let search = |_| {
+            let start = Instant::now();
+            std::hint::black_box(store.search(query, 50).unwrap());
+            ms(start)
+        };
+        let times: Vec<f64> = (0..RUNS).map(search).collect();
+        let (median, _) = middle(times.clone());
+        if median > slowest.0 {
+            slowest = (median, query);
         }
         if env::var_os("EACH").is_some() {
-            println!("      {query:24} {:7.2} ms", times[RUNS / 2]);
+            println!("      {query:24} {median:7.2} ms");
         }
         all.extend(times);
     }
     all.sort_by(f64::total_cmp);
     let (median, p95) = (all[all.len() / 2], all[all.len() * 95 / 100]);
-    // What has to be learned after each new copy.
-    let mut news: Vec<f64> = (0..15)
-        .map(|n| {
-            let text = format!("new{n} report");
-            let formats = vec![("text/plain".to_string(), text.clone().into_bytes())];
-            store.add(&Item { id: text.clone(), text, pinned: false, formats, large: Vec::new() }).unwrap();
-            let start = Instant::now();
-            store.read_words().unwrap();
-            ms(start)
-        })
-        .collect();
-    news.sort_by(f64::total_cmp);
     println!(
-        "  {:7} median {median:6.2} ms, p95 {p95:6.2} ms, slowest {:6.2} ms ({}), start {ready:5.0} ms, \
-         after a copy {:5.2} ms, memory {memory:5.1} MB",
-        if in_memory { "memory:" } else { "file:" },
-        slowest.0,
-        slowest.1,
-        news[7]
+        "  search: median {median:.2} ms, p95 {p95:.2} ms, slowest query {:.2} ms ({})",
+        slowest.0, slowest.1
+    );
+    println!("  start: {ready:.0} ms, memory: {heap:.1} MB in Rust, {whole:.1} MB with SQLite");
+
+    let mut time = |action: &mut dyn FnMut(&mut Store, usize)| {
+        let times = (0..41).map(|n| {
+            let start = Instant::now();
+            action(&mut store, n);
+            store.read_words().unwrap(); // it would slow down the next search
+            ms(start)
+        });
+        middle(times.collect())
+    };
+    let add = time(&mut |store, n| copy(store, format!("new{n} report")));
+    let long = "invoice meeting تقرير ".repeat(400);
+    let add_long = time(&mut |store, n| copy(store, format!("{n} {long}")));
+    let delete = time(&mut |store, n| {
+        let removed = store.remove(&format!("new{n} report")).unwrap();
+        store.wipe(removed).unwrap();
+    });
+    // What the service does while somebody may be waiting for something else.
+    let items = store.count().unwrap();
+    let limits = Limits { items: items - 1000, seconds: i64::MAX / 4, bytes: i64::MAX };
+    let mut steps = Vec::new();
+    loop {
+        let start = Instant::now();
+        if store.expire(&limits, 0).unwrap().is_empty() {
+            break;
+        }
+        steps.push(ms(start));
+    }
+    let start = Instant::now();
+    let cleared = store.clear().unwrap();
+    store.wipe(cleared).unwrap();
+    let clear = ms(start);
+    println!(
+        "  add: {:.2} ms (at most {:.2}), 9 KB: {:.2} ms, delete: {:.2} ms (at most {:.2})",
+        add.0, add.1, add_long.0, delete.0, delete.1
+    );
+    let (all, count) = (steps.iter().sum::<f64>(), steps.len());
+    let (step, longest) = middle(steps);
+    println!(
+        "  1,000 over the limit: {all:.0} ms in {count} steps of {step:.1} ms (at most {longest:.1}), clear: {clear:.0} ms"
     );
     p95
 }
@@ -178,15 +207,9 @@ fn main() {
         }
         let path = folder.join("history.db");
         fill(&path, items, words_each);
-        let (without, both) = sizes_without(&path);
-        println!(
-            "{name}: {:.1} MB in the file, {without:.1} without the indexes, {both:.1} also without the folded text",
-            size(&path)
-        );
-        // Far over what they take, because GitHub's computers are slow and busy: only for large mistakes.
-        let (file, memory) = (measure(&path, false), measure(&path, true));
-        assert!(file < 500.0, "searching with the indexes in the file is too slow");
-        assert!(memory < 50.0, "searching with the index in memory is too slow");
+        println!("{name}: {:.1} MB in the file", size(&path));
+        // Far over what it takes, because GitHub's computers are slow and busy: only for large mistakes.
+        assert!(measure(&path) < 50.0, "searching is too slow");
         fs::remove_file(&path).unwrap();
     }
     fs::remove_dir_all(folder).unwrap();

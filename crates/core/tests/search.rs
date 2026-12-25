@@ -1,7 +1,5 @@
 //! What a search finds, in which order, and what it marks.
 
-use std::path::PathBuf;
-
 use vstack_core::{Item, Mark, Match, Rank, Store, Tab};
 
 fn item(id: &str, text: &str) -> Item {
@@ -203,59 +201,4 @@ fn finds_arabic_digits() {
     let mut store = store(&["سنة ٢٠٢٦", "year 2026", "۲۰۲۶"]);
     assert_eq!(marked(&mut store, "2026"), ["[۲۰۲۶]", "year [2026]", "سنة [٢٠٢٦]"]);
     assert_eq!(found(&mut store, "٢٠٢٦").len(), 3);
-}
-
-#[test]
-fn finds_arabic_digits_that_were_saved_before() {
-    let folder: PathBuf = std::env::temp_dir().join(format!("vstack-digits-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("history.db");
-    let mut store = Store::open(&path).unwrap();
-    for text in ["سنة ٢٠٢٦", "pinned ۴۸۱۷", "removed ٧١٩٣", "plain 3350"] {
-        store.add(&item(text, text)).unwrap();
-    }
-    store.set_pinned("pinned ۴۸۱۷", true).unwrap();
-    store.remove("removed ٧١٩٣").unwrap();
-    drop(store);
-    // As version 6 had them.
-    let db = rusqlite::Connection::open(&path).unwrap();
-    for (from, to) in [("2026", "٢٠٢٦"), ("4817", "۴۸۱۷"), ("7193", "٧١٩٣")] {
-        let row: (i64, String) = db
-            .query_row("SELECT n, folded FROM items WHERE folded LIKE ?", [format!("%{from}")], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .unwrap();
-        let old = row.1.replace(from, to);
-        for index in ["substrings", "words"] {
-            db.execute(
-                &format!("INSERT INTO {index}({index}, rowid, folded) VALUES ('delete', ?, ?)"),
-                rusqlite::params![row.0, row.1],
-            )
-            .unwrap();
-            db.execute(
-                &format!("INSERT INTO {index}(rowid, folded) VALUES (?, ?)"),
-                rusqlite::params![row.0, old],
-            )
-            .unwrap();
-        }
-        db.execute("UPDATE items SET folded = ? WHERE n = ?", rusqlite::params![old, row.0]).unwrap();
-    }
-    db.execute_batch("ALTER TABLE items DROP COLUMN lasts; PRAGMA user_version = 6").unwrap();
-    drop(db);
-
-    let mut store = Store::resume(&path).unwrap();
-    assert_eq!(found(&mut store, "2026"), ["سنة ٢٠٢٦"]);
-    assert_eq!(found(&mut store, "4817"), ["pinned ۴۸۱۷"]);
-    assert_eq!(found(&mut store, "7193"), [""; 0], "it is still removed");
-    store.restore("removed ٧١٩٣").unwrap();
-    assert_eq!(found(&mut store, "7193"), ["removed ٧١٩٣"]);
-    // The index is right: it would tell otherwise.
-    store.wipe(None).unwrap();
-    drop(store);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("INSERT INTO substrings(substrings, rank) VALUES ('integrity-check', 1)").unwrap();
-    db.execute_batch("INSERT INTO words(words, rank) VALUES ('integrity-check', 1)").unwrap();
-    drop(db);
-    std::fs::remove_dir_all(folder).unwrap();
 }

@@ -584,27 +584,6 @@ fn knows_which_app_an_item_came_from() {
     assert!((now() - store.origins(&ids).unwrap()[0].used_at).abs() < 5);
 }
 
-#[test]
-fn opens_a_history_from_before_apps_were_saved() {
-    let folder = std::env::temp_dir().join(format!("vstack-old-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("history.db");
-    Store::open(&path).unwrap().add(&item("a", "kept")).unwrap();
-    let old = "DROP TABLE large; DROP VIEW kept; DROP TABLE removed; ALTER TABLE items DROP COLUMN app;
-        DROP INDEX items_expires; ALTER TABLE items DROP COLUMN expires;
-        DROP INDEX items_kind; ALTER TABLE items DROP COLUMN kind; ALTER TABLE items DROP COLUMN copied_at;
-        ALTER TABLE items DROP COLUMN pasted_at; ALTER TABLE items DROP COLUMN paste_count;
-        ALTER TABLE items DROP COLUMN lasts;
-        PRAGMA user_version = 1;";
-    rusqlite::Connection::open(&path).unwrap().execute_batch(old).unwrap();
-    let mut store = Store::open(&path).unwrap();
-    store.set_app("a", "Kate").unwrap();
-    assert_eq!(store.origins(&["a".into()]).unwrap()[0].app, "Kate");
-    assert_eq!(order(&store), ["a"]);
-    drop(store); // Windows deletes no open files
-    std::fs::remove_dir_all(folder).unwrap();
-}
-
 /// A folder for a test with real files, and a file in it with these bytes.
 fn folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("vstack-{name}-{}", std::process::id()));
@@ -690,6 +669,58 @@ fn large_contents_are_deleted_with_their_item() {
     drop(store);
     let kept = set_aside(&path).unwrap();
     assert!(saved_files(&folder) == 0 && kept.with_extension("files").exists());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn thumbnails_go_with_their_image_and_never_show_a_hidden_one() {
+    let folder = folder("thumbnails");
+    let path = folder.join("history.db");
+    let mut store = Store::open(&path).unwrap();
+    for id in ["a", "b", "c"] {
+        store.add_large(&image(id, 5), &[&file(&folder, format!("img {id}").as_bytes())]).unwrap();
+        store.keep_thumbnail(id, id.as_bytes()).unwrap();
+    }
+    store.keep_thumbnail("a", b"again").unwrap();
+    assert_eq!(store.thumbnail("a").unwrap().unwrap(), b"again");
+    assert_eq!(saved_files(&folder), 6);
+    // Not for what has no image, or isn't there.
+    store.add(&item("text", "text")).unwrap();
+    for id in ["text", "nothing"] {
+        store.keep_thumbnail(id, b"x").unwrap();
+        assert_eq!(store.thumbnail(id).unwrap(), None);
+    }
+    assert_eq!(saved_files(&folder), 6);
+
+    // They survive a restart, and an undone delete.
+    let removed = store.remove("a").unwrap();
+    assert_eq!(store.thumbnail("a").unwrap(), None);
+    store.restore("a").unwrap();
+    store.wipe(removed).unwrap();
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.thumbnail("a").unwrap().unwrap(), b"again");
+    let removed = store.remove("a").unwrap();
+    store.wipe(removed).unwrap();
+    assert_eq!(saved_files(&folder), 4);
+
+    // Hiding deletes it, and there is no new one until the user shows it again.
+    for mark in [Mark::Guess, Mark::Yes] {
+        store.mark("b", Mark::No).unwrap();
+        store.mark("b", Mark::Yes).unwrap();
+        store.mark("b", mark).unwrap();
+        store.keep_thumbnail("b", b"hidden").unwrap();
+        assert_eq!((store.thumbnail("b").unwrap(), saved_files(&folder)), (None, 3));
+    }
+    store.mark("b", Mark::No).unwrap();
+    store.keep_thumbnail("b", b"shown").unwrap();
+    assert_eq!(store.thumbnail("b").unwrap().unwrap(), b"shown");
+
+    // A hidden image leaves nothing when its time is up.
+    store.mark("b", Mark::Yes).unwrap();
+    assert_eq!(store.expire_secrets(i64::MAX / 2).unwrap(), ["b"]);
+    assert_eq!(saved_files(&folder), 2);
+    drop(store);
     std::fs::remove_dir_all(folder).unwrap();
 }
 

@@ -89,7 +89,11 @@ fn case(c: char) -> Option<bool> {
 fn tell_name(text: &str, parts: &[(usize, usize)], folded: &mut String, tell: &mut impl FnMut(&str, Word)) {
     let mut one = |start: usize, end: usize, is_part: bool| {
         fold_word(&text[start..end], folded);
-        let end_of_word = folded.char_indices().nth(MAX_WORD_CHARS).map(|(end, _)| end);
+        // Most are short, which their bytes tell sooner.
+        let end_of_word = match folded.len() {
+            0..=MAX_WORD_CHARS => None,
+            _ => folded.char_indices().nth(MAX_WORD_CHARS).map(|(end, _)| end),
+        };
         // Of a long name the start is enough to compare it.
         if is_part && end_of_word.is_some() || folded.is_empty() {
             return;

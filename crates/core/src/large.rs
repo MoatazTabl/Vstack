@@ -7,6 +7,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 const CHUNK: usize = 1 << 18;
+const SMALL: &str = ".small";
 
 /// Reads a file from its start, wherever others who have it open are in it.
 struct Reader<'a> {
@@ -55,15 +56,27 @@ pub fn same(one: &File, other: &File) -> io::Result<bool> {
     }
 }
 
-/// Overwrite and delete the files that don't belong to an item. The names of the others are numbers.
-pub fn sweep(folder: &Path, used: &HashSet<i64>) -> io::Result<()> {
+/// The small picture of an image is beside it.
+pub fn thumbnail(folder: &Path, image: i64) -> PathBuf {
+    folder.join(format!("{image}{SMALL}"))
+}
+
+/// Overwrite and delete the files that don't belong to an item. The names of the others are numbers. Those of
+/// `shown` may also have a small picture.
+pub fn sweep(folder: &Path, used: &HashSet<i64>, shown: &HashSet<i64>) -> io::Result<()> {
     let files = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         files => files?,
     };
     for file in files {
         let file = file?;
-        if file.file_name().to_str().and_then(|name| name.parse().ok()).is_some_and(|n| used.contains(&n)) {
+        let name = file.file_name();
+        let name = name.to_str().unwrap_or_default();
+        let (number, owners) = match name.strip_suffix(SMALL) {
+            Some(number) => (number, shown),
+            None => (name, used),
+        };
+        if number.parse().is_ok_and(|n| owners.contains(&n)) {
             continue;
         }
         let size = file.metadata()?.len();

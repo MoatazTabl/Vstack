@@ -1,13 +1,11 @@
-//! What a search needs of all items at once: their words, for typos and first letters, and where and when they
-//! were copied.
+//! The search index: the texts, their words, for typos and first letters, and where and when they were copied. It
+//! is only in memory, and made from the history when that is opened.
 //!
-//! It can also have the text, instead of the search index in the file. That is a prototype, which finds the
-//! same, as a test compares. See `Store::search_in_memory`. The text lies in chunks, in the order of the items,
-//! and is simply looked through from the newest on. Of a long text only the start is there. What else it
-//! contains is known roughly, and then checked in the file.
+//! The texts lie in chunks, in the order of the items, and are simply looked through from the newest on. Of a long
+//! text only the start is there. What else it contains is known roughly, and then checked in the file.
 
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, RandomState};
+use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
 use std::hint::black_box;
 use std::mem::take;
 use std::ops::Range;
@@ -182,12 +180,28 @@ impl Chunk {
     }
 }
 
+/// The keys are hashes already.
+#[derive(Default)]
+struct Hashed(u64);
+
+impl Hasher for Hashed {
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only numbers are looked up");
+    }
+    fn write_u64(&mut self, hash: u64) {
+        self.0 = hash;
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 /// Every distinct word, for typos.
 #[derive(Default)]
 struct Words {
     hasher: RandomState,
     /// By their hash, or the next number that is free.
-    ids: HashMap<u64, u32>,
+    ids: HashMap<u64, u32, BuildHasherDefault<Hashed>>,
     all: Vec<Box<str>>,
     letters: Vec<u64>,
     pairs: Vec<u64>,
@@ -266,7 +280,6 @@ type Changed = Arc<Mutex<HashMap<i64, bool>>>;
 
 pub(crate) struct Index {
     changed: Changed,
-    pub(crate) has_text: bool,
     /// Oldest first, like the entries in each.
     chunks: Vec<Chunk>,
     /// The `seq` of each item.
@@ -276,7 +289,7 @@ pub(crate) struct Index {
     apps: Vec<String>,
 }
 
-/// A term of the query. Short ones are looked for with their accents, as in the file.
+/// A term of the query. Short ones are looked for with their accents.
 struct Term {
     finder: Finder<'static>,
     is_short: bool,
@@ -284,24 +297,15 @@ struct Term {
 }
 
 impl Index {
-    pub(crate) fn load(db: &mut Connection, has_text: bool) -> Result<Self> {
-        let changed = Changed::default();
-        let told = changed.clone();
-        db.update_hook(Some(move |action, _: &str, table: &str, n: i64| {
-            // A removed item only changes its state, a deleted one may leave its number to another.
-            let other = table == "items" && action != rusqlite::hooks::Action::SQLITE_UPDATE;
-            if other || table == "items" || table == "removed" {
-                *told.lock().unwrap_or_else(PoisonError::into_inner).entry(n).or_default() |= other;
-            }
-        }))?;
+    pub(crate) fn load(db: &mut Connection) -> Result<Self> {
         let mut index = Self {
-            changed,
-            has_text,
+            changed: Changed::default(),
             chunks: Vec::new(),
             places: HashMap::new(),
             words: Words::default(),
             apps: Vec::new(),
         };
+        index.listen(db)?;
         let mut items = db.prepare(&format!("SELECT {STATE}, n, text, folded FROM items ORDER BY seq"))?;
         let mut rows = items.query([])?;
         while let Some(row) = rows.next()? {
@@ -309,6 +313,18 @@ impl Index {
             index.add(row.get("n")?, state, row.get_ref("text")?.as_str()?, row.get_ref("folded")?.as_str()?);
         }
         Ok(index)
+    }
+
+    /// Hear about every change from now on, instead of another index.
+    fn listen(&self, db: &mut Connection) -> Result<()> {
+        let told = self.changed.clone();
+        db.update_hook(Some(move |action, _: &str, table: &str, n: i64| {
+            // A removed item only changes its state, a deleted one may leave its number to another.
+            let other = table == "items" && action != rusqlite::hooks::Action::SQLITE_UPDATE;
+            if other || table == "items" || table == "removed" {
+                *told.lock().unwrap_or_else(PoisonError::into_inner).entry(n).or_default() |= other;
+            }
+        }))
     }
 
     /// Learn what changed. Until then, what was deleted is still here.
@@ -375,24 +391,27 @@ impl Index {
         let (words, more_words) = self.add_words(text);
         let mut item = Loose { n, state, text: Vec::new(), folded: 0, words, rest: None };
         let mut grams = None;
-        if self.has_text {
-            let plain = plain(folded);
-            let plain = plain.as_deref();
-            let start = |text: &str| {
-                let end = text.len().min(TEXT_BYTES);
-                (0..=end).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0)
-            };
-            item.text.reserve_exact(2 * (TEXT_BYTES + 1));
-            item.text.extend_from_slice(&folded.as_bytes()[..start(folded)]);
+        let plain = plain(folded);
+        let plain = plain.as_deref();
+        let start = |text: &str| {
+            let end = text.len().min(TEXT_BYTES);
+            (0..=end).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0)
+        };
+        let starts = [
+            &folded.as_bytes()[..start(folded)],
+            plain.map_or(&[], |plain| &plain.as_bytes()[..start(plain)]),
+        ];
+        // All at once, because growing would leave a copy behind.
+        item.text.reserve_exact(starts[0].len() + starts[1].len() + 2);
+        item.text.extend_from_slice(starts[0]);
+        item.text.push(END);
+        item.folded = item.text.len();
+        if plain.is_some() {
+            item.text.extend_from_slice(starts[1]);
             item.text.push(END);
-            item.folded = item.text.len();
-            if let Some(plain) = plain {
-                item.text.extend_from_slice(&plain.as_bytes()[..start(plain)]);
-                item.text.push(END);
-            }
-            if folded.len() > TEXT_BYTES || plain.is_some_and(|plain| plain.len() > TEXT_BYTES) {
-                grams = Some(all_grams(folded, plain.unwrap_or(folded)));
-            }
+        }
+        if folded.len() > TEXT_BYTES || plain.is_some_and(|plain| plain.len() > TEXT_BYTES) {
+            grams = Some(all_grams(folded, plain.unwrap_or(folded)));
         }
         if grams.is_some() || more_words {
             item.rest = Some(Box::new(Rest { grams: grams.unwrap_or_default(), more_words }));
@@ -435,8 +454,7 @@ impl Index {
         let newest = self.chunks.last().and_then(|chunk| chunk.entries.last()).map(|last| last.state.seq);
         if newest.is_none_or(|newest| newest < item.state.seq) {
             if !self.chunks.last().is_some_and(|chunk| chunk.has_space(bytes)) {
-                let space = if self.has_text { CHUNK_BYTES.max(bytes) } else { 0 };
-                self.chunks.push(Chunk::new(space));
+                self.chunks.push(Chunk::new(CHUNK_BYTES.max(bytes)));
             }
             self.chunks.last_mut().unwrap().push(item);
             return;
@@ -510,7 +528,7 @@ impl Index {
     }
 
     /// The items with every term of a folded query, in the order to show them, and whether each contains the
-    /// whole query. `read` gets the whole folded text of one. Only with the text.
+    /// whole query. `read` gets the whole folded text of one.
     pub(crate) fn exact(
         &self,
         query: &str,
@@ -786,8 +804,8 @@ fn all_grams(folded: &str, plain: &str) -> Vec<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::Only;
-    use crate::{Item, Limits, Mark, Store, Tab};
+    use super::{MIN_INDEXED_CHARS, Only, plain};
+    use crate::{Item, Limits, Mark, Match, Rank, Store, Tab};
 
     /// SplitMix64
     struct Random(u64);
@@ -858,13 +876,57 @@ mod tests {
         }
     }
 
-    /// The same search with both.
-    fn compare(store: &mut Store, query: &str, tab: Tab) -> usize {
-        store.is_in_memory = false;
-        let expected = store.search_in(query, tab, 50).unwrap();
-        store.is_in_memory = true;
+    /// What a search has to find first, by looking at every text.
+    fn exact_simply(store: &Store, query: &str, tab: Tab) -> Vec<(String, bool)> {
+        let sql = "SELECT id, folded, kind, pinned FROM kept ORDER BY seq DESC";
+        let mut items = store.db.prepare(sql).unwrap();
+        let items = items.query_map([], |row| {
+            Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, bool>(3)?))
+        });
+        let query = vstack_kind::fold(query.trim().chars());
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let mut found = Vec::new();
+        for (id, folded, kind, pinned) in items.unwrap().map(Result::unwrap) {
+            let is_shown = match tab {
+                Tab::All => true,
+                Tab::Pinned => pinned,
+                tab => tab.kinds().contains(&kind.as_str()),
+            };
+            let without = |text: &str| plain(text).unwrap_or_else(|| text.into());
+            let plain = without(&folded);
+            let has = |term: &&str| match term.chars().count() {
+                0..MIN_INDEXED_CHARS => folded.contains(*term),
+                _ => plain.contains(&without(term)),
+            };
+            if is_shown && !terms.is_empty() && terms.iter().all(has) {
+                found.push((id, terms.len() == 1 || folded.contains(&query)));
+            }
+        }
+        found.sort_by_key(|(_, is_whole)| !is_whole);
+        found.truncate(50);
+        found
+    }
+
+    /// Search with an index that saw every change, look for the same without one, and maybe with a new one.
+    fn compare(store: &mut Store, query: &str, tab: Tab, also_new: bool) -> usize {
         let found = store.search_in(query, tab, 50).unwrap();
-        assert_eq!(found, expected, "{query:?} in {tab:?}");
+        let is_exact = |found: &&Match| matches!(found.rank, Rank::Whole | Rank::Words);
+        let exact = found.iter().take_while(is_exact);
+        let exact: Vec<_> = exact.map(|found| (found.id.clone(), found.rank == Rank::Whole)).collect();
+        assert_eq!(exact, exact_simply(store, query, tab), "{query:?} in {tab:?}");
+        let (hidden, guessed) = store.secrets().unwrap();
+        for other in found.iter().skip(exact.len()) {
+            assert!(
+                !hidden.contains(&other.id) && !guessed.contains(&other.id) || other.rank == Rank::Origin
+            );
+        }
+        if !also_new {
+            return found.len();
+        }
+        let index = store.index.take();
+        assert_eq!(store.search_in(query, tab, 50).unwrap(), found, "{query:?} in {tab:?}, with a new index");
+        index.as_ref().unwrap().listen(&mut store.db).unwrap();
+        store.index = index;
         found.len()
     }
 
@@ -875,7 +937,6 @@ mod tests {
         for step in 0..30 {
             add(&mut store, random, words, step);
         }
-        store.search_in_memory().unwrap();
         let mut hidden = Vec::new();
         for step in 30..400 {
             let id = random.below(step).to_string();
@@ -896,8 +957,12 @@ mod tests {
                     }
                 }
                 17 => {
-                    store.mark(&id, Mark::Certain).unwrap();
-                    store.expire_secrets(i64::MAX / 2).unwrap();
+                    // Hidden for a while, shown again, or deleted.
+                    let marks = [Mark::Guess, Mark::Guess, Mark::Certain, Mark::Yes, Mark::No, Mark::Certain];
+                    store.mark(&id, marks[random.below(6)]).unwrap();
+                    if random.below(4) == 0 {
+                        store.expire_secrets(i64::MAX / 2).unwrap();
+                    }
                 }
                 18 if random.below(8) == 0 => {
                     let limits = Limits { items: 5, seconds: i64::MAX / 4, bytes: i64::MAX };
@@ -907,21 +972,17 @@ mod tests {
             }
             let tab = if random.below(3) == 0 { Tab::ALL[random.below(7)] } else { Tab::All };
             let query = query(random, words);
-            // Too short for the index in the file once the accent is gone, so only the other one finds it.
-            let accents = |term: &str| term.chars().filter(|c| ('\u{300}'..'\u{370}').contains(c)).count();
-            let is_short = |term: &str| accents(term) > 0 && term.chars().count() - accents(term) < 3;
-            if !vstack_kind::fold(query.chars()).split_whitespace().any(is_short) {
-                found += compare(&mut store, &query, tab);
-            }
+            found += compare(&mut store, &query, tab, step % 8 == 0);
         }
         found
     }
 
     #[test]
-    fn finds_the_same_as_the_index_in_the_file() {
+    fn finds_the_same_as_a_simple_search() {
         let words: Vec<&str> = WORDS.split(' ').filter(|word| !word.is_empty()).collect();
         let found: usize = std::thread::scope(|scope| {
-            let seeds = [0, 1, 2].map(|seed| (seed, &words));
+            let first: u64 = std::env::var("SEED").map_or(0, |seed| seed.parse().unwrap());
+            let seeds = [0, 1, 2].map(|seed| (first + seed, &words));
             let tests = seeds.map(|(seed, words)| scope.spawn(move || compare_many(seed, words)));
             tests.into_iter().map(|test| test.join().unwrap()).sum()
         });
@@ -965,14 +1026,23 @@ mod tests {
             let item = Item { id: id.to_string(), text, pinned: false, formats, large: Vec::new() };
             store.add(&item).unwrap();
         }
-        store.search_in_memory().unwrap();
-        let mut compare = |text: &str| {
-            let (query, only) = (vstack_kind::fold(text.chars()), Only::default());
-            let [in_file, in_memory] = [false, true].map(|is_in_memory| {
-                store.is_in_memory = is_in_memory;
-                store.exact(store.index.as_ref().unwrap(), &query, &only, 50).unwrap()
-            });
-            assert_eq!(in_memory, in_file, "{query:?}");
+        store.read_words().unwrap();
+        // SQLite decides which letters are the same without their accents.
+        store
+            .db
+            .execute_batch(
+                "CREATE VIRTUAL TABLE expected USING fts5(folded, tokenize='trigram remove_diacritics 1');
+                 INSERT INTO expected (rowid, folded) SELECT n, folded FROM items;",
+            )
+            .unwrap();
+        let compare = |text: &str| {
+            let query = vstack_kind::fold(text.chars());
+            let found = store.exact(store.index.as_ref().unwrap(), &query, &Only::default(), 50).unwrap();
+            let sql = "SELECT rowid, true FROM expected WHERE expected MATCH ? ORDER BY rowid DESC";
+            let mut expected = store.db.prepare_cached(sql).unwrap();
+            let quoted = format!("\"{}\"", query.replace('"', "\"\""));
+            let expected = expected.query_map([quoted], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+            assert_eq!(found, expected.collect::<rusqlite::Result<Vec<_>>>().unwrap(), "{query:?}");
         };
         texts.iter().step_by(3).for_each(|text| compare(text));
         ('a'..='z').for_each(|c| compare(&format!("ab{c}cd")));
@@ -981,7 +1051,7 @@ mod tests {
     #[test]
     fn nothing_of_a_wiped_item_stays_in_memory() {
         let mut store = Store::open_in_memory().unwrap();
-        store.search_in_memory().unwrap();
+        store.read_words().unwrap();
         for text in ["keep this", "a confidential word", "and this"] {
             let formats = vec![("text/plain".into(), text.into())];
             let item = Item { id: text.into(), text: text.into(), pinned: false, formats, large: Vec::new() };
