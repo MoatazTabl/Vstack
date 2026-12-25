@@ -14,6 +14,8 @@ mod programs;
 mod qt;
 #[cfg(any(windows, target_os = "macos"))]
 mod shortcut;
+#[cfg(any(windows, target_os = "macos"))]
+mod update;
 
 #[cfg(any(windows, target_os = "macos"))]
 fn main() -> std::process::ExitCode {

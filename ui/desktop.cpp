@@ -27,7 +27,6 @@
 
 QGuiApplication *startSystem(int &argc, char **argv) {
     QCoreApplication::setApplicationName(QStringLiteral("Vstack"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     // Not only a QGuiApplication, because the icon in the tray and its menu need this.
     auto *app = new QApplication(argc, argv);
     Q_INIT_RESOURCE(desktop);
@@ -136,7 +135,7 @@ struct Calls {
     /// `extension` that it comes from, as JSON.
     void (*copied)(const char *json);
     void (*shortcut)();
-    /// 0 is a short pause, then until the user resumes, resume, clear, settings.
+    /// 0 is a short pause, then until the user resumes, resume, clear, settings, install the update.
     void (*picked)(int what);
     /// The offer with this number was pasted, or something else is on the clipboard.
     void (*pasted)(quint64 number);
@@ -179,7 +178,7 @@ QJsonObject describe(const Program &program) {
 }
 
 QSystemTrayIcon *s_tray;
-QAction *s_pause, *s_keep, *s_resume;
+QAction *s_pause, *s_keep, *s_resume, *s_update;
 
 /// Hands a result to Rust, which copies it.
 using Sink = void (*)(void *to, const char *bytes, qsizetype size);
@@ -239,6 +238,8 @@ void desktop_start(const Calls *calls) {
     });
     QObject::connect(menu, &QMenu::aboutToShow, login, [login] { login->setChecked(opensAtLogin()); });
     menu->addSeparator();
+    s_update = add({}, 5);
+    s_update->setVisible(false);
     QObject::connect(menu->addAction(QStringLiteral("Quit")), &QAction::triggered, qApp, &QCoreApplication::quit);
     s_tray = new QSystemTrayIcon(QIcon(QStringLiteral(":/tray.svg")));
     s_tray->setContextMenu(menu);
@@ -258,6 +259,17 @@ void desktop_show_pause(bool paused, bool untilResumed) {
     s_tray->setIcon(QIcon(paused ? QStringLiteral(":/tray-paused.svg") : QStringLiteral(":/tray.svg")));
     s_tray->setToolTip(paused ? QStringLiteral("Vstack: paused, not saving copies") : QStringLiteral("Vstack"));
 }
+
+/// Offer in the menu to install an update, or not with an empty text. From any thread.
+void desktop_show_update(const char *text) {
+    QMetaObject::invokeMethod(qApp, [text = QString::fromUtf8(text)] {
+        s_update->setText(text);
+        s_update->setVisible(!text.isEmpty());
+    }, Qt::QueuedConnection);
+}
+
+/// From any thread.
+void desktop_quit() { QMetaObject::invokeMethod(qApp, &QCoreApplication::quit, Qt::QueuedConnection); }
 
 bool desktop_has_tray() { return QSystemTrayIcon::isSystemTrayAvailable(); }
 

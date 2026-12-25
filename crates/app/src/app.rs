@@ -23,7 +23,8 @@ use crate::copy::{self, Copied};
 use crate::large::{self, Files};
 use crate::settings::{Settings, Theme};
 use crate::{
-    Hides, Limits, Mailbox, News, Order, PRESSED, Picked, Request, Showing, export, lock, system, trace,
+    Hides, Limits, Mailbox, News, Order, PRESSED, Picked, Request, Showing, Update, Wish, export, lock,
+    system, trace,
 };
 
 pub struct App {
@@ -56,6 +57,8 @@ pub struct App {
     looker: mpsc::Sender<(u64, Texts)>,
     /// The list is still the one from before the last letter.
     looking: bool,
+    /// What is known about new versions.
+    update: Update,
     /// For the interface.
     messages: Vec<Value>,
     /// The rows that it has.
@@ -209,6 +212,10 @@ enum Call {
     },
     /// Finish an update.
     Restart,
+    /// Look for a new version.
+    Look,
+    /// Get and install it.
+    Update,
 }
 
 /// Runs until the app is gone.
@@ -252,6 +259,7 @@ impl App {
             loading: None,
             looker,
             looking: false,
+            update: Update::default(),
             messages: Vec::new(),
             shown: Vec::new(),
             selected: String::new(),
@@ -418,6 +426,11 @@ impl App {
             }
             News::Apps(apps) => {
                 self.messages.push(json!({"apps": apps}));
+                return false;
+            }
+            News::Update(update) => {
+                self.messages.push(json!({"update": update}));
+                self.update = update;
                 return false;
             }
             News::KlipperGone => {
@@ -624,6 +637,9 @@ impl App {
             }
             Call::Set { settings } => {
                 // The apps have a call of their own.
+                if settings.updates != self.settings.updates {
+                    system().update(Wish::Choose(settings.updates));
+                }
                 self.settings =
                     Settings { excluded: std::mem::take(&mut self.settings.excluded), ..settings };
                 self.save_settings();
@@ -648,6 +664,8 @@ impl App {
                 self.messages.push(json!({"excluded": excluded}));
             }
             Call::Restart => system().request(Request::Restart),
+            Call::Look => system().update(Wish::Look),
+            Call::Update => self.update(),
             Call::Refresh => system().request(Request::Limits(Showing::Update)),
             Call::Secrets { hide } => system().request(Request::HideSecrets(hide)),
             Call::Codes { hide } => system().request(Request::HideCodes(hide)),
@@ -677,7 +695,13 @@ impl App {
             Picked::Resume => self.change_pause(Pause::resume),
             Picked::Clear => self.clear(),
             Picked::Settings => self.open_settings(token),
+            Picked::Update => self.update(),
         }
+    }
+
+    fn update(&self) {
+        let is_ready = matches!(self.update, Update::Ready { .. });
+        system().update(if is_ready { Wish::Install } else { Wish::Get });
     }
 
     /// Once everything that they show is known.
@@ -736,6 +760,9 @@ impl App {
             "full": full,
             "chosen": self.settings,
             "excluded": excluded,
+            // Nothing if that isn't up to Vstack here.
+            "update": system().has_updates().then_some(&self.update),
+            "version": env!("CARGO_PKG_VERSION"),
             "token": token,
         }}));
     }

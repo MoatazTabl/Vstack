@@ -168,10 +168,11 @@ What the systems share is tested on Linux, Windows and macOS. Apart from `crates
 **Windows:** an early version in `crates/desktop`. It was tried with Wine, where the popup is drawn after 37 ms, and has a test for real Windows. Next, in this order:
 
 - Try it on a real computer: how fast it opens, the look of the glass, several screens with different scaling, and pasting into Office, browsers and terminals.
+- Update it on a real computer: so far that was only tried with Wine.
 - An installer, and a signature so that Windows doesn't warn.
 - Starting Vstack again while it runs should open the popup.
 
-**macOS:** the same program, with its own `ui/mac.mm`. The shortcut is Control+Command+V, because Command+V pastes there. It has never run on a real Mac yet, so that is next. Then a signature, which needs a paid Apple developer account.
+**macOS:** the same program, with its own `ui/mac.mm`. The shortcut is Control+Command+V, because Command+V pastes there. It has never run on a real Mac yet, so that is next, and then an update there: macOS may not let one app replace another without asking. Then a signature, which needs a paid Apple developer account.
 
 ## Milestone 7: search text inside screenshots
 

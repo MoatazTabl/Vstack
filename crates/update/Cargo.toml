@@ -1,0 +1,15 @@
+[package]
+name = "vstack-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Checks who made an update. Has no dependencies of its own.
+minisign-verify = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# Signs releases, and those of the tests.
+minisign = "0.11"

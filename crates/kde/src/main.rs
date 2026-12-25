@@ -95,7 +95,7 @@ impl System for Kde {
 }
 
 fn start(start: Start, folders: Folders) -> Result<Box<dyn System>, String> {
-    let Start { news, pause, excluded, searches } = start;
+    let Start { news, pause, excluded, searches, .. } = start;
     let orders = desktop::start(pause.clone(), &excluded, news.clone())
         .map_err(|error| format!("KDE's clipboard can't be used: {error}"))?;
     let (requests, requested) = mpsc::channel();

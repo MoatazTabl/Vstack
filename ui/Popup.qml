@@ -464,6 +464,10 @@ Item {
                 Theme.light = message.light;
             if (message.settings)
                 Ui.showSettings(message.settings);
+            if (message.update && Ui.settings.update)
+                Ui.settings = Object.assign({}, Ui.settings, {
+                    update: message.update
+                });
             if (message.excluded)
                 Ui.settings = Object.assign({}, Ui.settings, {
                     excluded: message.excluded

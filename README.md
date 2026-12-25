@@ -64,6 +64,7 @@ Both show the same popup, list, search and settings as on KDE. GitHub builds the
 - **macOS 13 or newer:** move Vstack to your Applications, and open it. Then press Control+Command+V. macOS asks once whether Vstack may control the computer (Accessibility), which it needs to paste for you. Without it, the copy waits on the clipboard for Command+V.
 - **The first warning:** both systems warn, because neither version is signed by a developer that they know. On Windows choose "More info", then "Run anyway". On macOS open System Settings, Privacy & Security, and choose "Open anyway".
 - **Start by itself:** choose "Open at login" in the menu of the icon, in the tray or the menu bar.
+- **Updates:** once a day Vstack asks GitHub for a new version, downloads it, and tells you when it is ready. It is installed when Vstack starts again, or at once with "Restart to update" in the menu of the icon. In the settings you can choose "Only tell me" or "Off". Vstack only takes versions that are signed with its own key. If a new one can't start on Windows, the old one comes back. macOS may ask for the Accessibility permission again after an update.
 - **Your history** is in `%LOCALAPPDATA%\Vstack` on Windows, and in `~/Library/Application Support/Vstack` on macOS.
 - **Different from KDE:** the glass isn't see-through. Images are saved as PNG, not byte for byte. Apps can only be excluded while they run. Images pasted as a file are deleted when Vstack starts again, not at logout.
 - **Windows:** Vstack can't paste into a program that runs as administrator. The copy waits on the clipboard then.
@@ -165,7 +166,7 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
-- Vstack itself never uses the network. Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
+- On Linux, Vstack never uses the network, and the services aren't allowed to. On Windows and macOS only a separate small program does, `vstack-update`, to get new versions from GitHub. GitHub sees your IP address then, but the program knows nothing about your copies. You can turn it off in the settings. Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
 
 ## Known limits
 

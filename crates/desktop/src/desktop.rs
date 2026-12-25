@@ -16,13 +16,16 @@ use vstack_app::copy::Origin;
 use vstack_app::focus::{self, Step, Target};
 use vstack_app::pause::{Left, Pause};
 use vstack_app::queue::Queue;
-use vstack_app::{App, Folders, Mailbox, News, Order, Picked, Request, Start, System, history, lock, trace};
+use vstack_app::{
+    App, Folders, Mailbox, News, Order, Picked, Request, Start, System, Wish, history, lock, trace,
+};
 
 use crate::clipboard;
 use crate::history::{Here, Saved};
 use crate::programs::{self, Program, Programs};
 use crate::qt::{self, Window};
 use crate::shortcut::Keys;
+use crate::update;
 
 /// The popup is gone by then, for the system too.
 const CLOSE_DELAY: i32 = 10;
@@ -74,10 +77,13 @@ pub fn run() -> ExitCode {
 }
 
 fn start(start: Start, folder: PathBuf) -> Result<Box<dyn System>, String> {
-    let Start { news, pause, excluded, searches } = start;
+    let Start { news, pause, excluded, updates, searches } = start;
     fs::create_dir_all(&folder).map_err(|error| format!("{} can't be used: {error}", folder.display()))?;
     if !qt::is_first(&folder.join("running")) {
         return Err("Vstack is running already".into());
+    }
+    if update::install_at_start(&folder, updates) {
+        return Err("a new version is installed first".into());
     }
     let folders = folders(&folder);
     if let Some(session) = &folders.session {
@@ -97,11 +103,12 @@ fn start(start: Start, folder: PathBuf) -> Result<Box<dyn System>, String> {
             "Win+V now opens Vstack instead of the clipboard history of Windows. You can change that in Vstack's settings.",
         );
     }
+    let wishes = update::start(folder.clone(), updates, news.clone());
     let saved = Saved::new(folder, news.clone());
     let (requests, requested) = mpsc::channel();
     let (queue, here) = (Queue::open(folders.state("pending.json")), Here(saved.clone()));
     thread::spawn(move || history::run(here, queue, &requested, &searches, &news));
-    Ok(Box::new(Vstack { folders, requests, saved }))
+    Ok(Box::new(Vstack { folders, requests, saved, wishes }))
 }
 
 fn desktop() -> &'static Desktop {
@@ -140,7 +147,8 @@ extern "C" fn shortcut() {
 }
 
 extern "C" fn picked(what: c_int) {
-    let picked = [Picked::Pause, Picked::Keep, Picked::Resume, Picked::Clear, Picked::Settings];
+    let picked =
+        [Picked::Pause, Picked::Keep, Picked::Resume, Picked::Clear, Picked::Settings, Picked::Update];
     if let Some(picked) = usize::try_from(what).ok().and_then(|what| picked.get(what)) {
         desktop().news.send(News::Tray(*picked, String::new()));
     }
@@ -197,6 +205,8 @@ struct Vstack {
     folders: Folders,
     requests: Sender<Request>,
     saved: Arc<Saved>,
+    /// Nothing if there are no updates in this build.
+    wishes: Option<Sender<Wish>>,
 }
 
 impl System for Vstack {
@@ -278,5 +288,15 @@ impl System for Vstack {
 
     fn folders(&self) -> &Folders {
         &self.folders
+    }
+
+    fn has_updates(&self) -> bool {
+        self.wishes.is_some()
+    }
+
+    fn update(&self, wish: Wish) {
+        if let Some(wishes) = &self.wishes {
+            let _ = wishes.send(wish); // nobody listens while the program ends
+        }
     }
 }

@@ -10,7 +10,9 @@ Sheet {
     // What the limits were before they were lowered. Nothing is deleted in the first minute.
     property var before: null
     readonly property int labelWidth: 158
-    readonly property var pages: ["General", "History", "Privacy"]
+    // Nothing on Linux, where the package manager does the updates.
+    readonly property var update: Ui.settings.update ?? null
+    readonly property var pages: ["General", "History", "Privacy"].concat(update ? ["Updates"] : [])
     property int page: 0
 
     // The number of copies, days and megabytes. 0 days is forever.
@@ -459,6 +461,83 @@ Sheet {
 
                 height: parent.height
             }
+        }
+    }
+
+    // Updates
+    Item {
+        id: updates
+
+        readonly property string next: root.update?.version ?? ""
+        readonly property string now: root.update?.state ?? ""
+
+        visible: root.page === 3
+        width: 580
+        y: 104
+
+        Card {
+            height: 124
+
+            Column {
+                width: parent.width
+                y: 10
+
+                Choice {
+                    readonly property var values: ["install", "tell", "off"]
+
+                    accent: Theme.link
+                    current: values.indexOf(root.chosen.updates ?? "install")
+                    more: "Asks once a day"
+                    names: ["Automatic", "Only tell me", "Off"]
+                    path: "M13.500 8A5.500 5.500 0 1 1 11.500 3.800M13.500 2v3h-3"
+                    title: "Updates"
+
+                    onPicked: index => root.set("updates", values[index])
+                }
+                About {
+                    readonly property var titles: ({
+                            looking: "Looking for a new version…",
+                            newest: "This is the newest version",
+                            available: `Vstack ${updates.next} is available`,
+                            loading: `Downloading Vstack ${updates.next}…`,
+                            ready: `Vstack ${updates.next} is ready`,
+                            failed: "The update didn't work"
+                        })
+
+                    accent: updates.now === "failed" ? Theme.file : Theme.code
+                    more: updates.now === "ready" ? "It is installed when Vstack starts again" : `You have ${Ui.settings.version ?? ""}`
+                    path: "M8 2.500v8M4.500 7.500 8 11l3.500-3.500M3 13.500h10"
+                    title: titles[updates.now] ?? "Vstack"
+                    width: parent.width
+
+                    Button {
+                        readonly property bool isNew: ["available", "ready"].includes(updates.now)
+
+                        enabled: updates.now !== "looking" && updates.now !== "loading"
+                        opacity: enabled ? 1 : 0.5
+                        strong: isNew
+                        text: updates.now === "ready" ? "Restart to update" : updates.now === "failed" ? "Try again" : isNew ? "Update" : "Look now"
+                        width: 134
+                        x: parent.width - width - 14
+                        y: 12
+
+                        onClicked: Ui.call({
+                            do: isNew || updates.next ? "update" : "look"
+                        })
+                    }
+                }
+            }
+        }
+        Label {
+            color: Theme.second
+            height: 60
+            size: 12
+            text: updates.now === "failed" ? root.update.reason : "Vstack asks GitHub for new versions. Nothing about your copies is sent."
+            verticalAlignment: Text.AlignTop
+            width: 520
+            wrapMode: Text.Wrap
+            x: 30
+            y: 138
         }
     }
 }

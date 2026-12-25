@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 program=$1 out=$2
+updater=${program%/*}/vstack-update
+[[ $program == *.exe ]] && updater+=.exe
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
 rm -rf "$out"
 mkdir -p "$out"
@@ -13,10 +15,12 @@ Darwin)
     app=$out/Vstack.app
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$program" "$app/Contents/MacOS/Vstack"
+    cp "$updater" "$app/Contents/MacOS/"
     cp assets/icons/vstack.icns "$app/Contents/Resources/"
     sed "s/@VERSION@/$version/" packaging/desktop/Info.plist > "$app/Contents/Info.plist"
     macdeployqt "$app" -qmldir=ui
     # Apple's processors only run what is signed, by anyone.
+    codesign --force --sign - "$app/Contents/MacOS/vstack-update"
     codesign --force --deep --sign - "$app"
     codesign --verify --deep "$app"
     ditto -c -k --keepParent "$app" "$out/Vstack-$version-macos.zip"
@@ -24,6 +28,7 @@ Darwin)
 *)
     mkdir "$out/Vstack"
     cp "$program" "$out/Vstack/Vstack.exe"
+    cp "$updater" "$out/Vstack/"
     windeployqt --qmldir ui --no-translations --no-system-d3d-compiler --no-compiler-runtime "$out/Vstack/Vstack.exe"
     # What Microsoft's compiler needs. Not every computer has it.
     cp /c/Windows/System32/{vcruntime140,vcruntime140_1,msvcp140,msvcp140_1,msvcp140_2}.dll "$out/Vstack/"

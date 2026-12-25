@@ -29,7 +29,7 @@ use large::Files;
 use list::{Found, Origin, Secrets};
 use pause::{Left, Pause};
 use queue::Change;
-use settings::Settings;
+use settings::{Settings, Updates};
 
 /// What Vstack needs from the system that it runs on. Nothing here may take long, except for `apps`, `icons`,
 /// `image` and `thumbnail`: answers come later, as `News`.
@@ -63,6 +63,51 @@ pub trait System: Send + Sync {
     /// Its small picture, if the history has one.
     fn thumbnail(&self, id: &str) -> Option<Vec<u8>>;
     fn folders(&self) -> &Folders;
+    /// Whether Vstack updates itself. On Linux the package manager does that.
+    fn has_updates(&self) -> bool {
+        false
+    }
+    /// `News::Update` tells what became of it.
+    fn update(&self, _: Wish) {}
+}
+
+/// What the user wants to happen with updates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wish {
+    /// This was picked in the settings.
+    Choose(Updates),
+    /// Look for a new version now.
+    Look,
+    /// Download it, and then install it.
+    Get,
+    /// Install the one that was downloaded, and start again.
+    Install,
+}
+
+/// What is known about new versions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum Update {
+    /// Nobody looked yet.
+    #[default]
+    Unknown,
+    Looking,
+    /// There is no newer one.
+    Newest,
+    Available {
+        version: String,
+    },
+    Loading {
+        version: String,
+    },
+    Ready {
+        version: String,
+    },
+    Failed {
+        /// The one that could not be installed, or empty if it didn't come that far.
+        version: String,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -187,6 +232,8 @@ pub enum News {
     Running(Vec<String>),
     /// The apps that can be picked in the settings.
     Apps(Vec<App>),
+    /// What is known about new versions.
+    Update(Update),
     /// Where the mouse is on the whole desktop.
     Pointer(f64, f64),
     /// The offer with this number was pasted.
@@ -205,6 +252,8 @@ pub enum Picked {
     Resume,
     Clear,
     Settings,
+    /// Install the new version.
+    Update,
 }
 
 /// An app that the user can exclude, or did.
@@ -271,6 +320,7 @@ pub struct Start {
     pub pause: Arc<Mutex<Pause>>,
     /// The ids of the apps whose copies are never saved.
     pub excluded: Vec<String>,
+    pub updates: Updates,
     /// The number of the latest search.
     pub searches: Arc<AtomicU64>,
 }
@@ -288,8 +338,9 @@ pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System
     let pause = Arc::new(Mutex::new(Pause::open(folders.state("paused"))));
     let settings = Settings::read(folders.settings.as_deref());
     let searches = Arc::new(AtomicU64::new(0));
-    let excluded = settings.excluded_ids();
-    let begin = Start { news: news.clone(), pause: pause.clone(), excluded, searches: searches.clone() };
+    let (excluded, updates) = (settings.excluded_ids(), settings.updates);
+    let begin =
+        Start { news: news.clone(), pause: pause.clone(), excluded, updates, searches: searches.clone() };
     match start(begin) {
         Ok(system) => drop(SYSTEM.set(system)),
         Err(error) => {

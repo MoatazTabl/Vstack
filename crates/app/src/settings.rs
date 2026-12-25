@@ -18,6 +18,16 @@ pub enum Theme {
     Dark,
 }
 
+/// What to do about new versions, where Vstack updates itself.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Updates {
+    #[default]
+    Install,
+    Tell,
+    Off,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -25,13 +35,20 @@ pub struct Settings {
     pub animations: bool,
     /// Show a drop beside the pointer when something is copied.
     pub drop: bool,
+    pub updates: Updates,
     /// Copies from these apps are never saved.
     pub excluded: Vec<App>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: Theme::System, animations: true, drop: true, excluded: Vec::new() }
+        Self {
+            theme: Theme::System,
+            animations: true,
+            drop: true,
+            updates: Updates::Install,
+            excluded: Vec::new(),
+        }
     }
 }
 
@@ -74,7 +91,8 @@ mod tests {
         let file = Some(folder.join("settings.json"));
         let file = file.as_deref();
         assert_eq!(Settings::read(file), Settings::default());
-        let mut changed = Settings { theme: Theme::Light, drop: false, ..Settings::default() };
+        let mut changed =
+            Settings { theme: Theme::Light, drop: false, updates: Updates::Tell, ..Settings::default() };
         let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..App::default() };
         changed.exclude(app("no.such.B", "b"), true);
         changed.exclude(app("no.such.A", "A"), true);

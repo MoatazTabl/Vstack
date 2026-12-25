@@ -1,4 +1,5 @@
-//! What Qt and the system do for us. See `ui/desktop.cpp`. Only `notify`, `open` and `programs` work from any thread.
+//! What Qt and the system do for us. See `ui/desktop.cpp`. Only `notify`, `open`,
+//! `programs`, `show_update` and `quit` work from any thread.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
@@ -19,6 +20,8 @@ unsafe extern "C" {
     fn desktop_is_first(file: *const c_char) -> bool;
     fn desktop_start(calls: *const Calls);
     fn desktop_show_pause(paused: bool, forever: bool);
+    fn desktop_show_update(text: *const c_char);
+    fn desktop_quit();
     fn desktop_has_tray() -> bool;
     fn desktop_notify(text: *const c_char);
     fn desktop_open(address: *const c_char);
@@ -82,6 +85,17 @@ pub fn start(calls: &Calls) {
 pub fn show_pause(paused: bool, forever: bool) {
     // SAFETY: only numbers.
     unsafe { desktop_show_pause(paused, forever) }
+}
+
+/// Offer in the menu of the tray to install an update, or not with an empty text.
+pub fn show_update(offer: &str) {
+    // SAFETY: Qt copies the text.
+    unsafe { desktop_show_update(text(offer).as_ptr()) }
+}
+
+pub fn quit() {
+    // SAFETY: nothing is passed.
+    unsafe { desktop_quit() }
 }
 
 pub fn has_tray() -> bool {

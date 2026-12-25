@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
-      - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service
+      - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service -p vstack-update
       - run: cargo bench --locked -p vstack-core
   linux:
     runs-on: ubuntu-latest
@@ -67,9 +67,9 @@ jobs:
           echo "QMAKE=$root/bin/qmake" >> "$GITHUB_ENV"
           [ "$RUNNER_OS" = macOS ] && echo "RUSTFLAGS=-C link-arg=-Wl,-rpath,$root/lib" >> "$GITHUB_ENV"
           true
-      - run: cargo clippy --locked -p vstack-app -p vstack-desktop --all-targets -- -D warnings
+      - run: cargo clippy --locked -p vstack-app -p vstack-desktop -p vstack-update --all-targets -- -D warnings
       - run: cargo test --locked -p vstack-app
-      - run: cargo build --locked --release -p vstack-desktop --bins --examples
+      - run: cargo build --locked --release -p vstack-desktop -p vstack-update --bins --examples
       - name: Package it
         run: |
           program=target/release/vstack
