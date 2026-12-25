@@ -57,13 +57,17 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
+    /// `begun` is when the program started. If the clipboard is only turned on later, what is on it then was copied
+    /// before that, but the next copy is a new one.
     pub fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Desktop>,
         copies: Sender<Copied>,
+        begun: Instant,
     ) -> Result<Self, BindError> {
         let manager = globals.bind(qh, 1..=1, Quiet)?;
-        Ok(Self { manager, device: None, copies, count: 0, login: Some(Instant::now() + LOGIN) })
+        let login = (begun + LOGIN).max(Instant::now() + LOGIN_REST);
+        Ok(Self { manager, device: None, copies, count: 0, login: Some(login) })
     }
 
     pub fn watch(&mut self, seat: &WlSeat, qh: &QueueHandle<Desktop>) {

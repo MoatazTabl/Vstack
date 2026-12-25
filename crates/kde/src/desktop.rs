@@ -40,12 +40,17 @@ pub struct Desktop {
 }
 
 /// Returns once it is ready, or tells why it isn't. Ends when nobody can send orders any more.
-pub fn start(pause: Arc<Mutex<Pause>>, excluded: &[String], news: Mailbox) -> Result<Sender<Order>, String> {
+pub fn start(
+    pause: Arc<Mutex<Pause>>,
+    excluded: &[String],
+    news: Mailbox,
+    begun: Instant,
+) -> Result<Sender<Order>, String> {
     let excluded = apps::windows_of(excluded);
     let (started, starts) = mpsc::channel();
     thread::spawn(move || {
         let ready = started.clone();
-        if let Err(error) = run(pause, excluded, news, &ready)
+        if let Err(error) = run(pause, excluded, news, begun, &ready)
             && started.send(Err(error.to_string())).is_err()
         {
             eprintln!("vstack-kde: the connection to KDE ended: {error}");
@@ -59,6 +64,7 @@ fn run(
     pause: Arc<Mutex<Pause>>,
     excluded: HashSet<String>,
     news: Mailbox,
+    begun: Instant,
     ready: &mpsc::Sender<Result<Sender<Order>, String>>,
 ) -> Result<(), Box<dyn Error>> {
     let conn = Connection::connect_to_env()?;
@@ -67,7 +73,7 @@ fn run(
     let mut events: EventLoop<Desktop> = EventLoop::try_new()?;
     WaylandSource::new(conn, queue).insert(events.handle())?;
     let (copies, copied) = channel::channel();
-    let mut clipboard = Clipboard::new(&globals, &qh, copies)?;
+    let mut clipboard = Clipboard::new(&globals, &qh, copies, begun)?;
     let seat: WlSeat = globals.bind(&qh, 1..=1, Quiet)?;
     clipboard.watch(&seat, &qh);
     let mut desktop = Desktop { clipboard, paster: Paster::new(&globals, &qh), pause, excluded, news };

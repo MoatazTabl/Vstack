@@ -6,6 +6,7 @@
 # before it is pasted, and passwords and keys, and with PART=days only older copies, links, the menu in the
 # system tray and the settings. That one also needs sqlite3 or python3. PART=start tries the first start, the
 # shortcut, excluded apps, and with OLD=folder also an update while the daemon of another build is running.
+# PART=modules turns the clipboard and the network off and on, in the window with all modules.
 # PART=speed opens the popup 50 times, and tells how long its first frame takes from the shortcut on.
 # PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`.
 # With BIN=target/debug it tries the programs in that folder instead of the installed ones.
@@ -568,6 +569,97 @@ if [ "${PART:-}" = start ]; then
     version "$was"
     sleep 6
     expect 'the right version opens it, and saves what waited' '1 1' "$(count 'for later') $(count two)"
+    [ $failed = 1 ] && tail -n 40 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = modules ]; then
+    clean='key 29+30 key 28 wait 200' # empty the editor
+    shown() { grep -c "$1 shown" ~/vstack.log; }
+    threads() { ls /proc/$kde/task | wc -l; }
+    home() { # the window with all modules, from the tray
+        busctl --user call "org.kde.StatusNotifierItem-$kde-1" /MenuBar com.canonical.dbusmenu Event isvu 10 clicked s '' 0
+        sleep 0.9
+    }
+    menu() { busctl --user call -- "org.kde.StatusNotifierItem-$kde-1" /MenuBar com.canonical.dbusmenu GetLayout iias 0 -1 0; }
+    chosen() { tr -d ' \n' < ~/.config/vstack/settings.json 2> /dev/null; }
+    running() { busctl --user call org.freedesktop.DBus / org.freedesktop.DBus NameHasOwner s io.github.MoatazTabl.Vstack; }
+    stop_daemon() { kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.4; }
+    flip='key 15 key 15 key 15 key 15 key 57' # over both modules and "Settings" to the switch
+    look() { [ -z "${PICTURES:-}" ] || spectacle -b -n -f -o "$PICTURES/$1.png" > /dev/null 2>&1; }
+
+    panels=~/.config/plasma-org.kde.plasma.desktop-appletsrc
+    printf '[Containments][1][Applets][2]\nplugin=org.kde.plasma.digitalclock\n' > $panels
+    home
+    expect 'the tray opens the window with all modules' 1 "$(shown Home)"
+    look clipboard-on
+    press $flip wait 900
+    press key 1 wait 300
+    printf 'without a tray' | wl-copy; sleep 0.6
+    expect 'without a system tray the clipboard stays on' 1 "$(count 'without a tray')"
+    printf '[Containments][1][Applets][2]\nplugin=org.kde.plasma.systemtray\n' > $panels
+
+    key="gh""p_16C7e42F292c6912E7710c838347Ae178B4a"
+    printf $key | wl-copy; sleep 0.6
+    printf four | wl-copy; sleep 0.6
+    has_key() { [[ "$(vstack Recent uu 0 9)" == *$key* ]] && echo yes || echo no; }
+    expect 'a key is saved at first' yes "$(has_key)"
+    on=$(threads)
+    home
+    press $flip wait 1500
+    look clipboard-off
+    expect 'the clipboard can be turned off' '*"clipboard":false*' "$(chosen)"
+    press key 1 wait 500
+    expect 'which ends its threads' 1 "$(($(threads) < on))"
+    expect 'and leaves only two entries in the menu' '*Open Toolbelt*Settings*' "$(menu)"
+    [[ "$(menu)" != *'Clipboard history'* ]]; expect 'without the history' 0 $?
+    # There is no systemd here, which would stop the daemon.
+    expect 'the daemon is asked to stop' '*the daemon still runs*' "$(cat ~/vstack.log)"
+    expect 'the key is deleted at once, the other copies stay' 'no 1 1' "$(has_key) $(count four) $(count filler205)"
+    stop_daemon
+    press move 640,360 click wait 200 $clean $open wait 600 key 1 wait 200 key 45 wait 200
+    check 'the shortcut is free, and the app gets it' vx
+    printf 'while off' | wl-copy; sleep 0.8
+    expect 'and nothing starts the daemon again' 'b false' "$(running)"
+    kill $kde; wait $kde 2> /dev/null; VSTACK_DEBUG=1 vstack-kde 2>> ~/vstack.log & kde=$!
+    begun=$SECONDS
+    sleep 2
+    printf 'still off' | wl-copy; sleep 0.8
+    expect 'it is still off after a restart' 'b false' "$(running)"
+
+    home
+    press $flip wait 2000 key 1 wait 400
+    expect 'it can be turned on again' '*"clipboard":true*' "$(chosen)"
+    expect 'what was copied before that is not saved' '0 0' "$(count 'while off') $(count 'still off')"
+    printf five | wl-copy; sleep 0.6
+    press move 640,360 click wait 200 $clean $open wait 600 key 28 wait 600
+    check 'the shortcut works again, and new copies are saved' five
+    press $open wait 500 key 108 wait 100 key 28 wait 600
+    check 'above the older ones' fivefour
+
+    # Faster than the threads of the last time end. What was pasted came from Vstack, so nothing is on the
+    # clipboard after that. The next copy still is a new one, once the login is over.
+    sleep $((begun + 17 > SECONDS ? begun + 17 - SECONDS : 0))
+    home
+    press $flip key 57 key 57 key 57 wait 2500 key 1 wait 400
+    expect 'off and on twice, quickly' '*"clipboard":true*' "$(chosen)"
+    printf six | wl-copy; sleep 0.6
+    press move 640,360 click wait 200 $clean $open wait 600 key 28 wait 600
+    check 'leaves everything working' six
+    expect 'and saves a copy once' 1 "$(count six)"
+    idle=$(threads)
+    home; press key 1 wait 500
+
+    home
+    press key 29+15 wait 200 $flip wait 2500
+    look network-on
+    expect 'the network can be turned on' '*"network":true*' "$(chosen)"
+    seen=$(threads)
+    press key 1 wait 1500
+    expect 'it only measures while its page can be seen' 1 "$(($(threads) < seen))"
+    expect 'no thread is left from turning the clipboard off and on' 1 "$(($(threads) <= idle + 1))"
+    home
+    press key 29+15 wait 200 $flip wait 600 key 1 wait 300
+    expect 'and be turned off' '*"network":false*' "$(chosen)"
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed
 fi

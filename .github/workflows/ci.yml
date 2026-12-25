@@ -157,6 +157,7 @@ jobs:
           runuser -u build -- env PART=edit tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env PART=days tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env PART=slow tests/kde/run.sh target/debug/examples/press
+          runuser -u build -- env PART=modules tests/kde/run.sh target/debug/examples/press
           # A daemon of another build, for the update that leaves the old one running.
           runuser -u build -- env VSTACK_BUILD=old cargo build --locked -p vstack-daemon --target-dir target/old
           runuser -u build -- env PART=start OLD="$PWD/target/old/debug" tests/kde/run.sh target/debug/examples/press

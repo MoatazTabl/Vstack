@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use smithay_client_toolkit::reexports::calloop::channel;
 use vstack_app::modules::Module;
@@ -30,6 +31,7 @@ use vstack_app::{App, Folders, Mailbox, Order, Request, Start, System, lock};
 use stop::Stop;
 
 struct Kde {
+    begun: Instant,
     folders: Folders,
     news: Mailbox,
     pause: Arc<Mutex<Pause>>,
@@ -67,8 +69,9 @@ impl Default for Clipboard {
 
 impl Kde {
     fn start_clipboard(&self, settings: &Settings, before: Option<Threads>) -> Result<Clipboard, String> {
-        let orders = desktop::start(self.pause.clone(), &settings.excluded_ids(), self.news.clone())
-            .map_err(|error| format!("KDE's clipboard can't be used: {error}"))?;
+        let orders =
+            desktop::start(self.pause.clone(), &settings.excluded_ids(), self.news.clone(), self.begun)
+                .map_err(|error| format!("KDE's clipboard can't be used: {error}"))?;
         let (history, shortcut) = before.map(|before| (before.history, before.shortcut)).unzip();
         let (requests, requested) = mpsc::channel();
         let stop = Stop::default();
@@ -179,7 +182,16 @@ fn start(start: Start, folders: Folders) -> Result<Box<dyn System>, String> {
     let Start { news, pause, searches, .. } = start;
     let has_clipboard = Arc::new(AtomicBool::new(false));
     let tray = tray::start(pause.clone(), has_clipboard.clone(), news.clone());
-    Ok(Box::new(Kde { folders, news, pause, searches, clipboard: Mutex::default(), has_clipboard, tray }))
+    Ok(Box::new(Kde {
+        begun: Instant::now(),
+        folders,
+        news,
+        pause,
+        searches,
+        clipboard: Mutex::default(),
+        has_clipboard,
+        tray,
+    }))
 }
 
 fn main() -> ExitCode {

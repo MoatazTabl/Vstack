@@ -12,8 +12,8 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 2 | Real copy and paste, with or without formatting | Done |
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | A stable base: checks that pass, more secrets recognised, version 0.1 | Next |
-| 5 | The shell: every feature becomes a module that can be turned off | Planned |
-| 6 | Network speed: which apps are downloading, and how fast | Planned |
+| 5 | The shell: every feature becomes a module that can be turned off | Works on KDE and macOS. Translations are planned |
+| 6 | Network speed: which apps are downloading, and how fast | Each app on macOS, only the total on KDE and Windows |
 | 7 | File shelf | Planned |
 | 8 | Send and receive with LocalSend | Planned |
 | 9 | Flyouts for media, volume and lock keys | Planned |

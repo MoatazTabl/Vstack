@@ -36,7 +36,9 @@ This is part of every milestone, not something for the end. A module that is ove
 
 **Limits.** These are targets. `tests/measure.sh` measures the first two.
 
-Where it was before the modules, version 0.1.0 on a Mac with macOS 27: 0.10% to 0.13% of one core and 65 MB while nothing was visible, with an empty history. In the test on GitHub the popup was drawn after 17 ms, and after 352 ms the slowest time. With the clipboard as a module it is 0.05% and 66 MB, and 0.03% and 30 MB while that is off. These numbers vary a little each time. KDE and Windows are still to be measured.
+Where it was before the modules, version 0.1.0 on a Mac with macOS 27: 0.10% to 0.13% of one core and 65 MB while nothing was visible, with an empty history. In the test on GitHub the popup was drawn after 17 ms, and after 352 ms the slowest time. With the clipboard as a module it is 0.05% and 66 MB, and 0.03% and 30 MB while that is off. These numbers vary a little each time.
+
+On KDE, with an empty history: 0.00% and 62 MB before the modules, 60 MB with the clipboard as a module, and 35 MB while that is off, without the daemon. The popup was drawn after 31 ms before and after (median of 50), and within 43 and 37 ms in 95 of 100 cases. Windows is still to be measured.
 
 On macOS the clipboard needs a timer, four times a second: the system tells nobody about a copy.
 
@@ -84,14 +86,14 @@ On macOS the clipboard needs a timer, four times a second: the system tells nobo
 **Release**
 - A license, and version 0.1. GitHub makes, signs and publishes a release when a version tag is pushed, and Vstack updates itself on Windows and macOS. For Arch Linux each release has a repository for pacman.
 - Later the Arch package in the AUR.
-- Measure processor use, memory and the time to open, as the starting point for the limits above. Done on macOS, still to do on KDE and Windows.
+- Measure processor use, memory and the time to open, as the starting point for the limits above. Done on macOS and KDE, still to do on Windows.
 
 **Done when** all checks pass, and Vstack was used every day for a week without a problem.
 
 ## Milestone 5: the shell and its modules
 
 - Split `crates/app` into the shell and the clipboard module, without changing what the user sees. Done.
-- The three states, with a test that a module which is off costs nothing. Done, but switching was only tried on macOS so far.
+- The three states, with a test that a module which is off costs nothing. Done, but switching was not tried on Windows so far.
 - A page in the settings to turn modules on and off. New modules start off after an update. Done.
 - Shared settings: on which screen, light or dark, how see-through, and hiding while a game or a video fills the screen.
 - Translations, with Arabic.
