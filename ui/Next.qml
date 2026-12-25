@@ -62,7 +62,7 @@ Item {
         property real stretch: 1
 
         anchors.horizontalCenter: parent.horizontalCenter
-        border.color: Theme.white(0.13)
+        border.color: Theme.over(0.13)
         color: Theme.fade(Theme.glass, 0.95)
         radius: height / 2
 

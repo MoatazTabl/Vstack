@@ -28,7 +28,7 @@ Sheet {
             limits: limits
         });
     }
-    function set(name: string, value: bool): void {
+    function set(name: string, value: var): void {
         const chosen = Object.assign({}, root.chosen);
         chosen[name] = value;
         Ui.settings = Object.assign({}, Ui.settings, {
@@ -39,7 +39,7 @@ Sheet {
         }, chosen));
     }
 
-    panelHeight: 388
+    panelHeight: 440
     title: "Vstack settings"
 
     Component.onDestruction: Ui.stopRecording()
@@ -73,27 +73,28 @@ Sheet {
     component Choice: About {
         id: choice
 
-        property int place
         property var names
-        property var values
-        readonly property int current: values.indexOf(root.limits?.[place] ?? -1)
+        property int current: -1
+        property bool ready: true
         readonly property real part: (track.width - 6) / names.length
+
+        signal picked(int index)
 
         width: parent.width
 
         Rectangle {
             id: track
 
-            color: Theme.fade("#000000", 0.28)
+            color: Theme.well
             height: 34
-            opacity: root.limits ? 1 : 0.5
+            opacity: choice.ready ? 1 : 0.5
             radius: 17
             width: choice.width - root.labelWidth - 14
             x: root.labelWidth
             y: 9
 
             Rectangle {
-                color: "#ffffff"
+                color: Theme.strong
                 height: 28
                 radius: 14
                 visible: choice.current >= 0
@@ -102,7 +103,7 @@ Sheet {
                 y: 3
 
                 Behavior on x {
-                    enabled: root.limits !== null
+                    enabled: choice.ready
 
                     NumberAnimation {
                         duration: Theme.time(240)
@@ -122,11 +123,11 @@ Sheet {
                     Accessible.role: Accessible.RadioButton
                     activeFocusOnTab: true
                     backHover: isChosen ? "transparent" : Theme.hover
-                    border.color: Theme.link
+                    border.color: Theme.focus
                     border.width: activeFocus ? 2 : 0
-                    enabled: root.limits !== null
+                    enabled: choice.ready
                     height: 28
-                    ink: isChosen ? Theme.dark : Theme.second
+                    ink: isChosen ? Theme.strongInk : Theme.second
                     text: modelData
                     weight: isChosen ? 600 : 500
                     width: choice.part
@@ -136,10 +137,19 @@ Sheet {
                     Keys.onReturnPressed: clicked()
                     Keys.onSpacePressed: clicked()
                     onClicked: if (!isChosen)
-                        root.limit(choice.place, choice.values[index])
+                        choice.picked(index)
                 }
             }
         }
+    }
+    component Limit: Choice {
+        property int place
+        property var values
+
+        current: values.indexOf(root.limits?.[place] ?? -1)
+        ready: root.limits !== null
+
+        onPicked: index => root.limit(place, values[index])
     }
     // The pages. The highlight slides like that of the tabs in the popup.
     Rectangle {
@@ -147,7 +157,7 @@ Sheet {
 
         readonly property real part: (width - 6) / root.pages.length
 
-        color: Theme.fade("#000000", 0.28)
+        color: Theme.well
         height: 34
         radius: 17
         width: 548
@@ -155,7 +165,7 @@ Sheet {
         y: 58
 
         Rectangle {
-            color: "#ffffff"
+            color: Theme.strong
             height: 28
             radius: 14
             width: bar.part
@@ -181,7 +191,7 @@ Sheet {
                 Accessible.role: Accessible.PageTab
                 back: "transparent"
                 backHover: isChosen ? "transparent" : Theme.hover
-                ink: isChosen ? Theme.dark : Theme.second
+                ink: isChosen ? Theme.strongInk : Theme.second
                 text: modelData
                 weight: isChosen ? 600 : 500
                 width: bar.part
@@ -203,7 +213,7 @@ Sheet {
         y: 104
 
         Card {
-            height: 228
+            height: 280
 
             Column {
                 width: parent.width
@@ -211,6 +221,18 @@ Sheet {
 
                 ShortcutRow {
                     width: parent.width
+                }
+                Choice {
+                    readonly property var themes: ["system", "light", "dark"]
+
+                    accent: Theme.code
+                    current: themes.indexOf(root.chosen.theme ?? "system")
+                    more: "Of all windows"
+                    names: ["Like the system", "Light", "Dark"]
+                    path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 2v12M8 5l4-1M8 8h6M8 11l4 1"
+                    title: "Theme"
+
+                    onPicked: index => root.set("theme", themes[index])
                 }
                 Switch {
                     accent: Theme.file
@@ -251,7 +273,7 @@ Sheet {
             }
         }
         ShortcutNote {
-            y: 228
+            y: 280
 
             onForced: root.forceActiveFocus()
         }
@@ -287,7 +309,7 @@ Sheet {
             }
             // How full it is
             Rectangle {
-                color: Theme.fade("#000000", 0.28)
+                color: Theme.well
                 height: 6
                 radius: 3
                 width: parent.width - 28
@@ -315,7 +337,7 @@ Sheet {
                 width: parent.width
                 y: 58
 
-                Choice {
+                Limit {
                     accent: Theme.code
                     more: "Since last use"
                     names: ["7 days", "15 days", "30 days", "90 days", "1 year", "Forever"]
@@ -324,7 +346,7 @@ Sheet {
                     title: "Keep for"
                     values: [7, 15, 30, 90, 365, 0]
                 }
-                Choice {
+                Limit {
                     accent: Theme.link
                     more: "Oldest go first"
                     names: ["1,000", "2,500", "5,000", "10,000"]
@@ -333,7 +355,7 @@ Sheet {
                     title: "Copies"
                     values: [1000, 2500, 5000, 10000]
                 }
-                Choice {
+                Limit {
                     accent: Theme.image
                     more: "With images"
                     names: ["250 MB", "500 MB", "1 GB", "5 GB"]
@@ -410,7 +432,7 @@ Sheet {
             }
         }
         Card {
-            height: apps.picking ? 272 : 188
+            height: apps.picking ? 324 : 240
             y: apps.picking ? 0 : 84
 
             ExcludedApps {

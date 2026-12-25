@@ -31,7 +31,8 @@ Glass {
     readonly property var current: Ui.rows.revision >= 0 && selected < count ? Ui.rows.get(selected) : null
     readonly property int fullHeight: acting ? 102 + 38 * actions.names.length : info.empty ? (undoable ? 370 : 340) : Theme.clipsY + Math.max(Theme.pitch, Math.min(Ui.rows.height, Theme.clipsHeight)) + Theme.footerHeight
     readonly property var tabs: ["All", "Text", "Code", "Links", "Images", "Files", "Pinned"]
-    readonly property var tabColors: ["#ffffff", "#ffffff", Theme.code, Theme.link, Theme.image, Theme.file, "#ffffff"]
+    readonly property var tabColors: [Theme.strong, Theme.strong, Theme.code, Theme.link, Theme.image, Theme.file, Theme.strong]
+    readonly property var tabInks: [Theme.strong, Theme.strong, Theme.codeInk, Theme.linkInk, Theme.imageInk, Theme.fileInk, Theme.strong]
     readonly property var tabWidths: [32, 38, 42, 44, 56, 44, 56]
 
     function tabX(tab: int): int {
@@ -212,7 +213,7 @@ Glass {
                 Accessible.role: Accessible.PageTab
                 backHover: "transparent"
                 height: 26
-                ink: panel.info.tab === index ? Theme.dark : panel.tabColors[index]
+                ink: panel.info.tab === index ? Theme.inkOn(panel.tabColors[index]) : panel.tabInks[index]
                 size: 11
                 text: modelData
                 width: panel.tabWidths[index]

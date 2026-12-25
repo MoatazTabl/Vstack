@@ -189,7 +189,7 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                border.color: Theme.white(0.13)
+                border.color: Theme.over(0.13)
                 color: "transparent"
                 radius: Theme.radius
                 visible: !preview.done
@@ -255,7 +255,7 @@ Item {
 
                 readonly property string kind: preview.editing ? "edit" : preview.shown?.kind ?? ""
 
-                color: kind === "color" ? preview.accent : Theme.white(0.06)
+                color: kind === "color" ? preview.accent : Theme.over(0.06)
                 height: Theme.panelHeight - 108
                 radius: 15
                 width: Theme.previewWidth - 20
@@ -367,21 +367,21 @@ Item {
                             font.pixelSize: 12
                             font.weight: 500
                             height: 22
-                            text: line.modelData
+                            text: Theme.paint(line.modelData)
                             textFormat: Text.StyledText
                             verticalAlignment: Text.AlignVCenter
                             x: 40
                         }
                         // The numbers stay in view, so the code goes under them.
                         Rectangle {
-                            color: line.chosen ? "#4b4838" : "#20242a"
+                            color: line.chosen ? (Theme.light ? "#f1e2a0" : "#4b4838") : Theme.light ? "#e7eaee" : "#20242a"
                             height: 22
                             visible: code.contentX > 0
                             width: 34
                             x: code.contentX
                         }
                         Text {
-                            color: line.chosen ? Theme.code : "#aab4c0"
+                            color: line.chosen ? Theme.codeInk : Theme.light ? Theme.hint : "#aab4c0"
                             font.family: Theme.mono
                             font.pixelSize: 12
                             font.weight: 500
@@ -408,38 +408,14 @@ Item {
                         height: 10
                     }
                 }
-                // Dark on white with a wide edge, because some phones can't read anything else.
-                Canvas {
-                    id: qr
-
-                    readonly property var pattern: preview.shown?.code ?? null
-
-                    Accessible.name: "QR code"
-                    Accessible.role: Accessible.Graphic
+                QrCode {
                     anchors.centerIn: parent
+                    // The colour of the clip, if it is always a light one.
+                    back: ["link", "code"].includes(preview.copy?.kind) ? preview.accent : "#f8f9fc"
                     height: width
+                    pattern: preview.shown?.code ?? null
                     visible: box.kind === "qr" && !!pattern
                     width: Math.min(box.width, box.height) - 28
-
-                    onPatternChanged: requestPaint()
-                    onPaint: {
-                        const context = getContext("2d");
-                        context.reset();
-                        if (!pattern)
-                            return;
-                        context.fillStyle = "#ffffff";
-                        context.beginPath();
-                        context.roundedRect(0, 0, width, height, 12, 12);
-                        context.fill();
-                        // Whole pixels of the screen, so the squares are sharp.
-                        const scaling = Screen.devicePixelRatio;
-                        const side = Math.max(1, Math.floor(width * scaling / (pattern.size + 8))) / scaling;
-                        const start = Math.round((width - side * pattern.size) / 2 * scaling) / scaling;
-                        context.fillStyle = "#000000";
-                        for (let index = 0; index < pattern.squares.length; index++)
-                            if (pattern.squares[index] === "1")
-                                context.fillRect(start + side * (index % pattern.size), start + side * Math.floor(index / pattern.size), side, side);
-                    }
                 }
                 // An image, as large as fits or in its real size
                 Flickable {
@@ -534,7 +510,7 @@ Item {
                     readonly property Flickable view: box.kind === "code" ? code : filed.visible ? filed : field.visible ? field : prose
                     readonly property real extent: view.contentHeight - view.height
 
-                    color: Theme.white(0.45)
+                    color: Theme.over(0.45)
                     height: Math.max(30, box.height * box.height / (box.height + extent))
                     radius: 2
                     visible: !["color", "secret", "qr"].includes(box.kind) && !gallery.visible && extent > 1
@@ -563,6 +539,7 @@ Item {
                         Label {
                             anchors.fill: parent
                             anchors.leftMargin: 16
+                            color: "#f3f5f7"
                             font.family: Theme.mono
                             size: 13
                             text: value.modelData
@@ -571,6 +548,7 @@ Item {
                         Label {
                             anchors.fill: parent
                             anchors.rightMargin: 16
+                            color: "#f3f5f7"
                             horizontalAlignment: Text.AlignRight
                             size: 12
                             text: "Paste"
@@ -590,7 +568,7 @@ Item {
 
             Pill {
                 back: preview.accent
-                backHover: ink === Theme.dark ? Theme.white(0.12) : Theme.fade(Theme.dark, 0.12)
+                backHover: ink === Theme.dark ? Theme.fade("#ffffff", 0.12) : Theme.fade(Theme.dark, 0.12)
                 height: 38
                 ink: Theme.inkOn(preview.accent)
                 size: 13

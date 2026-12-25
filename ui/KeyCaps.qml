@@ -17,9 +17,9 @@ Row {
         Rectangle {
             required property string modelData
 
-            border.color: Theme.white(0.2)
+            border.color: Theme.over(0.2)
             border.width: 1
-            color: Theme.white(0.1)
+            color: Theme.over(0.1)
             height: caps.size + 14
             radius: 7
             width: Math.max(height, name.implicitWidth + caps.size + 4)

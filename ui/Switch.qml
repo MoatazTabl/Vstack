@@ -26,7 +26,7 @@ About {
     Keys.onSpacePressed: flip()
 
     Rectangle {
-        border.color: Theme.link
+        border.color: Theme.focus
         border.width: toggle.activeFocus ? 2 : 0
         color: toggle.on ? Theme.code : Theme.quiet
         height: 26

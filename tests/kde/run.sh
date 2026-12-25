@@ -240,7 +240,7 @@ if [ "${PART:-}" = images ]; then
     # In a terminal, this path is all that a program needs.
     press $open wait 400 key 15 wait 200 key 28 wait 700
     lent=$(wl-paste --no-newline)
-    expect 'an image can be pasted as the path of a file' "$XDG_RUNTIME_DIR/vstack/*.png" "$lent"
+    expect 'an image can be pasted as the path of a file' "$XDG_RUNTIME_DIR/vstack/images/*.png" "$lent"
     if cmp "$lent" ~/large.png; then echo 'PASS which has the whole image'; else echo 'FAIL the lent image'; failed=1; fi
     check 'and the path is typed' "$lent"
     press $open wait 400 key 15 wait 200 key 108 key 28 wait 700 key 15 wait 200 key 31 wait 700 key 1 wait 300
@@ -275,7 +275,7 @@ if [ "${PART:-}" = images ]; then
     press $open wait 400 key 29+42+111 wait 300 key 1 wait 12500
     expect 'their files are deleted with them' 0 "$(saved)"
     expect 'and so is the one with a path, but not what was saved' '0 2' \
-        "$(find "$XDG_RUNTIME_DIR/vstack" -type f | wc -l) $(find ~/Pictures -type f | wc -l)"
+        "$(find "$XDG_RUNTIME_DIR/vstack/images" -type f | wc -l) $(find ~/Pictures -type f | wc -l)"
     # Reading the first image above counted as a paste, so the second one was next.
     same 'but what is on the clipboard stays whole' image/png ~/large.png
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
@@ -338,9 +338,12 @@ if [ "${PART:-}" = days ]; then
     pick 7
     press $days7
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 400 key 1 wait 500 # the page before, and Esc
+    # The page before, over the three pages and "Change" to the light theme, then over to the drop, and Esc
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 400
+    press key 15 key 15 key 15 key 57 wait 400 key 1 wait 500
     printf 'no drop' | wl-copy; sleep 0.6
     expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"
+    expect 'the theme can be picked' '*"theme": "light"*' "$(cat ~/.config/vstack/settings.json)"
     kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.5
     expect 'the limits are still there after a restart' 'uuu 5000 7 500' "$(vstack Limits)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
@@ -387,7 +390,7 @@ if [ "${PART:-}" = start ]; then
     settings
     press $record key 125+21 wait 800
     expect 'keys that are in use are not taken at once' 'yes no yes' "$(has 0x10000042) $(has 0x10000059) $(klipper_has)"
-    press key 15 key 15 key 15 key 15 key 57 wait 800 # over the other rows to "Use anyway"
+    press $(printf 'key 15 %.0s' {1..7}) key 57 wait 800 # over the other rows to "Use anyway"
     expect 'only if the user wants that' 'no yes no' "$(has 0x10000042) $(has 0x10000059) $(klipper_has)"
     press key 1 wait 300
     settings

@@ -435,6 +435,8 @@ Item {
                 root.warmUp();
             if (message.calm !== undefined)
                 Theme.calm = message.calm;
+            if (message.light !== undefined)
+                Theme.light = message.light;
             if (message.settings)
                 Ui.showSettings(message.settings);
             if (message.excluded)

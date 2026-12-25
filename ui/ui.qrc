@@ -29,6 +29,7 @@
     <file>Label.qml</file>
     <file>Icon.qml</file>
     <file>Pill.qml</file>
+    <file>QrCode.qml</file>
     <file>honey.mjs</file>
     <file alias="position.mjs">../extension/position.js</file>
     <file>fonts/InterVariable.ttf</file>

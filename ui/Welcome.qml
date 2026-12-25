@@ -19,9 +19,9 @@ Sheet {
         spacing: 8
 
         Rectangle {
-            border.color: Theme.white(0.2)
+            border.color: Theme.over(0.2)
             border.width: 1
-            color: Theme.white(0.1)
+            color: Theme.over(0.1)
             height: 24
             radius: 7
             width: 92

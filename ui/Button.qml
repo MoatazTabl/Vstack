@@ -5,12 +5,12 @@ Pill {
     property bool strong: false
 
     activeFocusOnTab: true
-    back: strong ? "#ffffff" : Theme.quiet
-    backHover: strong ? Theme.fade(Theme.dark, 0.1) : Theme.hover
-    border.color: Theme.link
+    back: strong ? Theme.strong : Theme.quiet
+    backHover: strong ? Theme.strongHover : Theme.hover
+    border.color: Theme.focus
     border.width: activeFocus ? 2 : 0
     height: 28
-    ink: strong ? Theme.dark : Theme.main
+    ink: strong ? Theme.strongInk : Theme.main
     weight: 600
 
     Keys.onReturnPressed: clicked()

@@ -36,11 +36,12 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Images as files:** the actions of an image (Tab) save it in your Pictures folder, or paste the path of a file with it, which is handy for programs in a terminal. That file is only for this session: it is private, and deleted at logout, or earlier together with the copy.
 - **Tabs:** text (with colors), code, links, images, files and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
 - **Older copies:** scroll down to go back through the whole history. Each day before today has a heading.
-- **QR code:** "Show QR code" in the actions (Tab) lets a phone scan a link or a text of up to about 1,000 letters, or half of that in Arabic. It is made on your computer, so it needs no network. Passwords and keys don't have it.
+- **QR code:** "Show QR code" in the actions (Tab) lets a phone scan a link or a text of up to about 1,000 letters, or half of that in Arabic. Short ones have the logo in the middle. It is made on your computer, so it needs no network. Passwords and keys don't have it.
 - **Links:** open one in your browser from its actions, or paste it without the tracking codes that Vstack knows, such as `utm_source`. The saved copy stays as it was.
 - **Tray icon:** a click opens Vstack. Its menu can pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
-- **Settings:** the shortcut, how much history to keep, whether to hide passwords and keys, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
+- **Theme:** light, dark, or like KDE. You can pick one in the settings.
+- **Settings:** the shortcut, the theme, how much history to keep, whether to hide passwords and keys, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
 - **Shortcut:** click "Change" and press the new keys. Vstack names what uses them already, and only takes them if you want that. Keys that are needed to type, copy or paste are refused.
 - **Excluded apps:** copies made in these apps are never saved. Wayland doesn't tell which app a copy comes from, so Vstack goes by the app that has the focus, or had it half a second before.
 - **After an update:** if a part of the old version is still running, the list says so and has a button to restart it.

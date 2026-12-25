@@ -9,9 +9,21 @@ use serde::{Deserialize, Serialize};
 use crate::apps::{self, App};
 use crate::state;
 
+/// The colours of all windows.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Light or dark, whichever KDE has.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Settings {
+    pub theme: Theme,
     pub animations: bool,
     /// Show a drop beside the pointer when something is copied.
     pub drop: bool,
@@ -21,7 +33,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { animations: true, drop: true, excluded: Vec::new() }
+        Self { theme: Theme::System, animations: true, drop: true, excluded: Vec::new() }
     }
 }
 
@@ -69,7 +81,7 @@ mod tests {
         let file = Some(folder.join("settings.json"));
         let file = file.as_deref();
         assert_eq!(Settings::read(file), Settings::default());
-        let mut changed = Settings { drop: false, ..Settings::default() };
+        let mut changed = Settings { theme: Theme::Light, drop: false, ..Settings::default() };
         let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..App::default() };
         changed.exclude(app("no.such.B", "b"), true);
         changed.exclude(app("no.such.A", "A"), true);

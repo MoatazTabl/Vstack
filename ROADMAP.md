@@ -99,7 +99,6 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 **Still to do, in this order**
 - Send a copy to a phone with LocalSend.
-- A light version. It isn't designed yet.
 
 **Timeline** (done on KDE)
 - Scroll back through the history by day, with a heading for each day.

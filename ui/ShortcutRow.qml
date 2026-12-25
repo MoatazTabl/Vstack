@@ -20,7 +20,7 @@ About {
     Label {
         anchors.right: change.left
         anchors.rightMargin: 12
-        color: Theme.link
+        color: Theme.linkInk
         height: 28
         size: 12
         text: "Press the new keys…"

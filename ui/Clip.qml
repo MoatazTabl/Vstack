@@ -10,7 +10,7 @@ Item {
     // Whether the mouse is on the icon, which adds it to the paste order.
     property bool adding: false
     readonly property color solid: Theme.solid(copy)
-    readonly property color ink: chosen ? Theme.inkOn(solid) : "#ffffff"
+    readonly property color ink: chosen ? Theme.inkOn(solid) : Theme.strong
     readonly property bool isColor: copy.kind === "color"
 
     Accessible.description: copy.details
@@ -28,9 +28,9 @@ Item {
         visible: !root.chosen
     }
     Rectangle {
-        border.color: Theme.fade(root.chosen ? root.ink : "#ffffff", 0.8)
+        border.color: Theme.fade(root.chosen ? root.ink : Theme.strong, 0.8)
         border.width: root.isColor ? 2 : 0
-        color: root.chosen && !root.isColor ? Theme.fade(Theme.dark, 0.13) : root.solid
+        color: root.chosen && !root.isColor ? Theme.fade(root.ink, 0.13) : root.solid
         height: 28
         radius: 9
         width: 28
@@ -38,7 +38,7 @@ Item {
         y: 6
 
         Icon {
-            color: Theme.dark
+            color: root.chosen ? root.ink : Theme.inkOn(root.solid)
             path: root.copy.secret ? "M7.500 5.500a2.750 2.750 0 1 1-5.500 0a2.750 2.750 0 0 1 5.500 0zM6.700 7.450 13.500 14.250M10.500 11.250 12.500 9.250" : ({
                     code: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
                     image: "M2.5 3.5h11v9h-11zM2.5 10.5 6 7.5l2.5 2.200 2-1.700 3 2.500",
@@ -116,7 +116,7 @@ Item {
         font.family: root.copy.kind === "code" ? Theme.mono : Theme.sans
         height: 16
         // What matched the search has a line under it.
-        text: !root.copy.styled ? root.copy.title : root.chosen ? root.copy.styled : root.copy.styled.split("<u>").join(`<font color="${Theme.code}"><u>`).split("</u>").join("</u></font>")
+        text: !root.copy.styled ? root.copy.title : root.chosen ? root.copy.styled : root.copy.styled.split("<u>").join(`<font color="${Theme.codeInk}"><u>`).split("</u>").join("</u></font>")
         textFormat: root.copy.styled ? Text.StyledText : Text.PlainText
         weight: 500
         width: 202
@@ -124,7 +124,7 @@ Item {
         y: 4.5
     }
     Label {
-        color: !root.chosen ? "#d5dbe3" : root.ink === Theme.dark ? "#30363f" : root.ink
+        color: !root.chosen ? (Theme.light ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
         height: 14
         // On the same side as the title.
         horizontalAlignment: root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft

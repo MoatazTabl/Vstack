@@ -44,7 +44,7 @@ use queue::Change;
 use sequence::Sequence;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use settings::Settings;
+use settings::{Settings, Theme};
 use smithay_client_toolkit::reexports::calloop::channel;
 use vstack_ipc::{Item, MAX_BYTES};
 
@@ -287,6 +287,7 @@ fn main() -> ExitCode {
         messages: Vec::new(),
         shown: Vec::new(),
     };
+    app.messages.push(json!({"light": app.is_light()}));
     app.show(true);
     ExitCode::from(ui::run(app) as u8)
 }
@@ -374,7 +375,7 @@ impl App {
             News::Open => {
                 self.look();
                 self.show(false); // the times have changed
-                self.messages.push(json!({"toggle": true, "calm": self.is_calm()}));
+                self.messages.push(json!({"toggle": true, "calm": self.is_calm(), "light": self.is_light()}));
                 return false;
             }
             News::Shortcut(shortcut) => {
@@ -590,7 +591,7 @@ impl App {
                 self.settings =
                     Settings { excluded: std::mem::take(&mut self.settings.excluded), ..settings };
                 self.save_settings();
-                self.messages.push(json!({"calm": self.is_calm()}));
+                self.messages.push(json!({"calm": self.is_calm(), "light": self.is_light()}));
             }
             Call::Settings { token } => self.open_settings(token),
             Call::Welcome => self.welcome(),
@@ -688,7 +689,7 @@ impl App {
             known.map(|((.., most), (_, bytes), _)| format!("{} of {}", files::size(bytes), space(most)));
         let full = known.map(|((.., most), (_, bytes), _)| bytes as f64 / (f64::from(most) * 1e6));
         let excluded = self.excluded();
-        self.messages.push(json!({"settings": {
+        self.messages.push(json!({"light": self.is_light(), "settings": {
             "limits": known.map(|(limits, ..)| limits),
             "secrets": known.map(|(.., hides)| hides),
             "count": count,
@@ -702,6 +703,13 @@ impl App {
 
     fn is_calm(&self) -> bool {
         !self.settings.animations || state::is_calm()
+    }
+
+    fn is_light(&self) -> bool {
+        match self.settings.theme {
+            Theme::System => state::is_light(),
+            theme => theme == Theme::Light,
+        }
     }
 
     /// Whether older items could be added to what is shown. A search looks at them anyway, and pinned ones

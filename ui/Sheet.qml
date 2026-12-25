@@ -45,7 +45,7 @@ Item {
         }
         Pill {
             Accessible.name: "Close"
-            back: Theme.white(0.08)
+            back: Theme.over(0.08)
             height: 32
             width: 32
             x: panel.width - 62

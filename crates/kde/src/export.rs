@@ -27,10 +27,10 @@ pub fn take_back(ids: Option<&[String]>) {
     }
 }
 
-/// In memory, and emptied by the system at logout.
+/// In memory, and emptied by the system at logout. Nothing else is in there: see `take_back`.
 fn lent() -> Option<PathBuf> {
     let folder = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-    folder.is_absolute().then(|| folder.join("vstack"))
+    folder.is_absolute().then(|| folder.join("vstack/images"))
 }
 
 /// The folder that the user chose, from the text of `user-dirs.dirs`.

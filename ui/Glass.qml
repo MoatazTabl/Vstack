@@ -14,14 +14,14 @@ Item {
     }
     Rectangle {
         anchors.fill: parent
-        border.color: Theme.white(0.13)
+        border.color: Theme.over(0.13)
         border.width: 1
         color: Theme.fade(Theme.glass, Ui.blurs ? Theme.glassOpacity : 1)
         radius: Theme.radius
     }
     // Light from above.
     Rectangle {
-        color: Theme.white(0.08)
+        color: Theme.over(0.08)
         height: 1
         width: parent.width - 2 * Theme.radius
         x: Theme.radius

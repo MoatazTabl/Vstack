@@ -21,7 +21,7 @@ Item {
 
         Icon {
             anchors.centerIn: parent
-            color: Theme.dark
+            color: Theme.inkOn(about.accent)
             path: about.path
             stroke: 1.6
         }

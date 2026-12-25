@@ -57,7 +57,7 @@ Item {
             spacing: 4
 
             Label {
-                color: "#ffffff"
+                color: Theme.strong
                 size: 11
                 text: hint.keyName
                 visible: text
@@ -65,7 +65,7 @@ Item {
             }
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
-                color: "#ffffff"
+                color: Theme.strong
                 path: "M1 8h13M9 3.5 14 8l-5 4.5"
                 size: 10
                 stroke: 2.4
@@ -117,10 +117,10 @@ Item {
         visible: footer.mode === "order"
 
         Pill {
-            back: "#ffffff"
-            backHover: Theme.fade(Theme.dark, 0.1)
+            back: Theme.strong
+            backHover: Theme.strongHover
             height: 32
-            ink: Theme.dark
+            ink: Theme.strongInk
             text: `Paste ${footer.ordered} in order`
             weight: 600
             width: 236
@@ -164,10 +164,10 @@ Item {
             y: 14
         }
         Pill {
-            back: "#ffffff"
-            backHover: Theme.fade(Theme.dark, 0.1)
+            back: Theme.strong
+            backHover: Theme.strongHover
             height: 28
-            ink: Theme.dark
+            ink: Theme.strongInk
             size: 11
             text: "Undo"
             weight: 600
@@ -199,10 +199,10 @@ Item {
             y: 14
         }
         Pill {
-            back: "#ffffff"
-            backHover: Theme.fade(Theme.dark, 0.1)
+            back: Theme.strong
+            backHover: Theme.strongHover
             height: 28
-            ink: Theme.dark
+            ink: Theme.strongInk
             size: 11
             text: "Restart"
             visible: !footer.restarting
@@ -251,10 +251,10 @@ Item {
             onClicked: footer.keepClicked()
         }
         Pill {
-            back: "#ffffff"
-            backHover: Theme.fade(Theme.dark, 0.1)
+            back: Theme.strong
+            backHover: Theme.strongHover
             height: 28
-            ink: Theme.dark
+            ink: Theme.strongInk
             size: 11
             text: "Resume"
             weight: 600

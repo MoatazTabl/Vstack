@@ -294,18 +294,18 @@ fn safe(text: impl Iterator<Item = char>) -> String {
     safe
 }
 
-/// A piece of code, the way Qt's styled text wants it.
+/// A piece of code, the way Qt's styled text wants it. `Theme.paint` puts in the colours.
 fn colored((text, part): (&str, Part)) -> String {
     let safe = safe(text.chars());
-    let color = match part {
+    let name = match part {
         Part::Plain => return safe,
-        Part::Keyword => "f5b5c6",
-        Part::Function => "a9d0ee",
-        Part::Text => "b4dcc0",
-        Part::Number => "f6dc6b",
-        Part::Comment => "aab4c0",
+        Part::Keyword => "keyword",
+        Part::Function => "function",
+        Part::Text => "text",
+        Part::Number => "number",
+        Part::Comment => "comment",
     };
-    format!("<font color=\"#{color}\">{safe}</font>")
+    format!("<font color=\"{name}\">{safe}</font>")
 }
 
 /// The app and the time, as far as they are known.
@@ -433,7 +433,7 @@ mod tests {
             false,
         );
         let lines = shown["lines"].as_array().unwrap();
-        assert_eq!(lines[0], "<font color=\"#f5b5c6\">if</font>&nbsp;a&nbsp;&nbsp;&lt;&nbsp;b:");
+        assert_eq!(lines[0], "<font color=\"keyword\">if</font>&nbsp;a&nbsp;&nbsp;&lt;&nbsp;b:");
         assert!(lines[1].as_str().unwrap().contains("&lt;b&gt;"));
         assert_eq!((&shown["details"], &shown["longest"]), (&json!("2 lines, Kate"), &json!(10)));
     }
