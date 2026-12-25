@@ -21,6 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libarchive-tools # bsdtar, for the tests of the updater
       - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service -p vstack-update
       - run: cargo bench --locked -p vstack-core
   linux:
