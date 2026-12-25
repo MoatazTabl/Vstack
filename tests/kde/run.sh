@@ -6,7 +6,8 @@
 # before it is pasted, and passwords and keys, and with PART=days only older copies, links, the menu in the
 # system tray and the settings. That one also needs sqlite3 or python3. PART=start tries the first start, the
 # shortcut, excluded apps, and with OLD=folder also an update while the daemon of another build is running.
-# PART=modules turns the clipboard and the network off and on, in the window with all modules.
+# PART=modules turns the clipboard and the network off and on, in the window with all modules. With ONLINE=1 it also
+# runs a speed test on the internet.
 # PART=speed opens the popup 50 times, and tells how long its first frame takes from the shortcut on.
 # PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`.
 # With BIN=target/debug it tries the programs in that folder instead of the installed ones.
@@ -646,20 +647,36 @@ if [ "${PART:-}" = modules ]; then
     press move 640,360 click wait 200 $clean $open wait 600 key 28 wait 600
     check 'leaves everything working' six
     expect 'and saves a copy once' 1 "$(count six)"
-    idle=$(threads)
-    home; press key 1 wait 500
+    [ $(threads) -le $((on + 2)) ]; expect "no thread is left from that ($(threads) after $on)" 0 $?
 
     home
     press key 29+15 wait 200 $flip wait 2500
     look network-on
     expect 'the network can be turned on' '*"network":true*' "$(chosen)"
-    seen=$(threads)
     press key 1 wait 1500
-    expect 'it only measures while its page can be seen' 1 "$(($(threads) < seen))"
-    expect 'no thread is left from turning the clipboard off and on' 1 "$(($(threads) <= idle + 1))"
     home
     press key 29+15 wait 200 $flip wait 600 key 1 wait 300
     expect 'and be turned off' '*"network":false*' "$(chosen)"
+    used=~/.local/state/vstack/usage.json
+    if ls -d /sys/class/net/*/device > /dev/null 2>&1; then
+        expect 'what was used is saved' '*"days":{"*' "$(cat $used)"
+        expect 'only for the user' 600 "$(stat -c %a $used)"
+    else
+        echo 'SKIP what was used: there is no network here'
+    fi
+    if [ -n "${ONLINE:-}" ]; then # needs vstack-net beside vstack-kde, and the internet
+        home
+        # "Network", its page, the switch, and the button for the test
+        press key 29+15 wait 200 $flip wait 1500 key 15 key 57 wait 9000
+        look speed-test-runs
+        for _ in $(seq 40); do [ -e ~/.local/state/vstack/speed-test.json ] && break; sleep 1; done; sleep 0.5
+        look speed-test
+        expect 'a speed test measures everything' '{"latency":[[]*,"down":*,"up":*,"at":*}' "$(cat ~/.local/state/vstack/speed-test.json)"
+        press key 15 key 15 key 57 wait 600 # over "Now" to "Today"
+        look usage
+        sleep 1
+        press key 1 wait 300
+    fi
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed
 fi

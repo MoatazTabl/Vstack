@@ -322,6 +322,8 @@ impl Clipboard {
             | News::Running(_)
             | News::Apps(_)
             | News::Traffic(..)
+            | News::Usage(_)
+            | News::SpeedTest(..)
             | News::Update(_) => return false,
             News::Pasted(offer) => {
                 let count = self.sequence.next().map_or(0, |(.., count)| count);

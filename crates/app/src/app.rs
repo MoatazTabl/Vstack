@@ -90,6 +90,18 @@ enum Call {
     Network {
         visible: bool,
     },
+    /// Tell how much of it was used in so many days.
+    Usage {
+        days: i64,
+    },
+    /// Delete all of that.
+    Forget,
+    /// Ask for the permission to see which apps use it, on Windows.
+    NetworkApps,
+    /// Start a speed test, or end it.
+    Test {
+        start: bool,
+    },
     /// Look for a new version.
     Look,
     /// Get and install it.
@@ -176,9 +188,17 @@ impl App {
             News::Tray(Picked::Settings, token) => self.open_settings(token),
             News::Tray(Picked::Home, token) => self.open(Showing::Home(token)),
             News::Tray(Picked::Update, _) => self.update(),
-            News::Traffic(number, reading) => {
-                let shown = self.network.as_mut().and_then(|network| network.hear(number, reading));
-                self.messages.extend(shown.map(|shown| json!({"traffic": shown})));
+            News::Traffic(number, speeds) => {
+                if self.network.as_ref().is_some_and(|network| network.is_current(number)) {
+                    self.messages.push(json!({"traffic": speeds}));
+                }
+            }
+            News::Usage(usage) => self.messages.push(json!({"usage": usage})),
+            News::SpeedTest(test, step) => {
+                if let Some(network) = &mut self.network {
+                    network.hear(&test, step);
+                    self.messages.push(json!({"speedTest": network.shown_test()}));
+                }
             }
             News::Tray(picked, _) => {
                 if let Some(clipboard) = &mut self.clipboard {
@@ -256,6 +276,28 @@ impl App {
             Call::Network { visible } => {
                 if let Some(network) = &mut self.network {
                     network.show(visible);
+                    self.messages.push(json!({"speedTest": network.shown_test()}));
+                }
+            }
+            Call::Usage { days } => {
+                if let Some(network) = &self.network {
+                    network.show_usage(days);
+                }
+            }
+            Call::Forget => {
+                if let Some(network) = &self.network {
+                    network.clear();
+                }
+            }
+            Call::NetworkApps => {
+                if let Some(network) = &self.network {
+                    network.show_apps();
+                }
+            }
+            Call::Test { start } => {
+                if let Some(network) = &mut self.network {
+                    network.test(start);
+                    self.messages.push(json!({"speedTest": network.shown_test()}));
                 }
             }
             Call::Look => system().update(Wish::Look),
@@ -282,7 +324,7 @@ impl App {
 
     fn try_switch(&mut self, module: Module, on: bool) -> Result<(), String> {
         if module == Module::Network {
-            // Without it a thread that measures ends.
+            // Without it the thread that measures saves what is left, and ends.
             self.network = on.then(|| Network::new(self.mailbox.clone()));
             return Ok(());
         }
@@ -536,7 +578,7 @@ mod tests {
         app.news();
         assert_eq!(ASKED.load(Ordering::Relaxed), asked);
 
-        // The network is only measured while it can be seen.
+        // The network is only measured while that module is on.
         let see = |visible| json!({"do": "network", "visible": visible});
         let measured = || {
             thread::sleep(std::time::Duration::from_millis(100));
@@ -545,7 +587,7 @@ mod tests {
         app.call(&see(true));
         assert!(app.network.is_none() && measured() == 0, "it is off at first");
         app.call(&json!({"do": "module", "module": "network", "on": true}));
-        assert_eq!(measured(), 0, "nobody looks yet");
+        assert_eq!(measured(), 1, "what is used counts also if nobody looks");
         app.call(&see(true));
         app.call(&see(true));
         assert_eq!(measured(), 1);

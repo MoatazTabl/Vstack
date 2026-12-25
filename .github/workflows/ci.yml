@@ -23,7 +23,7 @@ jobs:
       - run: rustup update stable && rustup default stable
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq libarchive-tools # bsdtar, for the tests of the updater
-      - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service -p vstack-update
+      - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service -p vstack-update -p vstack-net -p vstack-traffic
       - run: cargo bench --locked -p vstack-core
   linux:
     runs-on: ubuntu-latest
@@ -73,9 +73,9 @@ jobs:
           echo "QMAKE=$root/bin/qmake" >> "$GITHUB_ENV"
           [ "$RUNNER_OS" = macOS ] && echo "RUSTFLAGS=-C link-arg=-Wl,-rpath,$root/lib" >> "$GITHUB_ENV"
           true
-      - run: cargo clippy --locked -p vstack-app -p vstack-desktop -p vstack-update --all-targets -- -D warnings
+      - run: cargo clippy --locked -p vstack-app -p vstack-desktop -p vstack-update -p vstack-net -p vstack-traffic --all-targets -- -D warnings
       - run: cargo test --locked -p vstack-app
-      - run: cargo build --locked --release -p vstack-desktop -p vstack-update --bins --examples
+      - run: cargo build --locked --release -p vstack-desktop -p vstack-update -p vstack-net -p vstack-traffic --bins --examples
       - name: Package it
         run: |
           program=target/release/vstack

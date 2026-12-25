@@ -1,0 +1,13 @@
+[Unit]
+Description=Vstack speed test
+PartOf=graphical-session.target
+
+[Service]
+# Only while a test runs, which Vstack starts. The popup and the history may not use the network, but this may.
+Type=exec
+ExecStart=/usr/bin/vstack-net speed
+StandardOutput=truncate:%t/vstack-speed-test
+RuntimeMaxSec=120
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

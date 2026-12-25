@@ -278,6 +278,9 @@ class Ui : public QObject {
     Q_PROPERTY(QString appName READ name CONSTANT)
     /// What the network module measured last. See traffic.rs.
     Q_PROPERTY(QVariantMap traffic MEMBER m_traffic NOTIFY trafficChanged)
+    /// What was used in some days, and the last speed test. See usage.rs and speed.rs.
+    Q_PROPERTY(QVariantMap usage MEMBER m_usage NOTIFY usageChanged)
+    Q_PROPERTY(QVariantMap speedTest MEMBER m_speedTest NOTIFY speedTestChanged)
     /// In seconds, 0 if it lasts until the user resumes, below 0 if copies are saved.
     Q_PROPERTY(int paused MEMBER m_paused NOTIFY pausedChanged)
     /// The apps that can be excluded.
@@ -590,6 +593,8 @@ signals:
     void shortcutChanged();
     void appsChanged();
     void trafficChanged();
+    void usageChanged();
+    void speedTestChanged();
     void pausedChanged();
     void recordingChanged();
     void recorded(int key);
@@ -659,7 +664,7 @@ private:
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
     QPointer<QQuickView> m_settings, m_welcome, m_home;
     QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
-    QVariantMap m_traffic;
+    QVariantMap m_traffic, m_usage, m_speedTest;
     int m_paused = -1;
     QVariantList m_apps;
     Rows m_rows;
@@ -859,6 +864,7 @@ int ui_run() { return QCoreApplication::exec(); }
 void ui_send(const char *json) { s_ui->deliver(QJsonDocument::fromJson(json).toVariant().toMap()); }
 
 /// Call `vstack_wake` soon, on the thread of `ui_run`. From any thread.
+qint64 ui_today() { return QDate::currentDate().toJulianDay(); }
 void ui_wake() { QMetaObject::invokeMethod(s_ui, vstack_wake, Qt::QueuedConnection); }
 }
 

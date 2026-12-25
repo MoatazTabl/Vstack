@@ -44,7 +44,7 @@ On macOS the clipboard needs a timer, four times a second: the system tells nobo
 
 | | Target |
 |---|---|
-| Processor, nothing visible | Below 0.1% of one core on average, and no timers |
+| Processor, nothing visible | Below 0.1% of one core on average, and no timers, except for the network module |
 | Memory, only the clipboard, nothing visible | Not more than before the modules |
 | Memory, all modules on, nothing visible | Below 100 MB for all programs of Vstack together |
 | From the key press to the first picture of the clipboard | Below 50 ms in 95 of 100 cases, with all modules on |
@@ -62,7 +62,7 @@ On macOS the clipboard needs a timer, four times a second: the system tells nobo
 |---|---|---|
 | Main program | The popup, flyouts, shelf, tray icon and settings | None. It may ask the kernel about connections, but can't make any. That needs one more line in its service: `AF_NETLINK` |
 | `vstack-daemon` | The history | None |
-| `vstack-net` | LocalSend. Runs only while it sends or may receive | Local network |
+| `vstack-net` | The speed test, and later LocalSend. Runs only while it is needed | Internet for the speed test, otherwise only the local network |
 | Panel widget | A small widget for Plasma, and a program of its own on Windows, so a crash there can't touch the clipboard | None |
 
 - `crates/app` does two things now: it holds the window together, and it is the clipboard. These are split into a shell and a clipboard module. The shell has the windows, tray, shortcuts, settings, theme and translations, which all modules share.
@@ -107,7 +107,8 @@ The smallest new module, so it also proves that the three states work.
 - The total speed, down and up.
 - A list of the apps that use the network now, with their icon and speed, the fastest first.
 - How much each app has used since the module was opened.
-- Only measured while it is visible, once per second. Nothing is saved, and it never looks at what is sent or where to.
+- How much each app and the whole computer used on each day, for 3 months. That has to be counted all the time, so while the module is on it looks every 3 seconds, and every second while its page is visible. It never looks at what is sent or where to.
+- A speed test: latency, jitter, download and upload. Only when the user starts it, in a program of its own (`vstack-net`).
 - A small speed in the panel is possible, but off by default: it is the one thing that has to measure all the time.
 
 **How, on each system**
@@ -115,7 +116,7 @@ The smallest new module, so it also proves that the three states work.
 | | Total | For each app |
 |---|---|---|
 | KDE | From `/proc/net/dev` | The kernel counts the bytes of each TCP connection, and tells every user (`sock_diag`). `/proc` tells which app has it |
-| Windows | From the system | Needs an administrator, so it is optional and a small service of its own |
+| Windows | From the system | Needs an administrator, so it is optional and a small program of its own |
 | macOS | From the system | `nettop` can tell, but is said to need much processor time. Measure that first |
 
 - Tried on Linux as a normal user: one look at 314 connections took 0.44 ms of processor time, and the speed was right. The app of a connection is only looked for when that is new, first in the programs that had some before. Looking through all of about 320 processes takes 17 ms.
@@ -125,10 +126,12 @@ The smallest new module, so it also proves that the three states work.
 
 **Done so far**
 - KDE: each app over TCP. Tried in a virtual machine with downloads and an upload of a known speed: within 5%, apart from the first second. On a real desktop with VS Code too. Still to try with Firefox, Chromium and Steam.
+- What a connection carried between the last look and its end counts for no app, only for "Other". That is at most 3 seconds.
 - If the kernel was updated and the computer wasn't restarted, the kernel can't load the part that tells. The page says that, and shows the total.
-- macOS: each app. Windows: only the total.
+- macOS: each app. The saved use and the speed test were not tried there yet.
+- Windows: each app over TCP, once the user allowed the helper `vstack-traffic` to run as an administrator. It ends with Vstack, so Windows asks again after each start. Only compiled so far, never run: try it on a real computer.
 
-**Done when** a download over TCP in Firefox, Chromium and Steam is shown with the right speed, within 10%, and everything stops when it is hidden.
+**Done when** a download over TCP in Firefox, Chromium and Steam is shown with the right speed, within 10%, and it needs less than 0.1% of one core while it is hidden.
 
 ## Milestone 7: the file shelf
 
@@ -157,7 +160,7 @@ The smallest new module, so it also proves that the three states work.
 - If the LocalSend app is running already, both want the same port. Vstack says so.
 - Later, perhaps: a QR code with an address, so a phone can fetch a file without an app.
 
-The README says that Vstack never uses the network. It has to say then that only this module does, and only on the local network.
+The README then has to say that `vstack-net` also does this, and only on the local network.
 
 **Done when** it works in both directions with the official app on Android and iPhone, also with a file of 2 GB, while memory stays the same.
 

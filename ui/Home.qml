@@ -9,8 +9,6 @@ Item {
     readonly property rect area: Qt.rect(panel.x, panel.y, panel.width, panel.height)
     readonly property int radius: Theme.radius
     readonly property var modules: Ui.settings.chosen?.modules ?? ({})
-    // Windows only tells administrators.
-    readonly property bool tellsApps: Qt.platform.os !== "windows"
     readonly property var pages: [
         {
             id: "clipboard",
@@ -22,7 +20,7 @@ Item {
         {
             id: "network",
             name: "Network",
-            more: tellsApps ? "Speed of each app" : "Speed",
+            more: "Speed and use",
             accent: Theme.link,
             path: "M5 13V3M2.500 5.500 5 3l2.500 2.500M11 3v10M8.500 10.500 11 13l2.500-2.500"
         }
@@ -55,7 +53,7 @@ Item {
             forceActiveFocus(); // what had it may be hidden now
         }
     }
-    // The network is only measured while its page can be seen.
+    // Speeds are only sent while its page can be seen.
     onMeasuresChanged: Ui.call({
         do: "network",
         visible: measures
@@ -211,7 +209,7 @@ Item {
 
                 Switch {
                     accent: root.current.accent
-                    more: root.current.id === "clipboard" ? "Saves what you copy, and pastes it again" : root.tellsApps ? "Which apps use the network, and how fast. Only measured while you look at it" : "How fast the network is used. Only measured while you look at it"
+                    more: root.current.id === "clipboard" ? "Saves what you copy, and pastes it again" : "How fast it is, and how much each app uses. Saved for 3 months, on this computer"
                     on: root.isOn
                     path: root.current.path
                     title: root.isOn ? "On" : "Off"

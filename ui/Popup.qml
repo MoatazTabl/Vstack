@@ -454,6 +454,10 @@ Item {
                 Ui.showNext(message.next);
             if (message.traffic)
                 Ui.traffic = message.traffic;
+            if (message.usage)
+                Ui.usage = message.usage;
+            if (message.speedTest)
+                Ui.speedTest = message.speedTest;
             if (message.home !== undefined)
                 Ui.showHome(message.home);
             if (message.pause !== undefined) {

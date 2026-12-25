@@ -14,6 +14,7 @@ unsafe extern "C" {
     fn ui_run() -> c_int;
     fn ui_send(json: *const c_char);
     fn ui_wake();
+    fn ui_today() -> i64;
 }
 
 /// Qt reads numbers from it in place.
@@ -59,6 +60,12 @@ fn with_app(action: impl FnOnce(&mut App) -> Value) -> Value {
         }
     }
     reply
+}
+
+/// The number of this day where the user is. It grows by one each day.
+pub fn today() -> i64 {
+    // SAFETY: only a number, and Qt allows this on any thread.
+    unsafe { ui_today() }
 }
 
 #[unsafe(no_mangle)]

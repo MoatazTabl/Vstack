@@ -909,6 +909,7 @@ dependencies = [
  "vstack-app",
  "vstack-ipc",
  "vstack-service",
+ "vstack-traffic",
  "vstack-update",
  "windows-sys 0.61.2",
  "winresource",
@@ -955,12 +956,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "vstack-net"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "vstack-logic",
+]
+
+[[package]]
 name = "vstack-service"
 version = "0.1.0"
 dependencies = [
  "vstack-core",
  "vstack-ipc",
  "vstack-logic",
+]
+
+[[package]]
+name = "vstack-traffic"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -9,12 +9,18 @@ use vstack_app::traffic::{Reading, Used};
 use crate::qt;
 
 /// Only one at a time.
-pub struct Traffic;
+pub struct Traffic {
+    #[cfg(windows)]
+    apps: apps::Apps,
+}
 
 impl Traffic {
     pub fn start() -> Self {
         qt::start_traffic();
-        Self
+        Self {
+            #[cfg(windows)]
+            apps: apps::Apps::default(),
+        }
     }
 }
 
@@ -46,6 +52,59 @@ impl Meter for Traffic {
         let counted: Counted = serde_json::from_slice(&qt::read_traffic()).ok()?;
         let used = |App { id, name, file, down, up }| Used { id, name, icon: file, down, up };
         let apps = counted.apps.map(|apps| apps.into_iter().map(used).collect());
+        #[cfg(windows)]
+        let apps = apps.or_else(|| self.apps.read());
         Some(Reading { at: Instant::now(), down: counted.down, up: counted.up, apps })
+    }
+    #[cfg(windows)]
+    fn show_apps(&mut self) {
+        self.apps.start();
+    }
+}
+
+/// Windows only tells administrators which app it is, so a helper asks for that. See `crates/traffic`.
+#[cfg(windows)]
+mod apps {
+    use std::collections::HashMap;
+
+    use vstack_app::traffic::Used;
+    use vstack_traffic::{Helper, name_of};
+
+    #[derive(Default)]
+    pub struct Apps {
+        /// Once the user allowed it. It ends with Vstack, or when the module is turned off.
+        helper: Option<Helper>,
+        /// Reading them takes a moment.
+        names: HashMap<String, String>,
+    }
+
+    impl Apps {
+        pub fn start(&mut self) {
+            if self.helper.is_some() {
+                return;
+            }
+            let started = std::env::current_exe()
+                .and_then(|program| Helper::start(&program.with_file_name("vstack-traffic.exe")));
+            self.helper = started
+                .inspect_err(|error| eprintln!("vstack: the network use of each app stays unknown: {error}"))
+                .ok();
+        }
+
+        /// Nothing without the helper, and while that starts.
+        pub fn read(&mut self) -> Option<Vec<Used>> {
+            let programs = match self.helper.as_mut()?.read() {
+                Ok(programs) => programs?,
+                Err(error) => {
+                    eprintln!("vstack: the helper for the network ended: {error}");
+                    self.helper = None;
+                    return None;
+                }
+            };
+            let used = |(program, down, up): vstack_traffic::Used| {
+                let name = self.names.entry(program.clone()).or_insert_with(|| name_of(&program)).clone();
+                Used { id: program.to_lowercase(), name, icon: program, down, up }
+            };
+            Some(programs.into_iter().map(used).collect())
+        }
     }
 }

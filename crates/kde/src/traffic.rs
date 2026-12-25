@@ -20,7 +20,7 @@ use crate::apps;
 const TRIES: u8 = 3;
 
 pub struct Traffic {
-    /// Nothing if the kernel doesn't tell. It isn't asked again until the page is opened again.
+    /// Nothing if the kernel doesn't tell. It isn't asked again until the module is turned on again.
     connections: Option<OwnedFd>,
     user: u32,
     /// Those that are open, by the number that the kernel gives them.

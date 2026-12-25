@@ -14,5 +14,7 @@ pub mod pause;
 pub mod qr;
 pub mod queue;
 pub mod sequence;
+pub mod speed;
 pub mod state;
 pub mod traffic;
+pub mod usage;

@@ -500,7 +500,7 @@ Sheet {
             }
             Switch {
                 accent: Theme.link
-                more: "Which apps use the network, and how fast"
+                more: "How fast it is, and how much is used each day"
                 on: root.chosen.modules?.network ?? false
                 path: "M5 13V3M2.500 5.500 5 3l2.500 2.500M11 3v10M8.500 10.500 11 13l2.500-2.500"
                 title: "Network"

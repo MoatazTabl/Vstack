@@ -18,13 +18,13 @@ mod ui;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use vstack_ipc::Item;
-pub use vstack_logic::{files, kind, links, list, pause, queue, state, traffic};
+pub use vstack_logic::{files, kind, links, list, pause, queue, speed, state, traffic};
 
 use copy::Copied;
 use files::Known;
@@ -75,6 +75,11 @@ pub trait System: Send + Sync {
     fn folders(&self) -> &Folders;
     /// To measure the network with, on any thread. Nothing if that can't be done here.
     fn meter(&self) -> Option<Box<dyn Meter>>;
+    /// Run `vstack-net`, and pass on every line that it prints until `hear` returns false. On a thread of its own.
+    fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+        let program = network::tester().map_err(|error| error.to_string())?;
+        network::run_tester(&program, hear)
+    }
     /// Whether Vstack updates itself. On Linux the package manager does that.
     fn has_updates(&self) -> bool {
         false
@@ -248,8 +253,12 @@ pub enum News {
     Apps(Vec<App>),
     /// What is known about new versions.
     Update(Update),
-    /// What was counted for the network module, since its page was shown for this time.
-    Traffic(u64, traffic::Reading),
+    /// How fast the network is, for its page that was shown with this number.
+    Traffic(u64, serde_json::Value),
+    /// How much of it was used in some days.
+    Usage(serde_json::Value),
+    /// A result of the speed test that belongs to this.
+    SpeedTest(Arc<AtomicBool>, speed::Step),
     /// Where the mouse is on the whole desktop.
     Pointer(f64, f64),
     /// The offer with this number was pasted.

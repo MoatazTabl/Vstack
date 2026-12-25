@@ -1,0 +1,9 @@
+[package]
+name = "vstack-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vstack-logic = { path = "../logic" }
+serde_json = "1"

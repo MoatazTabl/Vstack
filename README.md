@@ -13,7 +13,7 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | A stable base: checks that pass, more secrets recognised, version 0.1 | Next |
 | 5 | The shell: every feature becomes a module that can be turned off | Works on KDE and macOS. Translations are planned |
-| 6 | Network speed: which apps are downloading, and how fast | Each app on KDE and macOS, only the total on Windows |
+| 6 | Network: the speed and use of each app, and a speed test | Works on KDE. New on macOS and Windows, and not tried there yet |
 | 7 | File shelf | Planned |
 | 8 | Send and receive with LocalSend | Planned |
 | 9 | Flyouts for media, volume and lock keys | Planned |
@@ -44,6 +44,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **QR code:** "Show QR code" in the actions (Tab) lets a phone scan a link or a text of up to about 1,000 letters, or half of that in Arabic. Short ones have the logo in the middle. It is made on your computer, so it needs no network. Passwords and keys don't have it.
 - **Links:** open one in your browser from its actions, or paste it without the tracking codes that Vstack knows, such as `utm_source`. The saved copy stays as it was.
 - **Modules:** the settings have a page to turn the clipboard off. Nothing is saved then, and the shortcut is free for other programs. The history stays, but passwords and keys that aren't pinned are deleted at once.
+- **Network:** a page in Toolbelt shows how fast the network is used now, and how much each app and the whole computer used today and in the last 7 or 30 days. "Test speed" measures latency, download and upload. This module is off at first.
 - **Tray icon:** a click opens Toolbelt, the window with every module. Its menu can open the clipboard history, pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
 - **Theme:** light, dark, or like KDE. You can pick one in the settings.
@@ -172,7 +173,12 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
-- On Linux, Vstack never uses the network, and the services aren't allowed to. For the network page the popup's service may only ask the kernel how much each connection carried. On Windows and macOS only a separate small program does, `vstack-update`, to get new versions from GitHub. GitHub sees your IP address then, but the program knows nothing about your copies. You can turn it off in the settings. Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
+- Vstack itself never uses the network. On Linux its services aren't allowed to: for the network page the popup's service may only ask the kernel how much each connection carried. Two separate small programs do, and they know nothing about your copies:
+  - `vstack-net` runs only while you test the speed. It sends zeros to Cloudflare and loads zeros from there, up to about 1 GB on a fast network. Cloudflare sees your IP address.
+  - `vstack-update`, only on Windows and macOS, gets new versions from GitHub. GitHub sees your IP address then. You can turn it off in the settings.
+- **Network use:** while that module is on, Vstack saves how many bytes each app used on each day, for 3 months, in a file that only you can read. Never where to, or what. The page has a button to delete it.
+- **On Windows** the names of the apps need an administrator. "Show apps" asks for that, and starts the helper `vstack-traffic`, which only counts, and ends with Vstack.
+- Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
 
 ## Known limits
 

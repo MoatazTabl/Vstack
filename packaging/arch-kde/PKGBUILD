@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc='Clipboard history beside the mouse pointer, for KDE Plasma'
 arch=(x86_64 aarch64)
 url='https://github.com/MoatazTabl/Vstack'
-depends=(gcc-libs glibc kglobalacceld kguiaddons 'kwin>=6.4' kwindowsystem layer-shell-qt 'qt6-base>=6.8' 'qt6-declarative>=6.8' qt6-svg)
+depends=(curl gcc-libs glibc kglobalacceld kguiaddons 'kwin>=6.4' kwindowsystem layer-shell-qt 'qt6-base>=6.8' 'qt6-declarative>=6.8' qt6-svg)
 optdepends=('qt6-imageformats: show WebP and TIFF images, which can be pasted either way'
             'xdg-desktop-portal-kde: open links in the browser')
 makedepends=(git rust)
@@ -24,7 +24,7 @@ prepare() {
 
 build() {
     cd "$_root"
-    cargo build --frozen --release --target-dir "$srcdir/target" -p vstack-daemon -p vstack-kde
+    cargo build --frozen --release --target-dir "$srcdir/target" -p vstack-daemon -p vstack-kde -p vstack-net
 }
 
 check() {
@@ -34,14 +34,14 @@ check() {
 
 package() {
     cd "$_root"
-    install -Dm755 "$srcdir"/target/release/vstack-{daemon,kde} -t "$pkgdir/usr/bin"
+    install -Dm755 "$srcdir"/target/release/vstack-{daemon,kde,net} -t "$pkgdir/usr/bin"
     install -Dm644 packaging/io.github.MoatazTabl.Vstack.service -t "$pkgdir/usr/share/dbus-1/services"
     install -Dm644 packaging/io.github.MoatazTabl.Vstack.desktop -t "$pkgdir/usr/share/applications"
     local name=io.github.MoatazTabl.Vstack icons="$pkgdir/usr/share/icons/hicolor"
     install -Dm644 assets/icons/vstack.svg "$icons/scalable/apps/$name.svg"
     install -Dm644 assets/icons/vstack-tray.svg "$icons/symbolic/apps/$name-symbolic.svg"
     install -Dm644 assets/icons/vstack-tray-paused.svg "$icons/symbolic/apps/$name-paused-symbolic.svg"
-    install -Dm644 packaging/vstack-{daemon,kde}.service -t "$pkgdir/usr/lib/systemd/user"
+    install -Dm644 packaging/vstack-{daemon,kde,net}.service -t "$pkgdir/usr/lib/systemd/user"
     # Of the fonts that are inside the program.
     install -Dm644 ui/fonts/*-LICENSE.txt -t "$pkgdir/usr/share/licenses/$pkgname"
     # Starts with every KDE session.

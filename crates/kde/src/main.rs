@@ -8,6 +8,7 @@ mod graphics;
 mod paste;
 mod pointer;
 mod shortcut;
+mod speed;
 mod state;
 mod stop;
 mod traffic;
@@ -175,6 +176,10 @@ impl System for Kde {
 
     fn meter(&self) -> Option<Box<dyn Meter>> {
         Some(Box::new(traffic::Traffic::start()))
+    }
+
+    fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+        speed::test(hear)
     }
 }
 
