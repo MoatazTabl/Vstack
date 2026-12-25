@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use limits::Picked;
+pub use vstack_core::Tab;
 use vstack_core::{Mark, Store, is_damage, is_key, is_like_password, is_password_app, set_aside};
 use vstack_ipc::{Item, MAX_BYTES, Match, UNDO};
 
@@ -235,6 +236,11 @@ impl Service {
         self.run(|store| store.touch(id))
     }
 
+    /// The same because it was pasted, at this time in seconds since 1970.
+    pub fn pasted(&self, id: &str, at: i64) -> Result<()> {
+        self.run(|store| store.pasted(id, at))
+    }
+
     /// Its contents are wiped after a few seconds. Until then, `restore` brings it back.
     pub fn remove(&self, id: &str) -> Result<()> {
         self.wipe_later(self.run(|store| store.remove(id))?);
@@ -399,11 +405,18 @@ impl Service {
     }
 
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<Match>> {
-        let found = self.run(|store| store.search(query, limit))?;
-        Ok(found
-            .into_iter()
-            .map(|m| Match { id: m.id, preview: m.preview, marks: m.marks, pinned: m.pinned, mimes: m.mimes })
-            .collect())
+        Ok(self.find(query, Tab::All, limit)?.into_iter().map(|(found, _)| found).collect())
+    }
+
+    /// The same, but only for what this tab shows, and with the name of the kind of each.
+    pub fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>> {
+        let found = self.run(|store| store.search_in(query, tab, limit))?;
+        let to_ipc = |m: vstack_core::Match| {
+            let found =
+                Match { id: m.id, preview: m.preview, marks: m.marks, pinned: m.pinned, mimes: m.mimes };
+            (found, m.kind)
+        };
+        Ok(found.into_iter().map(to_ipc).collect())
     }
 
     /// Where the last damaged history file is kept, or empty if none was found since the start.

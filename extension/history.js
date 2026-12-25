@@ -65,9 +65,10 @@ export class History {
             this._onChange({type: 'source', id: item.id, source});
     }
 
+    /** It was pasted. */
     touch(item) {
         this._toTop(item);
-        this._onChange({type: 'touch', id: item.id});
+        this._onChange({type: 'touch', id: item.id, at: Math.floor(Date.now() / 1000)});
     }
 
     remove(item) {

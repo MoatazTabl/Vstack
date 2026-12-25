@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 
-pub const URI_LIST: &str = "text/uri-list";
+pub use vstack_kind::URI_LIST;
 /// What file managers of GNOME and others want. It starts with "copy" or "cut".
 pub const GNOME_FILES: &str = "x-special/gnome-copied-files";
 

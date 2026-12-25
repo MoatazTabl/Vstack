@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use vstack_ipc::{Item, UNDO};
 
 use crate::face::Secret;
-use crate::kind::{Kind, Tab};
+use crate::kind::{self, Kind, Tab};
 use crate::large::Files;
 use crate::queue::Change;
 
@@ -22,6 +22,8 @@ pub struct Found {
     pub item: Item,
     pub marks: Vec<(u32, u32)>,
     pub mimes: Vec<String>,
+    /// The name of its kind, or empty if the history is too old to tell.
+    pub kind: String,
 }
 
 /// The ids of what is a password or key and deleted soon, and of what only looks like one.
@@ -119,12 +121,12 @@ impl List {
     }
 
     pub fn kind(&self, item: &Item) -> Kind {
-        self.kinds.get(&item.id).copied().unwrap_or_else(|| Kind::of_item(item))
+        self.kinds.get(&item.id).copied().unwrap_or_else(|| kind::of_item(item))
     }
 
     /// The whole text of an item is known now, not only a part.
     pub fn recognise(&mut self, item: &Item) {
-        self.kinds.insert(item.id.clone(), Kind::of_item(item));
+        self.kinds.insert(item.id.clone(), kind::of_item(item));
     }
 
     /// What to show of an item instead of its start.
@@ -204,8 +206,9 @@ impl List {
             .iter()
             .map(|found| (found.item.id.clone(), (found.item.text.clone(), found.marks.clone())))
             .collect();
-        for Found { item, mimes, .. } in &found {
-            let kind = || Kind::of_formats(mimes.iter(), &item.text);
+        for Found { item, mimes, kind, .. } in &found {
+            // The text is only a part, so what the history says counts.
+            let kind = || Kind::named(kind, Kind::of_formats(mimes.iter(), &item.text));
             self.kinds.entry(item.id.clone()).or_insert_with(kind);
         }
         self.found = found.into_iter().map(|found| found.item).collect();
@@ -254,7 +257,7 @@ impl List {
             !self.removed.contains(&item.id) && (!known || self.apart.contains(&item.id))
         });
         for item in &mut items {
-            self.kinds.entry(item.id.clone()).or_insert_with(|| Kind::of_item(item));
+            self.kinds.entry(item.id.clone()).or_insert_with(|| kind::of_item(item));
             // The daemon left the contents out.
             item.formats.clear();
         }
@@ -334,6 +337,13 @@ impl List {
         let change = Change::Touch(item.id.clone());
         self.put_first(item);
         change
+    }
+
+    /// The same because it was pasted.
+    pub fn pasted(&mut self, item: Item) -> Change {
+        let id = item.id.clone();
+        self.touch(item);
+        Change::Paste { id, at: now() }
     }
 
     pub fn remove(&mut self, index: usize) -> Option<Change> {
@@ -440,8 +450,7 @@ impl List {
     }
 
     fn put_first(&mut self, item: Item) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
-        self.origins.entry(item.id.clone()).or_default().1 = now;
+        self.origins.entry(item.id.clone()).or_default().1 = now();
         self.apart.remove(&item.id);
         self.items.insert(0, item);
         self.drop_oldest();
@@ -469,7 +478,7 @@ impl List {
         let rows = recent.into_iter().map(Row::Recent).chain(more);
         for item in self.items.iter().chain(&self.found) {
             if !self.kinds.contains_key(&item.id) {
-                self.kinds.insert(item.id.clone(), Kind::of_item(item));
+                self.kinds.insert(item.id.clone(), kind::of_item(item));
             }
         }
         // Those of items that are gone.
@@ -488,6 +497,11 @@ impl List {
             })
             .collect();
     }
+}
+
+/// In seconds since 1970.
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }
 
 /// Whether two items have the same contents. Only the daemon can tell that of large ones.
@@ -515,6 +529,7 @@ mod tests {
             item: Item { formats: Vec::new(), ..item(id, text) },
             marks: vec![(0, 4)],
             mimes: vec!["t".into()],
+            kind: String::new(),
         }
     }
 
@@ -744,5 +759,28 @@ mod tests {
         let ids: Vec<_> = (0..list.len()).map(|index| list.get(index).unwrap().id.clone()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
         assert!(list.get(1).unwrap().pinned);
+    }
+
+    #[test]
+    fn a_tab_goes_by_what_the_history_says() {
+        let mut list = List::default();
+        list.show_tab(Tab::Code);
+        list.search("total".into());
+        // The part with the match doesn't look like code.
+        list.found(vec![Found { kind: "code".into(), ..match_of("old", "the total") }]);
+        assert_eq!(list.len(), 1);
+        list.show_tab(Tab::Text);
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn a_paste_moves_an_item_to_the_top_and_tells_when() {
+        let mut list = List::default();
+        list.add(item("a", "one"), Files::new());
+        list.add(item("b", "two"), Files::new());
+        let old = list.recent("a").unwrap().clone();
+        let change = list.pasted(old);
+        assert!(matches!(change, Change::Paste { id, at } if id == "a" && at > 0));
+        assert_eq!(list.latest().unwrap().id, "a");
     }
 }

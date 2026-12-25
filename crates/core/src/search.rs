@@ -2,7 +2,7 @@ use rusqlite::{Row, ToSql, params_from_iter};
 
 use crate::excerpt::{EXCERPT_CHARS, Wanted, excerpt, excerpt_at_start};
 use crate::layout::other_layout;
-use crate::{Match, Result, Store};
+use crate::{Match, Result, Store, Tab};
 
 /// The trigram index can't find anything shorter.
 const MIN_INDEXED_CHARS: usize = 3;
@@ -55,6 +55,11 @@ impl Store {
     /// If there are none, the same for what these keys type in the other layout, US or Arabic.
     /// If there are still none, items with similar words, so typos find something.
     pub fn search(&mut self, query: &str, limit: u32) -> Result<Vec<Match>> {
+        self.search_in(query, Tab::All, limit)
+    }
+
+    /// The same, but only for what this tab shows.
+    pub fn search_in(&mut self, query: &str, tab: Tab, limit: u32) -> Result<Vec<Match>> {
         let typed = query.trim();
         for query in std::iter::once(typed.to_string()).chain(other_layout(typed)) {
             let query = fold(query.chars());
@@ -62,18 +67,18 @@ impl Store {
             if query.trim().is_empty() {
                 continue;
             }
-            let found = self.search_exact(&query, limit)?;
+            let found = self.search_exact(&query, tab, limit)?;
             if !found.is_empty() {
                 return Ok(found);
             }
         }
-        self.search_similar(&fold(typed.chars()), limit)
+        self.search_similar(&fold(typed.chars()), tab, limit)
     }
 
-    fn search_exact(&self, query: &str, limit: u32) -> Result<Vec<Match>> {
+    fn search_exact(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<Match>> {
         let (long, short): (Vec<_>, Vec<_>) =
             query.split_whitespace().partition(|term| term.chars().count() >= MIN_INDEXED_CHARS);
-        let mut filters = String::new();
+        let mut filters = only(tab);
         let mut values: Vec<String> = Vec::new();
         if !long.is_empty() {
             filters += " AND n IN (SELECT rowid FROM substrings WHERE substrings MATCH ?)";
@@ -92,7 +97,7 @@ impl Store {
         self.matches(&filters, order, &values, limit, query, &wanted)
     }
 
-    fn search_similar(&mut self, query: &str, limit: u32) -> Result<Vec<Match>> {
+    fn search_similar(&mut self, query: &str, tab: Tab, limit: u32) -> Result<Vec<Match>> {
         let words: Vec<(Vec<char>, u64)> = query
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())
@@ -136,8 +141,8 @@ impl Store {
         let groups: Vec<String> = spellings.iter().map(either).collect();
         let terms = |found: &Vec<(usize, &str)>| found.iter().map(|(_, term)| term.to_string()).collect();
         let wanted = Wanted::Words(spellings.iter().map(terms).collect());
-        let filter = " AND n IN (SELECT rowid FROM words WHERE words MATCH ?)";
-        self.matches(filter, "", &[groups.join(" AND ")], limit, query, &wanted)
+        let filters = only(tab) + " AND n IN (SELECT rowid FROM words WHERE words MATCH ?)";
+        self.matches(&filters, "", &[groups.join(" AND ")], limit, query, &wanted)
     }
 
     /// The first search with a typo after a change needs every word there is. Do this ahead of it.
@@ -171,7 +176,7 @@ impl Store {
         wanted: &Wanted,
     ) -> Result<Vec<Match>> {
         let sql = format!(
-            "SELECT id, substr(text, 1, {EXCERPT_CHARS}), pinned, n FROM kept
+            "SELECT id, substr(text, 1, {EXCERPT_CHARS}), pinned, n, kind FROM kept
              WHERE true{filters} ORDER BY {order} seq DESC LIMIT ?"
         );
         let mut mimes = self.db.prepare_cached(
@@ -193,10 +198,21 @@ impl Store {
                 marks,
                 pinned: row.get(2)?,
                 mimes: mimes.query_map([n], |row| row.get(0))?.collect::<Result<_>>()?,
+                kind: row.get(4)?,
             })
         };
         let values = values.iter().map(|value| value as &dyn ToSql).chain([&limit as &dyn ToSql]);
         self.db.prepare_cached(&sql)?.query_map(params_from_iter(values), to_match)?.collect()
+    }
+}
+
+/// SQL for what a tab shows.
+fn only(tab: Tab) -> String {
+    match tab.kinds() {
+        _ if tab == Tab::Pinned => " AND pinned".into(),
+        [] => String::new(),
+        // They are names of ours, without quotes.
+        kinds => format!(" AND kind IN ('{}')", kinds.join("', '")),
     }
 }
 

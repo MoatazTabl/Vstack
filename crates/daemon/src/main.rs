@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
 use vstack_ipc::{APP_ID, BUILD, Item, Match, OBJECT_PATH};
-use vstack_service::{Event, Picked, Service};
+use vstack_service::{Event, Picked, Service, Tab};
 use zbus::OwnedFd as Fd;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::{connection, fdo, interface};
@@ -59,6 +59,11 @@ impl History {
 
     fn touch(&self, id: &str) -> fdo::Result<()> {
         self.0.touch(id).map_err(to_fdo)
+    }
+
+    /// The same because it was pasted, at this time in seconds since 1970.
+    fn pasted(&self, id: &str, at: i64) -> fdo::Result<()> {
+        self.0.pasted(id, at).map_err(to_fdo)
     }
 
     /// Its contents are wiped after a few seconds. Until then, `restore` brings it back.
@@ -166,6 +171,13 @@ impl History {
 
     fn search(&self, query: &str, limit: u32) -> fdo::Result<Vec<Match>> {
         self.0.search(query, limit).map_err(to_fdo)
+    }
+
+    /// The same, but only for what this tab shows: `all`, `text`, `code`, `links`, `images`, `files` or `pinned`.
+    /// Also returns what each match is: `text`, `code`, `link`, `color`, `image` or `files`.
+    fn find(&self, query: &str, tab: &str, limit: u32) -> fdo::Result<Vec<(Match, String)>> {
+        let tab = Tab::named(tab).ok_or_else(|| fdo::Error::InvalidArgs("there is no such tab".into()))?;
+        self.0.find(query, tab, limit).map_err(to_fdo)
     }
 
     /// These items were over a limit, or were passwords and keys, and are gone.

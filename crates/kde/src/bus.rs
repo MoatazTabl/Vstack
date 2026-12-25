@@ -15,6 +15,7 @@ use zbus::{Connection, Variant, block_on, fdo, proxy};
 use zbus::{Fd, OwnedFd, OwnedObjectPath};
 
 use vstack_app::history::{self, History, Result, Trouble};
+use vstack_app::kind::Tab;
 use vstack_app::large::{self, Files};
 use vstack_app::list::{Origin, Secrets};
 use vstack_app::queue::{Change, Lasting, Queue};
@@ -38,6 +39,7 @@ trait Daemon {
     ) -> zbus::Result<(bool, String)>;
     fn open_large(&self, id: &str) -> zbus::Result<Vec<(String, OwnedFd)>>;
     fn touch(&self, id: &str) -> zbus::Result<()>;
+    fn pasted(&self, id: &str, at: i64) -> zbus::Result<()>;
     fn remove(&self, id: &str) -> zbus::Result<()>;
     fn restore(&self, id: &str) -> zbus::Result<()>;
     fn set_pinned(&self, id: &str, pinned: bool) -> zbus::Result<()>;
@@ -56,6 +58,7 @@ trait Daemon {
     fn set_limits(&self, items: u32, days: u32, megabytes: u32) -> zbus::Result<()>;
     fn usage(&self) -> zbus::Result<(u32, u64)>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
+    fn find(&self, query: &str, tab: &str, limit: u32) -> zbus::Result<Vec<(Match, String)>>;
     fn secrets(&self) -> zbus::Result<Secrets>;
     #[zbus(property(emits_changed_signal = "false"))]
     fn hide_secrets(&self) -> zbus::Result<bool>;
@@ -234,8 +237,17 @@ impl History for Daemon<'_> {
         ask(self.proxy.older(id, limit))
     }
 
-    fn search(&self, query: &str, limit: u32) -> Result<Vec<Match>> {
-        ask(self.proxy.search(query, limit))
+    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>> {
+        ask(async {
+            match self.proxy.find(query, tab.name(), limit).await {
+                // It is from before that.
+                Err(error) if is_unknown(&error) => {
+                    let found = self.proxy.search(query, limit).await?;
+                    Ok(found.into_iter().map(|found| (found, String::new())).collect())
+                }
+                found => found,
+            }
+        })
     }
 
     fn load(&self, id: &str) -> Result<Option<(Item, Files)>> {
@@ -331,6 +343,10 @@ async fn apply(history: &DaemonProxy<'_>, change: &Change) -> zbus::Result<(bool
             return history.add_large(&item.id, &item.text, item.pinned, &item.formats, &files).await;
         }
         Change::Touch(id) => history.touch(id).await?,
+        Change::Paste { id, at } => match history.pasted(id, *at).await {
+            Err(error) if is_unknown(&error) => history.touch(id).await?,
+            result => result?,
+        },
         Change::App { id, app, source } => history.set_app(id, app, source).await?,
         Change::Lasting(Lasting::Secret { id, secret }) => history.set_secret(id, *secret).await?,
         Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,

@@ -25,6 +25,11 @@ pub enum Change {
     /// The files are what is too large for the item itself.
     Add(Item, Files),
     Touch(String),
+    /// The same because it was pasted, at this time in seconds since 1970.
+    Paste {
+        id: String,
+        at: i64,
+    },
     /// Tell the name of the app that an item was copied from. The source is its id, or empty if that
     /// doesn't matter anymore.
     App {
@@ -96,6 +101,7 @@ impl Change {
         match self {
             Self::Add(item, _) => Some(&item.id),
             Self::Touch(id)
+            | Self::Paste { id, .. }
             | Self::App { id, .. }
             | Self::Lasting(
                 Lasting::Remove { id }
@@ -288,7 +294,7 @@ impl Queue {
                 | Change::Lasting(
                     Lasting::Restore { .. } | Lasting::Unclear { .. } | Lasting::Secret { .. },
                 ) => {}
-                Change::Touch(_) => {
+                Change::Touch(_) | Change::Paste { .. } => {
                     if let Some(index) = known {
                         items[..=index].rotate_right(1);
                     }
@@ -341,6 +347,7 @@ mod tests {
         let kind = match change {
             Change::Add(..) => "add",
             Change::Touch(_) => "touch",
+            Change::Paste { .. } => "paste",
             Change::App { .. } => "app",
             Change::Lasting(Lasting::Remove { .. }) => "remove",
             Change::Lasting(Lasting::Pin { .. }) => "pin",

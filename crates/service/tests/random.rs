@@ -115,6 +115,7 @@ impl World {
                     self.delivered.insert(item.id.clone());
                 }
                 Change::Touch(id) => service.touch(id).unwrap(),
+                Change::Paste { id, at } => service.pasted(id, *at).unwrap(),
                 Change::App { id, app, source } => service.set_app(id, app, source).unwrap(),
                 Change::Lasting(Lasting::Secret { id, secret }) => service.set_secret(id, *secret).unwrap(),
                 Change::Lasting(Lasting::Remove { id }) => service.remove(id).unwrap(),
@@ -216,7 +217,7 @@ impl World {
             (58..64, Some((id, text, _))) => {
                 self.log.push(format!("paste {text}"));
                 let item = self.list.recent(&id).unwrap().clone();
-                let change = self.list.touch(item);
+                let change = self.list.pasted(item);
                 self.push(change);
             }
             (64..68, _) => {

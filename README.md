@@ -132,13 +132,14 @@ Press Super+V inside that window.
 - **KDE version** (`crates/kde`): the clipboard, the shortcut and pasting on KDE Plasma. `tests/kde/run.sh` tries it in a hidden KDE session.
 - **Windows and macOS version** (`crates/desktop`): the same for these two, with the history in the same program.
 - **Interface** (`ui`): the popup, made with Qt, the same everywhere. `kde.cpp`, `windows.cpp` and `mac.mm` are what each system needs. `desktop.cpp` is for both Windows and macOS.
+- **Kinds** (`crates/kind`): tells links, code, colors, images and files apart, for the history and the popup.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
-Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it tries the same keys in the other keyboard layout, US or Arabic: `lvpfh` finds "مرحبا". If there is still nothing, it looks for similar words, so small typos still find something.
+Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it tries the same keys in the other keyboard layout, US or Arabic: `lvpfh` finds "مرحبا". If there is still nothing, it looks for similar words, so small typos still find something. In a tab, it looks through everything that the tab shows, however old it is.
 
 ## Privacy
 
-- The history is in `~/.local/share/vstack/history.db` on Linux. Only your user can read it, but it is **not encrypted**.
+- The history is in `~/.local/share/vstack/history.db` on Linux. Only your user can read it, but it is **not encrypted**. Besides each copy, it holds what kind it is, the app it came from, when it was copied and last pasted, and how often it was pasted. For copies from before Vstack remembered that, it stays unknown.
 - Passwords are skipped if the app marks them, in the way that each system has for it (`x-kde-passwordManagerHint` on Linux).
 - Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`) or from its extension in Chromium, Chrome and similar browsers, keys in a form that only keys have, such as those of GitHub, and whatever you call a password.
 - Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess.

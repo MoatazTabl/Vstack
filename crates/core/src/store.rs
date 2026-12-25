@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params};
+use vstack_kind::Kind;
 
 use crate::search::fold;
 use crate::{Error, Item, Result, is_damage, large};
@@ -56,8 +57,15 @@ pub struct Origin {
     pub id: String,
     /// The name of the app, or empty if it isn't known.
     pub app: String,
-    /// In seconds since 1970.
+    /// In seconds since 1970, like the other times. When it was last copied or pasted.
     pub used_at: i64,
+    /// The name of its [`Kind`].
+    pub kind: String,
+    /// None if that was before the history remembered it. The same for the others.
+    pub copied_at: Option<i64>,
+    /// Also none if it never was.
+    pub pasted_at: Option<i64>,
+    pub paste_count: Option<i64>,
 }
 
 /// How much history to keep. Pinned items count, but are never removed.
@@ -140,6 +148,17 @@ CREATE INDEX items_expires ON items(expires) WHERE expires != 0;
 PRAGMA user_version = 5;
 ";
 
+/// Version 6: what each item is, and when and how often it was used. What isn't known of older ones stays
+/// NULL. Their kinds are filled in by `find_kinds`.
+const ADD_USES: &str = "
+ALTER TABLE items ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE items ADD COLUMN copied_at INTEGER;
+ALTER TABLE items ADD COLUMN pasted_at INTEGER;
+ALTER TABLE items ADD COLUMN paste_count INTEGER;
+CREATE INDEX items_kind ON items(kind, seq);
+PRAGMA user_version = 6;
+";
+
 const DELETE_TRIGGER: &str = "
 CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
     INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
@@ -209,6 +228,12 @@ impl Store {
             tx.execute_batch(ADD_SECRETS)?;
             tx.commit()?;
         }
+        if version < 6 {
+            let tx = db.transaction()?;
+            tx.execute_batch(ADD_USES)?;
+            find_kinds(&tx)?;
+            tx.commit()?;
+        }
         let last_batch =
             db.query_row("SELECT coalesce(max(abs(batch)), 0) FROM removed", [], |row| row.get(0))?;
         let store = Self { db, vocabulary: None, last_batch, folder };
@@ -248,10 +273,12 @@ impl Store {
             None => {
                 replaced = tx.execute("DELETE FROM items WHERE id = ?", [&item.id])?;
                 let folded = fold(item.text.chars().take(SEARCHABLE_CHARS));
+                let mimes = item.formats.iter().map(|(mime, _)| mime);
+                let kind = Kind::of_formats(mimes.chain(item.large.iter().map(|(mime, _)| mime)), &item.text);
                 tx.execute(
-                    "INSERT INTO items (id, seq, used_at, pinned, size, text, folded)
-                     VALUES (?, 0, 0, ?, ?, ?, ?)",
-                    params![item.id, item.pinned, size as i64, item.text, folded],
+                    "INSERT INTO items (id, seq, used_at, pinned, size, text, folded, kind, paste_count)
+                     VALUES (?, 0, 0, ?, ?, ?, ?, ?, 0)",
+                    params![item.id, item.pinned, size as i64, item.text, folded, kind.name()],
                 )?;
                 let n = tx.last_insert_rowid();
                 for (position, (mime, data)) in item.formats.iter().enumerate() {
@@ -275,6 +302,7 @@ impl Store {
             }
         };
         to_top(&tx, &item.id)?;
+        tx.execute("UPDATE items SET copied_at = used_at WHERE id = ?", [&item.id])?;
         tx.commit()?;
         if replaced > 0 {
             self.sweep()?;
@@ -308,6 +336,21 @@ impl Store {
 
     pub fn touch(&mut self, id: &str) -> Result<()> {
         to_top(&self.db, id)
+    }
+
+    /// Move an item to the top because it was pasted, at this time in seconds since 1970. Safe to repeat with
+    /// the same time.
+    /// shortcut: a second paste of the same item in the same second isn't counted
+    pub fn pasted(&mut self, id: &str, at: i64) -> Result<()> {
+        let tx = self.db.transaction()?;
+        to_top(&tx, id)?;
+        // An unknown count stays unknown: NULL + 1 is NULL.
+        tx.execute(
+            "UPDATE items SET pasted_at = ?1, paste_count = paste_count + 1
+             WHERE id = ?2 AND pasted_at IS NOT ?1",
+            params![at, id],
+        )?;
+        tx.commit()
     }
 
     /// Take an item out of the history. Its contents stay in the file until [`Store::wipe`] is called
@@ -467,13 +510,24 @@ impl Store {
         Ok(())
     }
 
-    /// Where these items were copied from, and when they were last used. Unknown ids are left out.
+    /// Where these items were copied from, and how they were used. Unknown ids are left out.
     pub fn origins(&self, ids: &[String]) -> Result<Vec<Origin>> {
-        let mut query = self.db.prepare_cached("SELECT app, used_at FROM kept WHERE id = ?")?;
+        let mut query = self.db.prepare_cached(
+            "SELECT app, used_at, kind, copied_at, pasted_at, paste_count FROM kept WHERE id = ?",
+        )?;
         let mut origins = Vec::new();
         for id in ids {
-            let origin = query
-                .query_row([id], |row| Ok(Origin { id: id.clone(), app: row.get(0)?, used_at: row.get(1)? }));
+            let origin = query.query_row([id], |row| {
+                Ok(Origin {
+                    id: id.clone(),
+                    app: row.get(0)?,
+                    used_at: row.get(1)?,
+                    kind: row.get(2)?,
+                    copied_at: row.get(3)?,
+                    pasted_at: row.get(4)?,
+                    paste_count: row.get(5)?,
+                })
+            });
             origins.extend(origin.optional()?);
         }
         Ok(origins)
@@ -659,6 +713,22 @@ impl Store {
     }
 }
 
+/// What the items are that were saved before that was remembered, also the removed ones.
+fn find_kinds(tx: &Transaction) -> Result<()> {
+    let mut items = tx.prepare(&format!("SELECT n, substr(text, 1, {}) FROM items", vstack_kind::CHARS))?;
+    let mut types = tx.prepare(
+        "SELECT mime FROM formats WHERE item = ?1 UNION ALL SELECT mime FROM large WHERE item = ?1",
+    )?;
+    let mut save = tx.prepare("UPDATE items SET kind = ? WHERE n = ?")?;
+    // Collected first, because the rows change.
+    let texts = items.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    for (n, text) in texts.collect::<Result<Vec<(i64, String)>>>()? {
+        let mimes = types.query_map([n], |row| row.get(0))?.collect::<Result<Vec<String>>>()?;
+        save.execute(params![Kind::of_formats(mimes.iter(), &text).name(), n])?;
+    }
+    Ok(())
+}
+
 fn formats(db: &Connection, n: i64) -> Result<Vec<(String, Vec<u8>)>> {
     db.prepare_cached("SELECT mime, data FROM formats WHERE item = ? ORDER BY position")?
         .query_map([n], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -709,8 +779,15 @@ fn same_files(db: &Connection, n: i64, files: &[&File], folder: &Path) -> Result
 
 /// Two items with the same contents become one: the old one, at the place of the new one.
 fn merge(tx: &Transaction, old: i64, new: i64) -> Result<()> {
-    type Row = (i64, i64, bool, String, i64);
-    let (seq, used_at, pinned, app, expires): Row =
+    // The counts add up, unless one isn't known. Of the times, the latest that is known counts.
+    tx.execute(
+        "UPDATE items SET paste_count = items.paste_count + new.paste_count,
+             copied_at = max(ifnull(items.copied_at, new.copied_at), ifnull(new.copied_at, items.copied_at)),
+             pasted_at = max(ifnull(items.pasted_at, new.pasted_at), ifnull(new.pasted_at, items.pasted_at))
+         FROM (SELECT copied_at, pasted_at, paste_count FROM items WHERE n = ?2) AS new WHERE n = ?1",
+        [old, new],
+    )?;
+    let (seq, used_at, pinned, app, expires): (i64, i64, bool, String, i64) =
         tx.query_row("SELECT seq, used_at, pinned, app, expires FROM items WHERE n = ?", [new], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
         })?;

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use vstack_app::history::{History, Result, Trouble};
+use vstack_app::kind::Tab;
 use vstack_app::large::{Files, is_image};
 use vstack_app::list::{Origin, Secrets};
 use vstack_app::queue::{Change, Lasting};
@@ -74,6 +75,7 @@ impl History for Here {
                     return service.add_large(id, text, pinned, formats, files);
                 }
                 Change::Touch(id) => service.touch(id)?,
+                Change::Paste { id, at } => service.pasted(id, *at)?,
                 Change::App { id, app, source } => service.set_app(id, app, source)?,
                 Change::Lasting(Lasting::Secret { id, secret }) => service.set_secret(id, *secret)?,
                 Change::Lasting(Lasting::Remove { id }) => service.remove(id)?,
@@ -98,8 +100,8 @@ impl History for Here {
         self.0.ask(|service| service.older(id, limit))
     }
 
-    fn search(&self, query: &str, limit: u32) -> Result<Vec<Match>> {
-        self.0.ask(|service| service.search(query, limit))
+    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>> {
+        self.0.ask(|service| service.find(query, tab, limit))
     }
 
     fn load(&self, id: &str) -> Result<Option<(Item, Files)>> {

@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use vstack_ipc::{Item, Match};
+use vstack_logic::kind::Tab;
 use vstack_logic::list::{Found, MAX_ITEMS, Origin, Secrets};
 use vstack_logic::queue::{Change, Queue, RETRY_REFUSED};
 
@@ -48,7 +49,8 @@ pub trait History {
     fn recent(&self, offset: u32, limit: u32) -> Result<Vec<Item>>;
     fn pinned(&self, offset: u32, limit: u32) -> Result<Vec<Item>>;
     fn older(&self, id: &str, limit: u32) -> Result<Vec<Item>>;
-    fn search(&self, query: &str, limit: u32) -> Result<Vec<Match>>;
+    /// Only what this tab shows, and the name of the kind of each.
+    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>>;
     /// An item with all its contents.
     fn load(&self, id: &str) -> Result<Option<(Item, Files)>>;
     fn origins(&self, ids: &[&str]) -> Result<Vec<Origin>>;
@@ -101,10 +103,10 @@ pub fn run(
             requests.recv_timeout(sync.delay)
         };
         match request {
-            Ok(Request::Search(number, query)) => {
+            Ok(Request::Search(number, query, tab)) => {
                 // Skipped if more was typed since.
                 if number == latest_search.load(Ordering::Relaxed) {
-                    sync.search(number, &query);
+                    sync.search(number, &query, tab);
                 }
             }
             Ok(Request::Get(id)) => {
@@ -298,23 +300,23 @@ impl<H: History> Sync<'_, H> {
         self.news.send(News::Limits(showing, limits.ok()));
     }
 
-    fn search(&mut self, number: u64, query: &str) {
+    fn search(&mut self, number: u64, query: &str, tab: Tab) {
         self.flush(); // or it would find what was removed before
-        let found = match self.history.search(query, SEARCH_LIMIT) {
+        let found = match self.history.find(query, tab, SEARCH_LIMIT) {
             Ok(found) => found,
             Err(error) => return eprintln!("vstack: only recent copies were searched: {error}"),
         };
         let mut rest = HashMap::new();
-        let found = found.into_iter().map(|Match { id, preview, marks, pinned, mimes }| {
-            rest.insert(id.clone(), (marks, mimes));
+        let found = found.into_iter().map(|(Match { id, preview, marks, pinned, mimes }, kind)| {
+            rest.insert(id.clone(), (marks, mimes, kind));
             Item { id, text: preview, pinned, formats: Vec::new(), large: Vec::new() }
         });
         let found: Vec<Item> = found.collect();
         self.origins(&found);
         // Not the copies that only wait here.
         let found = self.queue.apply(found).into_iter().filter_map(|item| {
-            let (marks, mimes) = rest.remove(&item.id)?;
-            Some(Found { item, marks, mimes })
+            let (marks, mimes, kind) = rest.remove(&item.id)?;
+            Some(Found { item, marks, mimes, kind })
         });
         self.news.send(News::Found(number, found.collect()));
         let _ = self.check_damage();

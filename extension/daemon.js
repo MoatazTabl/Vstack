@@ -210,7 +210,13 @@ export class Daemon {
             break;
         }
         case 'touch':
-            await this._call('Touch', [id]);
+            try {
+                await this._call('Pasted', [id, GLib.Variant.new_int64(op.at)]);
+            } catch (error) {
+                if (Gio.DBusError.get_remote_error(error) !== 'org.freedesktop.DBus.Error.UnknownMethod')
+                    throw error;
+                await this._call('Touch', [id]);  // a daemon from before that is still running
+            }
             break;
         case 'source':
             await this._call('SetApp', [id, string(''), string(op.source)]);

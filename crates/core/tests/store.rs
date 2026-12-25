@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vstack_core::{Added, Item, Limits, Mark, Store, is_damage, set_aside};
+use vstack_core::{Added, Item, Limits, Mark, Store, Tab, is_damage, set_aside};
 
 const TEXT: &str = "text/plain;charset=utf-8";
 
@@ -561,6 +561,8 @@ fn opens_a_history_from_before_apps_were_saved() {
     Store::open(&path).unwrap().add(&item("a", "kept")).unwrap();
     let old = "DROP TABLE large; DROP VIEW kept; DROP TABLE removed; ALTER TABLE items DROP COLUMN app;
         DROP INDEX items_expires; ALTER TABLE items DROP COLUMN expires;
+        DROP INDEX items_kind; ALTER TABLE items DROP COLUMN kind; ALTER TABLE items DROP COLUMN copied_at;
+        ALTER TABLE items DROP COLUMN pasted_at; ALTER TABLE items DROP COLUMN paste_count;
         PRAGMA user_version = 1;";
     rusqlite::Connection::open(&path).unwrap().execute_batch(old).unwrap();
     let mut store = Store::open(&path).unwrap();
@@ -692,4 +694,159 @@ fn the_oldest_large_items_go_when_they_use_too_much_space() {
     assert_eq!((order(&store).len(), saved_files(&folder)), (21, 20), "the latest always stay");
     drop(store); // Windows deletes no open files
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// What version 5 made, with a pinned, a removed, a secret and a large item, as that version wrote them.
+const VERSION_5: &str = "
+CREATE TABLE items (
+    n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, seq INTEGER NOT NULL UNIQUE, used_at INTEGER NOT NULL,
+    pinned INTEGER NOT NULL, size INTEGER NOT NULL, text TEXT NOT NULL, folded TEXT NOT NULL,
+    app TEXT NOT NULL DEFAULT '', expires INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX items_size ON items(size);
+CREATE INDEX items_expires ON items(expires) WHERE expires != 0;
+CREATE TABLE formats (
+    item INTEGER NOT NULL REFERENCES items(n) ON DELETE CASCADE,
+    position INTEGER NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY (item, position)
+);
+CREATE VIRTUAL TABLE substrings USING fts5(
+    folded, content='items', content_rowid='n', tokenize='trigram remove_diacritics 1');
+CREATE VIRTUAL TABLE words USING fts5(
+    folded, content='items', content_rowid='n', detail=none, tokenize='unicode61');
+CREATE VIRTUAL TABLE vocabulary USING fts5vocab(words, row);
+INSERT INTO substrings(substrings, rank) VALUES ('secure-delete', 1);
+INSERT INTO words(words, rank) VALUES ('secure-delete', 1);
+CREATE TRIGGER items_added AFTER INSERT ON items BEGIN
+    INSERT INTO substrings(rowid, folded) VALUES (new.n, new.folded);
+    INSERT INTO words(rowid, folded) VALUES (new.n, new.folded);
+END;
+CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN
+    INSERT INTO substrings(substrings, rowid, folded) VALUES ('delete', old.n, old.folded);
+    INSERT INTO words(words, rowid, folded) VALUES ('delete', old.n, old.folded);
+END;
+CREATE TABLE removed (n INTEGER PRIMARY KEY REFERENCES items(n) ON DELETE CASCADE, batch INTEGER NOT NULL);
+CREATE VIEW kept AS SELECT * FROM items WHERE n NOT IN (SELECT n FROM removed);
+CREATE TABLE large (
+    file INTEGER PRIMARY KEY AUTOINCREMENT, item INTEGER NOT NULL REFERENCES items(n) ON DELETE CASCADE,
+    mime TEXT NOT NULL, size INTEGER NOT NULL
+);
+CREATE INDEX large_item ON large(item);
+INSERT INTO items VALUES
+    (1, 'link', 1, 1000, 0, 19, 'https://example.com', 'https://example.com', 'Firefox', 0),
+    (2, 'pin', 2, 2000, 1, 12, 'cargo build ', 'cargo build ', '', 0),
+    (3, 'gone', 3, 3000, 0, 7, 'removed', 'removed', '', 0),
+    (4, 'secret', 4, 4000, 1, 7, 'hunter2', 'hunter2', 'KeePassXC', 4060),
+    (5, 'image', 5, 5000, 0, 0, 'Image 1 × 1', 'image 1 × 1', '', 0),
+    (6, 'files', 6, 6000, 0, 14, '/tmp/a.txt', '/tmp/a.txt', '', 0),
+    (7, 'color', 7, 7000, 0, 7, '#2F6FB0', '#2f6fb0', '', -2),
+    (8, 'text', 8, 8000, 0, 5, 'hello', 'hello', '', 0);
+INSERT INTO formats SELECT n, 0, 'text/plain', CAST(text AS BLOB) FROM items WHERE id NOT IN ('image', 'files');
+INSERT INTO formats VALUES (6, 0, 'text/uri-list', CAST('file:///tmp/a.txt' AS BLOB));
+INSERT INTO large VALUES (1, 5, 'image/png', 4);
+INSERT INTO removed VALUES (3, 1);
+PRAGMA user_version = 5;
+";
+
+fn origin(store: &Store, id: &str) -> vstack_core::Origin {
+    store.origins(&[id.into()]).unwrap().pop().unwrap()
+}
+
+#[test]
+fn opens_a_history_of_version_5() {
+    let folder = folder("version5");
+    let path = folder.join("history.db");
+    std::fs::create_dir_all(folder.join("history.files")).unwrap();
+    std::fs::write(folder.join("history.files/1"), b"\x89PNG").unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute_batch(VERSION_5).unwrap();
+
+    for time in ["the first time", "again"] {
+        let store = Store::resume(&path).unwrap();
+        assert_eq!(order(&store), ["text", "color", "files", "image", "secret", "pin", "link"], "{time}");
+        let kinds =
+            ["text", "color", "files", "image", "secret", "pin", "link"].map(|id| origin(&store, id).kind);
+        assert_eq!(kinds, ["text", "color", "files", "image", "text", "code", "link"]);
+        // Nobody knows when it was copied, or how often it was pasted.
+        let old = origin(&store, "link");
+        assert_eq!((old.app.as_str(), old.used_at), ("Firefox", 1000));
+        assert_eq!((old.copied_at, old.pasted_at, old.paste_count), (None, None, None));
+        let pins: Vec<String> =
+            store.pinned(0, 9, usize::MAX).unwrap().into_iter().map(|item| item.id).collect();
+        assert_eq!(pins, ["secret", "pin"]);
+        assert_eq!(store.secrets().unwrap(), (vec!["secret".into()], Vec::new()));
+        assert_eq!(store.open_large("image").unwrap().len(), 1);
+        assert_eq!(store.removals().unwrap(), (vec![1], None));
+    }
+    let mut store = Store::resume(&path).unwrap();
+    assert!(found(&mut store, "removed").is_empty());
+    store.restore("gone").unwrap();
+    assert_eq!(found(&mut store, "removed"), ["gone"]);
+    assert_eq!(origin(&store, "gone").kind, "text");
+    // It is known from now on, except for how often: that was never counted.
+    store.pasted("link", 9000).unwrap();
+    let used = origin(&store, "link");
+    assert_eq!((used.copied_at, used.pasted_at, used.paste_count), (None, Some(9000), None));
+    drop(store); // Windows deletes no open files
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn knows_when_an_item_was_copied_and_pasted() {
+    let mut store = store(&["one", "two"]);
+    let start = now();
+    let new = origin(&store, "one");
+    assert!(new.copied_at.is_some_and(|at| (start - 5..=start).contains(&at)), "{:?}", new.copied_at);
+    assert_eq!((new.pasted_at, new.paste_count), (None, Some(0)));
+    store.pasted("one", start).unwrap();
+    store.pasted("one", start).unwrap(); // sent again, because the reply got lost
+    assert_eq!(order(&store), ["one", "two"], "it moves to the top");
+    let used = origin(&store, "one");
+    assert_eq!((used.copied_at, used.pasted_at, used.paste_count), (new.copied_at, Some(start), Some(1)));
+    store.pasted("one", start + 7).unwrap();
+    // The same is copied again: still the same item.
+    store.add(&item("again", "one")).unwrap();
+    let used = origin(&store, "again");
+    assert_eq!((used.pasted_at, used.paste_count), (Some(start + 7), Some(2)));
+    // Moving it is neither.
+    store.touch("two").unwrap();
+    assert_eq!(origin(&store, "two").paste_count, Some(0));
+    store.pasted("unknown", start).unwrap();
+}
+
+#[test]
+fn two_items_that_become_one_were_pasted_as_often_as_both() {
+    let mut store = store(&["same"]);
+    store.pasted("same", 100).unwrap();
+    store.remove("same").unwrap();
+    store.add(&item("new", "same")).unwrap();
+    store.pasted("new", 300).unwrap();
+    store.pasted("new", 400).unwrap();
+    store.restore("same").unwrap();
+    assert_eq!(order(&store), ["same"]);
+    let merged = origin(&store, "same");
+    assert_eq!((merged.pasted_at, merged.paste_count), (Some(400), Some(3)));
+}
+
+#[test]
+fn a_search_in_a_tab_finds_what_is_older_than_many_others() {
+    let mut store = Store::open_in_memory().unwrap();
+    store.add(&item("link", "https://example.com/report")).unwrap();
+    store.add_large(&Item { text: "Image report".into(), ..image("image", 0) }, &[]).unwrap();
+    store.set_pinned("link", true).unwrap();
+    for n in 0..60 {
+        store.add(&item(&n.to_string(), &format!("a report about {n}"))).unwrap();
+    }
+    let mut found = |query: &str, tab| -> Vec<String> {
+        store
+            .search_in(query, tab, 50)
+            .unwrap()
+            .into_iter()
+            .map(|found| format!("{} {}", found.id, found.kind))
+            .collect()
+    };
+    assert_eq!(found("report", Tab::Links), ["link link"]);
+    assert_eq!(found("report", Tab::Images), ["image image"]);
+    assert_eq!(found("report", Tab::Pinned), ["link link"]);
+    assert_eq!(found("report", Tab::Files), [""; 0]);
+    assert_eq!(found("report", Tab::All).len(), 50);
+    assert_eq!(found("reprot", Tab::Links), ["link link"], "with a typo");
 }

@@ -23,6 +23,7 @@ pub use vstack_logic::{files, kind, links, list, pause, queue, state};
 
 use copy::Copied;
 use files::Known;
+use kind::Tab;
 use large::Files;
 use list::{Found, Origin, Secrets};
 use pause::{Left, Pause};
@@ -102,7 +103,7 @@ pub enum Order {
 pub enum Request {
     Change(Change),
     /// Skipped if a later search has a higher number by then.
-    Search(u64, String),
+    Search(u64, String, Tab),
     Get(String),
     /// The items after this one.
     Older(String),

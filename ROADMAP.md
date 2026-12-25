@@ -77,7 +77,7 @@ Found by trying everyday cases after milestone 3.
 - Text can be edited in the full view. The edit is saved as a new copy, so the original stays exact.
 
 **Filter by type** (done on KDE, as tabs)
-- One key switches between all, text, links, images and files. It works together with search.
+- One key switches between all, text, links, images and files. It works together with search, which finds old links, images and files too.
 
 **Small actions** (done on KDE)
 - Open a link, show a color next to its code, and remove tracking codes from a web address.

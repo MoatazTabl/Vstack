@@ -1,0 +1,9 @@
+[package]
+name = "vstack-kind"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Tells JSON from other text.
+serde_json = "1"

@@ -8,9 +8,7 @@ use std::sync::Arc;
 pub type Files = Vec<Typed>;
 pub type Typed = (String, Arc<File>);
 
-pub fn is_image(mime: &str) -> bool {
-    mime.starts_with("image/")
-}
+pub use vstack_kind::is_image;
 
 /// Read from this place on. Others may be in the middle of the same file.
 pub fn read_at(file: &File, bytes: &mut [u8], place: u64) -> io::Result<usize> {

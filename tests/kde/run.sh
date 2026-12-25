@@ -58,6 +58,7 @@ seed() {
         $(printf %s "$2" | od -An -v -tu1) > /dev/null
 }
 seed oldest zebra
+[ "${PART:-}" = days ] && seed older-link 'https://example.org/filler'
 [ "${PART:-}" = days ] && seed link 'https://example.com/?utm_source=a&id=1'
 [ "${PART:-}" = edit ] && seed arabic مرحبا
 seed pin 'old pin'
@@ -69,7 +70,7 @@ if [ "${PART:-}" = days ]; then
         SetLimits uuu 5000 0 500 # or the oldest ones would expire
     day=86400
     sql="UPDATE items SET used_at = used_at - CASE
-        WHEN id = 'oldest' OR id = 'link' THEN 400 * $day WHEN id = 'pin' THEN 5 * $day
+        WHEN id IN ('oldest', 'older-link', 'link') THEN 400 * $day WHEN id = 'pin' THEN 5 * $day
         WHEN CAST(substr(id, 7) AS INTEGER) <= 100 THEN 3 * $day
         WHEN CAST(substr(id, 7) AS INTEGER) <= 150 THEN $day ELSE 0 END"
     file=~/.local/share/vstack/history.db
@@ -354,6 +355,10 @@ if [ "${PART:-}" = days ]; then
     press $open wait 400 key 29+24 wait 900 key 45 wait 200 # Ctrl+O
     expect 'Ctrl+O asks for the browser' "*a link can't be opened*" "$(cat ~/vstack.log)" # there is none here
     check 'and closes the popup' 'https://example.com/?id=1x'
+    # More than 50 newer copies contain that word too, but they are no links.
+    press $clean $open wait 400 key 29+15 key 29+15 key 29+15 wait 300 key 33 key 23 key 38 key 38 key 18 key 19 \
+        wait 900 key 28 wait 700
+    check 'a search in a tab finds an old link behind many other matches' 'https://example.org/filler'
 
     tray() { busctl --user "$1" -- "org.kde.StatusNotifierItem-$kde-1" "${@:2}"; }
     pick() { tray call /MenuBar com.canonical.dbusmenu Event isvu "$1" clicked s '' 0; sleep 0.6; }

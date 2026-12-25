@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
-      - run: cargo test --locked -p vstack-core -p vstack-logic -p vstack-service
+      - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service
       - run: cargo bench --locked -p vstack-core
   linux:
     runs-on: ubuntu-latest

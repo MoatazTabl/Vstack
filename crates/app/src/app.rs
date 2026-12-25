@@ -380,7 +380,7 @@ impl App {
             News::Pasted(offer) => {
                 let count = self.sequence.next().map_or(0, |(.., count)| count);
                 let Some(item) = self.sequence.pasted(offer) else { return false };
-                let change = self.list.touch(item);
+                let change = self.list.pasted(item);
                 self.change(Some(change));
                 if !self.offer_next() {
                     self.sequence.cancel();
@@ -487,6 +487,7 @@ impl App {
             Call::Search { text } => self.search(text),
             Call::Tab { tab } => {
                 self.list.show_tab(Tab::ALL.get(tab).copied().unwrap_or_default());
+                self.search_all(); // the daemon only looked for what the last tab shows
                 self.show(true);
             }
             Call::Preview { id, show } => return self.preview(&id, show, false),
@@ -705,7 +706,7 @@ impl App {
         let number = self.searches.fetch_add(1, Ordering::Relaxed) + 1;
         let query = self.list.query();
         if !query.trim().is_empty() {
-            system().request(Request::Search(number, query.to_string()));
+            system().request(Request::Search(number, query.to_string(), self.list.tab()));
         }
     }
 
@@ -867,7 +868,7 @@ impl App {
             None => Order::Offer(whole, files, *how == Paste::Plain, secret),
         };
         system().order(order);
-        let change = self.list.touch(item);
+        let change = self.list.pasted(item);
         self.change(Some(change));
         self.messages.push(json!({"offered": true}));
     }
