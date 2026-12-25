@@ -374,7 +374,7 @@ impl Store {
             let sql = format!("SELECT file FROM large {which}");
             self.db.prepare(&sql)?.query_map([], |row| row.get(0))?.collect()
         };
-        let shown = files("WHERE item IN (SELECT n FROM items WHERE expires IN (0, -2))")?;
+        let shown = files("WHERE (SELECT expires FROM items WHERE n = item) IN (0, -2)")?;
         large::sweep(&self.folder, &files("")?, &shown).map_err(file_error)
     }
 
