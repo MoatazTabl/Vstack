@@ -2,6 +2,7 @@
 //! there. See the StatusNotifierItem specification, and `com.canonical.dbusmenu`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -36,16 +37,41 @@ const SETTINGS: i32 = 7;
 /// The lines between the others.
 const LINES: [i32; 2] = [8, 9];
 
+/// What the icon and its menu are about.
+#[derive(Clone)]
+struct Clipboard {
+    pause: Arc<Mutex<Pause>>,
+    /// Whether that module is on.
+    is_on: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy)]
+enum Saving {
+    /// The clipboard is turned off.
+    Off,
+    On,
+    Paused(Left),
+}
+
+impl Clipboard {
+    fn saving(&self) -> Saving {
+        if !self.is_on.load(Ordering::Relaxed) {
+            return Saving::Off;
+        }
+        lock(&self.pause).left().map_or(Saving::On, Saving::Paused)
+    }
+}
+
 struct Item {
     news: Mailbox,
-    pause: Arc<Mutex<Pause>>,
+    clipboard: Clipboard,
     /// Lets our window come to the front.
     token: Arc<Mutex<String>>,
 }
 
 struct Menu {
     news: Mailbox,
-    pause: Arc<Mutex<Pause>>,
+    clipboard: Clipboard,
     token: Arc<Mutex<String>>,
 }
 
@@ -60,27 +86,28 @@ fn has_tray(panels: &str) -> bool {
     panels.lines().any(|line| line.trim() == "plugin=org.kde.plasma.systemtray")
 }
 
-/// Returns where to tell that saving copies was paused or resumed.
-pub fn start(pause: Arc<Mutex<Pause>>, news: Mailbox) -> mpsc::Sender<()> {
+/// Returns where to tell that saving copies was paused or resumed, or that the clipboard was turned on or off.
+pub fn start(pause: Arc<Mutex<Pause>>, is_on: Arc<AtomicBool>, news: Mailbox) -> mpsc::Sender<()> {
+    let clipboard = Clipboard { pause, is_on };
     let (sender, changes) = mpsc::channel();
     thread::spawn(move || {
-        if let Err(error) = zbus::block_on(run(pause, news, changes)) {
+        if let Err(error) = zbus::block_on(run(clipboard, news, changes)) {
             eprintln!("vstack-kde: there is no icon in the system tray: {error}");
         }
     });
     sender
 }
 
-async fn run(pause: Arc<Mutex<Pause>>, news: Mailbox, changes: mpsc::Receiver<()>) -> zbus::Result<()> {
+async fn run(clipboard: Clipboard, news: Mailbox, changes: mpsc::Receiver<()>) -> zbus::Result<()> {
     let token = Arc::new(Mutex::new(String::new()));
-    let item = Item { news: news.clone(), pause: pause.clone(), token: token.clone() };
-    let menu = Menu { news, pause: pause.clone(), token };
+    let item = Item { news: news.clone(), clipboard: clipboard.clone(), token: token.clone() };
+    let menu = Menu { news, clipboard: clipboard.clone(), token };
     let name = format!("org.kde.StatusNotifierItem-{}-1", process::id());
     let bus = connection::Builder::session().name(name).serve_at(ITEM, item).serve_at(MENU, menu);
     let bus = bus.build().await?;
     let changed = bus.clone();
     thread::spawn(move || {
-        if let Err(error) = tell_changes(&changed, &pause, &changes) {
+        if let Err(error) = tell_changes(&changed, &clipboard.pause, &changes) {
             eprintln!("vstack-kde: the icon in the system tray doesn't change any more: {error}");
         }
     });
@@ -153,7 +180,7 @@ impl Item {
 
     #[zbus(property)]
     fn icon_name(&self) -> &str {
-        if lock(&self.pause).left().is_some() {
+        if matches!(self.clipboard.saving(), Saving::Paused(_)) {
             "io.github.MoatazTabl.Vstack-paused-symbolic"
         } else {
             "io.github.MoatazTabl.Vstack-symbolic"
@@ -163,9 +190,10 @@ impl Item {
     /// An icon, pictures, a title and a text.
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Vec<Picture>, String, String) {
-        let text = match lock(&self.pause).left() {
-            None => "Clipboard history",
-            Some(_) => "Paused, not saving copies",
+        let text = match self.clipboard.saving() {
+            Saving::Off => "The clipboard is turned off",
+            Saving::On => "Clipboard history",
+            Saving::Paused(_) => "Paused, not saving copies",
         };
         (String::new(), Vec::new(), "Vstack".into(), text.into())
     }
@@ -198,13 +226,14 @@ impl Item {
 }
 
 /// The entries of a menu: 0 is the whole one.
-fn entries(parent: i32, paused: Option<Left>) -> Vec<i32> {
+fn entries(parent: i32, saving: Saving) -> Vec<i32> {
     match parent {
         0 => {
-            let pause: &[i32] = match paused {
-                None => &[PAUSE, KEEP],
-                Some(Left::Time(_)) => &[RESUME, KEEP],
-                Some(Left::UntilResumed) => &[RESUME],
+            let pause: &[i32] = match saving {
+                Saving::Off => return vec![SETTINGS],
+                Saving::On => &[PAUSE, KEEP],
+                Saving::Paused(Left::Time(_)) => &[RESUME, KEEP],
+                Saving::Paused(Left::UntilResumed) => &[RESUME],
             };
             [&[OPEN, LINES[0]], pause, &[LINES[1], CLEAR, SETTINGS]].concat()
         }
@@ -214,7 +243,7 @@ fn entries(parent: i32, paused: Option<Left>) -> Vec<i32> {
     }
 }
 
-fn look(id: i32, paused: Option<Left>) -> Values {
+fn look(id: i32, saving: Saving) -> Values {
     let values: Vec<(&str, Variant)> = match id {
         _ if LINES.contains(&id) => vec![("type", "separator".into())],
         CLEAR => vec![("label", "Clear all".into()), ("children-display", "submenu".into())],
@@ -223,7 +252,7 @@ fn look(id: i32, paused: Option<Left>) -> Values {
             let label = match id {
                 OPEN => "Open Vstack",
                 PAUSE => "Pause for 10 minutes",
-                KEEP if paused.is_some() => "Keep paused",
+                KEEP if matches!(saving, Saving::Paused(_)) => "Keep paused",
                 KEEP => "Pause until I resume",
                 RESUME => "Resume",
                 REALLY_CLEAR => "Delete everything that isn't pinned",
@@ -237,20 +266,16 @@ fn look(id: i32, paused: Option<Left>) -> Values {
 }
 
 /// An entry with what is in it, this many levels deep. All levels if it is below 0.
-fn layout(id: i32, depth: i32, paused: Option<Left>) -> Entry {
-    let children = if depth == 0 { Vec::new() } else { entries(id, paused) };
+fn layout(id: i32, depth: i32, saving: Saving) -> Entry {
+    let children = if depth == 0 { Vec::new() } else { entries(id, saving) };
     let children = children.into_iter().filter_map(|id| {
-        let child = Variant::from(layout(id, depth - 1, paused));
+        let child = Variant::from(layout(id, depth - 1, saving));
         child.try_to_owned().ok()
     });
-    (id, look(id, paused), children.collect())
+    (id, look(id, saving), children.collect())
 }
 
 impl Menu {
-    fn paused(&self) -> Option<Left> {
-        lock(&self.pause).left()
-    }
-
     fn clicked(&self, id: i32) {
         let picked = match id {
             OPEN => return self.news.send(News::Open),
@@ -290,16 +315,16 @@ impl Menu {
 
     /// The first number grows with every change. We leave that to the signal.
     fn get_layout(&self, parent: i32, depth: i32, _names: Vec<String>) -> (u32, Entry) {
-        (0, layout(parent, depth, self.paused()))
+        (0, layout(parent, depth, self.clipboard.saving()))
     }
 
     fn get_group_properties(&self, ids: Vec<i32>, _names: Vec<String>) -> Vec<(i32, Values)> {
-        let paused = self.paused();
-        ids.into_iter().map(|id| (id, look(id, paused))).collect()
+        let saving = self.clipboard.saving();
+        ids.into_iter().map(|id| (id, look(id, saving))).collect()
     }
 
     fn get_property(&self, id: i32, name: &str) -> fdo::Result<OwnedVariant> {
-        let value = look(id, self.paused()).remove(name);
+        let value = look(id, self.clipboard.saving()).remove(name);
         value.ok_or_else(|| fdo::Error::InvalidArgs("there is no such property".into()))
     }
 
@@ -341,22 +366,26 @@ mod tests {
 
     #[test]
     fn the_menu_fits_the_pause() {
-        let labels = |parent, paused| {
-            let ids = entries(parent, paused);
-            let labels = ids.into_iter().filter_map(|id| look(id, paused).remove("label"));
+        let labels = |parent, saving| {
+            let ids = entries(parent, saving);
+            let labels = ids.into_iter().filter_map(|id| look(id, saving).remove("label"));
             labels.map(|label| String::try_from(label).unwrap()).collect::<Vec<_>>().join(", ")
         };
         assert_eq!(
-            labels(0, None),
+            labels(0, Saving::On),
             "Open Vstack, Pause for 10 minutes, Pause until I resume, Clear all, Settings…"
         );
         assert_eq!(
-            labels(0, Some(Left::Time(Duration::from_secs(5)))),
+            labels(0, Saving::Paused(Left::Time(Duration::from_secs(5)))),
             "Open Vstack, Resume, Keep paused, Clear all, Settings…"
         );
-        assert_eq!(labels(0, Some(Left::UntilResumed)), "Open Vstack, Resume, Clear all, Settings…");
-        assert_eq!(labels(CLEAR, None), "Delete everything that isn't pinned");
-        assert_eq!(layout(0, -1, None).2.len(), 7);
-        assert!(layout(0, 0, None).2.is_empty());
+        assert_eq!(
+            labels(0, Saving::Paused(Left::UntilResumed)),
+            "Open Vstack, Resume, Clear all, Settings…"
+        );
+        assert_eq!(labels(0, Saving::Off), "Settings…");
+        assert_eq!(labels(CLEAR, Saving::On), "Delete everything that isn't pinned");
+        assert_eq!(layout(0, -1, Saving::On).2.len(), 7);
+        assert!(layout(0, 0, Saving::On).2.is_empty());
     }
 }

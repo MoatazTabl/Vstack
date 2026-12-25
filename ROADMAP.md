@@ -34,7 +34,11 @@ This is part of every milestone, not something for the end. A module that is ove
 - **Waiting:** it only listens for events of the system, such as a new copy or a new track. It never looks at something again and again.
 - **Visible:** it may do its full work, such as drawing or measuring, and stops when it is hidden.
 
-**Limits.** These are targets. The first step is to measure where Vstack is today.
+**Limits.** These are targets. `tests/measure.sh` measures the first two.
+
+Where it was before the modules, version 0.1.0 on a Mac with macOS 27: 0.10% to 0.13% of one core and 65 MB while nothing was visible, with an empty history. In the test on GitHub the popup was drawn after 17 ms, and after 352 ms the slowest time. With the clipboard as a module it is 0.05% and 66 MB, and 0.03% and 30 MB while that is off. These numbers vary a little each time. KDE and Windows are still to be measured.
+
+On macOS the clipboard needs a timer, four times a second: the system tells nobody about a copy.
 
 | | Target |
 |---|---|
@@ -70,7 +74,7 @@ This is part of every milestone, not something for the end. A module that is ove
 - The checks that failed on GitHub have fixes. Run all of them once by hand, to see that they pass, also on Windows and macOS.
 - On Windows, the latest copy came late in the test. The popup selects it now when it arrives. Find out from the log why it is late.
 - Then resume the checks: the quick ones with every change, and all of them once a week. That is prepared in `ci.yml`.
-- Run the extension's JavaScript unit tests on GitHub too.
+- Run the extension's JavaScript unit tests on GitHub too. Prepared in `ci.yml`.
 
 **History** (done)
 - Recognise more secrets: addresses with a password or token in them, `Bearer` lines, `NAME=token`, and card numbers.
@@ -80,15 +84,15 @@ This is part of every milestone, not something for the end. A module that is ove
 **Release**
 - A license, and version 0.1. GitHub makes, signs and publishes a release when a version tag is pushed, and Vstack updates itself on Windows and macOS. For Arch Linux each release has a repository for pacman.
 - Later the Arch package in the AUR.
-- Measure processor use, memory and the time to open, as the starting point for the limits above.
+- Measure processor use, memory and the time to open, as the starting point for the limits above. Done on macOS, still to do on KDE and Windows.
 
 **Done when** all checks pass, and Vstack was used every day for a week without a problem.
 
 ## Milestone 5: the shell and its modules
 
-- Split `crates/app` into the shell and the clipboard module, without changing what the user sees.
-- The three states, with a test that a module which is off costs nothing.
-- A page in the settings to turn modules on and off. New modules start off after an update.
+- Split `crates/app` into the shell and the clipboard module, without changing what the user sees. Done.
+- The three states, with a test that a module which is off costs nothing. Done, but switching was only tried on macOS so far.
+- A page in the settings to turn modules on and off. New modules start off after an update. Done.
 - Shared settings: on which screen, light or dark, how see-through, and hiding while a game or a video fills the screen.
 - Translations, with Arabic.
 

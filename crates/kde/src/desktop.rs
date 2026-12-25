@@ -39,7 +39,7 @@ pub struct Desktop {
     news: Mailbox,
 }
 
-/// Returns once it is ready, or tells why it isn't.
+/// Returns once it is ready, or tells why it isn't. Ends when nobody can send orders any more.
 pub fn start(pause: Arc<Mutex<Pause>>, excluded: &[String], news: Mailbox) -> Result<Sender<Order>, String> {
     let excluded = apps::windows_of(excluded);
     let (started, starts) = mpsc::channel();
@@ -78,10 +78,10 @@ fn run(
     })?;
     let (orders, ordered) = channel::channel();
     let handle = events.handle();
-    events.handle().insert_source(ordered, move |event, (), desktop| {
-        if let Event::Msg(order) = event {
-            desktop.follow(order, &qh, &handle);
-        }
+    let signal = events.get_signal();
+    events.handle().insert_source(ordered, move |event, (), desktop| match event {
+        Event::Msg(order) => desktop.follow(order, &qh, &handle),
+        Event::Closed => signal.stop(), // the module is off
     })?;
     ready.send(Ok(orders))?;
     events.run(None, &mut desktop, |_| {})?;

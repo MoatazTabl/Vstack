@@ -85,8 +85,13 @@ void markSecret(QMimeData *data) {
                   QByteArray(1, '\0'));
 }
 
+void prepareSystem() {}
+
 void watchClipboard(std::function<void()> changed) {
-    QObject::connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, qApp, std::move(changed));
+    static QMetaObject::Connection watching;
+    QObject::disconnect(std::exchange(watching, {}));
+    if (changed)
+        watching = QObject::connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, qApp, std::move(changed));
 }
 
 // Programs and windows
@@ -246,6 +251,8 @@ void pressPaste() { press({{VK_CONTROL, true}, {'V', true}, {'V', false}, {VK_CO
 static std::function<void()> s_pressed;
 static UINT s_modifiers, s_key;
 static bool s_isRegistered, s_isPaused, s_isDown;
+/// Of the keys that are registered.
+static int s_number = 1;
 static HHOOK s_hook;
 
 /// The virtual key for one of Qt's, or 0.
@@ -291,13 +298,21 @@ static LRESULT CALLBACK look(int code, WPARAM what, LPARAM about) {
             s_isDown = true;
             // Or letting go of the Windows key would open the start menu. No keyboard has this key.
             press({{0xE8, true}, {0xE8, false}});
-            QTimer::singleShot(0, qApp, s_pressed);
+            QTimer::singleShot(0, qApp, [] { s_pressed(); });
         }
         return 1;
     }
     if (!isPress && std::exchange(s_isDown, false))
         return 1;
     return CallNextHookEx(nullptr, code, what, about);
+}
+
+void releaseShortcut() {
+    if (std::exchange(s_isRegistered, false))
+        UnregisterHotKey(nullptr, s_number);
+    if (s_hook)
+        UnhookWindowsHookEx(std::exchange(s_hook, nullptr));
+    s_isDown = false;
 }
 
 Shortcut setShortcut(int keys, bool force, std::function<void()> pressed) {
@@ -315,16 +330,12 @@ Shortcut setShortcut(int keys, bool force, std::function<void()> pressed) {
     if (!key)
         return Shortcut::Failed;
     // The old one stays until the new one works.
-    static int number = 1;
-    const bool isFree = RegisterHotKey(nullptr, number + 1, modifiers | MOD_NOREPEAT, key);
+    const bool isFree = RegisterHotKey(nullptr, s_number + 1, modifiers | MOD_NOREPEAT, key);
     if (!isFree && !force)
         return GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED ? Shortcut::Taken : Shortcut::Failed;
-    if (s_isRegistered)
-        UnregisterHotKey(nullptr, number);
-    if (s_hook)
-        UnhookWindowsHookEx(std::exchange(s_hook, nullptr));
+    releaseShortcut();
     s_isRegistered = isFree;
-    number += 1;
+    s_number += 1;
     s_key = key;
     s_modifiers = modifiers;
     s_pressed = std::move(pressed);

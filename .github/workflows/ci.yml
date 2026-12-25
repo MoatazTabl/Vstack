@@ -34,6 +34,9 @@ jobs:
       # Ubuntu's Qt is too old for the interface. That is checked on Arch, below.
       - run: cargo clippy --locked --workspace --exclude vstack-kde --exclude vstack-app --all-targets -- -D warnings
       - run: cargo build --locked --workspace --exclude vstack-kde --exclude vstack-app
+      - run: sudo apt-get update -q && sudo apt-get install -yq gjs
+      - name: Try the rules of the extension
+        run: for test in position history queue sequence; do gjs -m "tests/$test.test.js"; done
   desktop:
     # The versions for Windows and macOS. What they make can be downloaded from the page of the run.
     if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name) # a Mac costs ten times as many minutes

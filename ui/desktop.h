@@ -13,7 +13,9 @@ bool isSecretCopy();
 std::optional<QString> copyingExtension();
 /// The same mark, for what we offer.
 void markSecret(QMimeData *data);
-/// Call this after each new copy.
+/// Once, before anything is shown.
+void prepareSystem();
+/// Call this after each new copy, or nothing any more without it.
 void watchClipboard(std::function<void()> changed);
 
 struct Program {
@@ -39,6 +41,8 @@ bool mayPaste();
 enum class Shortcut { Set, Taken, Failed };
 /// Call `pressed` whenever these keys are pressed, the way Qt writes them. Takes them away from others with `force`.
 Shortcut setShortcut(int keys, bool force, std::function<void()> pressed);
+/// Other programs can have these keys again.
+void releaseShortcut();
 /// While the user picks another one.
 void pauseShortcut(bool pause);
 /// The letter or digit of a key in the US layout, or what Qt says if it is another key.

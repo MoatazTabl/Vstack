@@ -1,6 +1,6 @@
 //! The global shortcut. KDE keeps it, and knows those of all other programs.
 
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use futures_util::StreamExt;
 use zbus::{Connection, proxy};
@@ -10,6 +10,7 @@ use vstack_app::{Mailbox, News};
 
 use crate::bus::notify;
 use crate::state;
+use crate::stop::Stop;
 
 /// Meta+V, the way Qt writes it.
 const DEFAULT: i32 = META | 'V' as i32;
@@ -56,6 +57,9 @@ trait Shortcuts {
     /// Also tells the program that the action belongs to.
     #[zbus(name = "setForeignShortcutKeys")]
     fn set_foreign_keys(&self, action: &[&str], keys: &Keys) -> zbus::Result<()>;
+    /// The keys are free for others, but KDE remembers them.
+    #[zbus(name = "setInactive")]
+    fn set_inactive(&self, action: &[&str]) -> zbus::Result<()>;
     #[zbus(name = "setShortcutKeys")]
     fn set_keys(&self, action: &[&str], keys: &Keys, flags: u32) -> zbus::Result<Keys>;
 }
@@ -70,13 +74,27 @@ trait Component {
     fn pressed(&self, component: &str, action: &str, time: i64) -> zbus::Result<()>;
 }
 
-/// Tells about every press, and about the shortcut itself once it is known.
-pub fn watch(news: Mailbox) {
+/// Tells about every press, and about the shortcut itself once it is known. Until `stop`, and once the thread from
+/// `before` has ended.
+pub fn watch(news: Mailbox, stop: Stop, before: Option<JoinHandle<()>>) -> JoinHandle<()> {
     thread::spawn(move || {
-        if let Err(error) = zbus::block_on(run(news)) {
-            eprintln!("vstack-kde: no shortcut: {error}");
+        // It would give away the keys that are taken here.
+        if let Some(before) = before {
+            let _ = before.join();
         }
-    });
+        match zbus::block_on(stop.unless(run(news))) {
+            Some(Ok(())) => {}
+            Some(Err(error)) => eprintln!("vstack-kde: no shortcut: {error}"),
+            None => {
+                let released = zbus::block_on(async {
+                    ShortcutsProxy::new(&Connection::session().await?).await?.set_inactive(&ACTION).await
+                });
+                if let Err(error) = released {
+                    eprintln!("vstack-kde: the shortcut is still taken: {error}");
+                }
+            }
+        }
+    })
 }
 
 /// Use these keys from now on. If they do something else already, only with `force`.

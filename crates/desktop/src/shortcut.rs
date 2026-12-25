@@ -19,9 +19,13 @@ pub struct Keys {
 }
 
 impl Keys {
+    pub fn new(file: Option<PathBuf>) -> Self {
+        Self { current: AtomicI32::new(0), file }
+    }
+
     /// Returns whether they were taken from the clipboard history of Windows just now.
-    pub fn start(file: Option<PathBuf>) -> (Self, bool) {
-        let saved = file.as_ref().and_then(|file| fs::read_to_string(file).ok());
+    pub fn start(&self) -> bool {
+        let saved = self.file.as_ref().and_then(|file| fs::read_to_string(file).ok());
         let saved = saved.and_then(|text| text.trim().parse().ok());
         let keys = saved.unwrap_or(DEFAULT);
         let is_free = qt::shortcut(keys, false) == Wish::Set;
@@ -29,13 +33,18 @@ impl Keys {
         if !is_set {
             eprintln!("vstack: there is no shortcut. Pick one in Vstack's settings.");
         }
-        let current = AtomicI32::new(if is_set { keys } else { 0 });
-        let this = Self { current, file };
+        self.current.store(if is_set { keys } else { 0 }, Ordering::Relaxed);
         let is_new = saved.is_none() && is_set;
         if is_new {
-            this.save(keys);
+            self.save(keys);
         }
-        (this, is_new && !is_free)
+        is_new && !is_free
+    }
+
+    /// Other programs can have them until the next start.
+    pub fn stop(&self) {
+        qt::release_shortcut();
+        self.current.store(0, Ordering::Relaxed);
     }
 
     fn save(&self, keys: i32) {

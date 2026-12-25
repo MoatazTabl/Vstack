@@ -9,36 +9,109 @@ mod paste;
 mod pointer;
 mod shortcut;
 mod state;
+mod stop;
 mod tray;
 
 use std::fs::File;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 use smithay_client_toolkit::reexports::calloop::channel;
-use vstack_app::{App, Folders, Mailbox, Order, Request, Start, System};
+use vstack_app::modules::Module;
+use vstack_app::pause::Pause;
+use vstack_app::settings::Settings;
+use vstack_app::{App, Folders, Mailbox, Order, Request, Start, System, lock};
+
+use stop::Stop;
 
 struct Kde {
     folders: Folders,
     news: Mailbox,
-    orders: channel::Sender<Order>,
-    requests: Sender<Request>,
-    pointer: Sender<()>,
+    pause: Arc<Mutex<Pause>>,
+    searches: Arc<AtomicU64>,
+    clipboard: Mutex<Clipboard>,
+    /// The same, for the menu of the tray.
+    has_clipboard: Arc<AtomicBool>,
     tray: Sender<()>,
+}
+
+/// The clipboard module.
+enum Clipboard {
+    /// The threads of the last time may still be saving what was left.
+    Off(Option<Threads>),
+    /// Most of it ends when nobody can send to it any more, the rest with `stop`.
+    On {
+        orders: channel::Sender<Order>,
+        requests: Sender<Request>,
+        pointer: Sender<()>,
+        stop: Stop,
+        threads: Threads,
+    },
+}
+
+struct Threads {
+    history: JoinHandle<()>,
+    shortcut: JoinHandle<()>,
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Self::Off(None)
+    }
+}
+
+impl Kde {
+    fn start_clipboard(&self, settings: &Settings, before: Option<Threads>) -> Result<Clipboard, String> {
+        let orders = desktop::start(self.pause.clone(), &settings.excluded_ids(), self.news.clone())
+            .map_err(|error| format!("KDE's clipboard can't be used: {error}"))?;
+        let (history, shortcut) = before.map(|before| (before.history, before.shortcut)).unzip();
+        let (requests, requested) = mpsc::channel();
+        let stop = Stop::default();
+        let threads = Threads {
+            history: bus::start(requested, self.searches.clone(), self.news.clone(), &stop, history),
+            shortcut: shortcut::watch(self.news.clone(), stop.clone(), shortcut),
+        };
+        Ok(Clipboard::On { orders, requests, pointer: pointer::start(self.news.clone()), stop, threads })
+    }
 }
 
 /// Nobody listens to these any more while the program ends.
 impl System for Kde {
+    fn switch(&self, module: Module, on: bool, settings: &Settings) -> Result<(), String> {
+        let Module::Clipboard = module;
+        let mut clipboard = lock(&self.clipboard);
+        *clipboard = match std::mem::take(&mut *clipboard) {
+            Clipboard::Off(before) if on => self.start_clipboard(settings, before)?,
+            Clipboard::On { stop, threads, .. } if !on => {
+                stop.now();
+                Clipboard::Off(Some(threads))
+            }
+            same => same,
+        };
+        self.has_clipboard.store(on, Ordering::Relaxed);
+        let _ = self.tray.send(());
+        Ok(())
+    }
+
     fn order(&self, order: Order) {
-        let _ = self.orders.send(order);
+        if let Clipboard::On { orders, .. } = &*lock(&self.clipboard) {
+            let _ = orders.send(order);
+        }
     }
 
     fn request(&self, request: Request) {
-        let _ = self.requests.send(request);
+        if let Clipboard::On { requests, .. } = &*lock(&self.clipboard) {
+            let _ = requests.send(request);
+        }
     }
 
     fn find_pointer(&self) {
-        let _ = self.pointer.send(());
+        if let Clipboard::On { pointer, .. } = &*lock(&self.clipboard) {
+            let _ = pointer.send(());
+        }
     }
 
     fn pause_changed(&self) {
@@ -82,11 +155,11 @@ impl System for Kde {
     }
 
     fn image(&self, id: &str) -> Option<(String, File)> {
-        bus::image(id)
+        self.has_clipboard.load(Ordering::Relaxed).then(|| bus::image(id))?
     }
 
     fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
-        bus::thumbnail(id)
+        self.has_clipboard.load(Ordering::Relaxed).then(|| bus::thumbnail(id))?
     }
 
     fn folders(&self) -> &Folders {
@@ -95,15 +168,10 @@ impl System for Kde {
 }
 
 fn start(start: Start, folders: Folders) -> Result<Box<dyn System>, String> {
-    let Start { news, pause, excluded, searches, .. } = start;
-    let orders = desktop::start(pause.clone(), &excluded, news.clone())
-        .map_err(|error| format!("KDE's clipboard can't be used: {error}"))?;
-    let (requests, requested) = mpsc::channel();
-    let pointer = pointer::start(news.clone());
-    bus::start(requested, searches, news.clone());
-    shortcut::watch(news.clone());
-    let tray = tray::start(pause, news.clone());
-    Ok(Box::new(Kde { folders, news, orders, requests, pointer, tray }))
+    let Start { news, pause, searches, .. } = start;
+    let has_clipboard = Arc::new(AtomicBool::new(false));
+    let tray = tray::start(pause.clone(), has_clipboard.clone(), news.clone());
+    Ok(Box::new(Kde { folders, news, pause, searches, clipboard: Mutex::default(), has_clipboard, tray }))
 }
 
 fn main() -> ExitCode {

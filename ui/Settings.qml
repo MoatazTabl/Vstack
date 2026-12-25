@@ -12,8 +12,12 @@ Sheet {
     readonly property int labelWidth: 158
     // Nothing on Linux, where the package manager does the updates.
     readonly property var update: Ui.settings.update ?? null
-    readonly property var pages: ["General", "History", "Privacy"].concat(update ? ["Updates"] : [])
-    property int page: 0
+    readonly property bool hasClipboard: chosen.modules?.clipboard ?? true
+    // Those about the clipboard are only there while it is on.
+    readonly property var pages: ["General"].concat(hasClipboard ? ["History", "Privacy"] : [], update ? ["Updates"] : [], ["Modules"])
+    // By name, because the others move when a module is turned on or off.
+    property string shown: "General"
+    readonly property int page: Math.max(0, pages.indexOf(shown))
 
     // The number of copies, days and megabytes. 0 days is forever.
     function limit(place: int, value: int): void {
@@ -49,11 +53,11 @@ Sheet {
         const isTab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
         event.accepted = isTab && (event.modifiers & Qt.ControlModifier);
         if (event.accepted) {
-            page = (page + (event.key === Qt.Key_Tab ? 1 : pages.length - 1)) % pages.length;
+            shown = pages[(page + (event.key === Qt.Key_Tab ? 1 : pages.length - 1)) % pages.length];
             forceActiveFocus(); // what had it may be hidden now
         }
     }
-    onPageChanged: {
+    onShownChanged: {
         Ui.stopRecording();
         apps.picking = false;
     }
@@ -201,7 +205,7 @@ Sheet {
                 y: 3
 
                 onClicked: {
-                    root.page = index;
+                    root.shown = modelData;
                     forceActiveFocus();
                 }
             }
@@ -210,18 +214,21 @@ Sheet {
 
     // General
     Item {
-        visible: root.page === 0
+        visible: root.shown === "General"
         width: 580
         y: 104
 
         Card {
-            height: 280
+            height: general.height + 20
 
             Column {
+                id: general
+
                 width: parent.width
                 y: 10
 
                 ShortcutRow {
+                    visible: root.hasClipboard
                     width: parent.width
                 }
                 Choice {
@@ -251,6 +258,7 @@ Sheet {
                     on: root.chosen.drop ?? true
                     path: "M8 2c2.500 3 4.200 5.300 4.200 7.600a4.200 4.200 0 0 1-8.400 0C3.800 7.300 5.500 5 8 2z"
                     title: "Drop"
+                    visible: root.hasClipboard
 
                     onFlipped: on => root.set("drop", on)
                 }
@@ -259,6 +267,7 @@ Sheet {
                     more: "The keys, and what happens to your copies"
                     path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 7.500v3.500M8 5h.010"
                     title: "How Vstack works"
+                    visible: root.hasClipboard
                     width: parent.width
 
                     Button {
@@ -275,6 +284,7 @@ Sheet {
             }
         }
         ShortcutNote {
+            visible: root.hasClipboard
             y: 280
 
             onForced: root.forceActiveFocus()
@@ -283,7 +293,7 @@ Sheet {
 
     // History
     Item {
-        visible: root.page === 1
+        visible: root.shown === "History"
         width: 580
         y: 104
 
@@ -420,7 +430,7 @@ Sheet {
 
     // Privacy
     Item {
-        visible: root.page === 2
+        visible: root.shown === "Privacy"
         width: 580
         y: 104
 
@@ -464,6 +474,44 @@ Sheet {
         }
     }
 
+    // Modules
+    Item {
+        visible: root.shown === "Modules"
+        width: 580
+        y: 104
+
+        Card {
+            height: 72
+
+            Switch {
+                accent: Theme.text
+                more: "Saves what you copy, and pastes it again"
+                on: root.hasClipboard
+                path: "M5.500 3H3.500v11h9V3h-2M5.500 1.750h5v2.500h-5zM6 8h4M6 11h4"
+                title: "Clipboard"
+                width: parent.width
+                y: 10
+
+                onFlipped: on => Ui.call({
+                    do: "module",
+                    module: "clipboard",
+                    on: on
+                })
+            }
+        }
+        Label {
+            color: Theme.second
+            height: 60
+            size: 12
+            text: root.hasClipboard ? "A module that is off does nothing, and gives its memory back. Your history stays, but passwords and keys that aren't pinned are deleted at once." : "Nothing you copy is saved now, and the shortcut is free for other programs. Your history is still there."
+            verticalAlignment: Text.AlignTop
+            width: 520
+            wrapMode: Text.Wrap
+            x: 30
+            y: 86
+        }
+    }
+
     // Updates
     Item {
         id: updates
@@ -471,7 +519,7 @@ Sheet {
         readonly property string next: root.update?.version ?? ""
         readonly property string now: root.update?.state ?? ""
 
-        visible: root.page === 3
+        visible: root.shown === "Updates"
         width: 580
         y: 104
 

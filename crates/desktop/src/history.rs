@@ -150,6 +150,10 @@ impl History for Here {
         self.0.ask(|service| service.keep_thumbnail(id, picture))
     }
 
+    fn close(&self) -> Result<()> {
+        self.0.ask(Service::close)
+    }
+
     fn damaged_file(&self) -> Result<String> {
         self.0.ask(|service| Ok(service.damaged_file()))
     }

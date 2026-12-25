@@ -55,6 +55,27 @@ fn only_what_holds_a_key_is_deleted() {
 }
 
 #[test]
+fn nothing_secret_is_left_after_it_is_closed() {
+    let folder = folder("closed");
+    let service = Service::start(&folder, |_| {}).unwrap();
+    let key = ["gh", "p_16C7e42F292c6912E7710c838347Ae178B4a"].concat();
+    copy(&service, "key", &key);
+    copy(&service, "kept", &format!("Authorization: Bearer {key}"));
+    copy(&service, "text", "hello");
+    copy(&service, "removed", "was removed just now");
+    service.set_pinned("kept", true).unwrap();
+    service.remove("removed").unwrap();
+    service.close().unwrap();
+    let mut left: Vec<String> = service.recent(0, 9).unwrap().into_iter().map(|item| item.id).collect();
+    left.sort();
+    assert_eq!(left, ["kept", "text"], "what is pinned stays");
+    service.restore("removed").unwrap();
+    assert_eq!(service.recent(0, 9).unwrap().len(), 2, "there is nothing left to restore");
+    stop(service);
+    let _ = fs::remove_dir_all(folder);
+}
+
+#[test]
 fn codes_are_only_hidden_if_the_user_wants_that() {
     let folder = folder("codes");
     let service = Service::start(&folder, |_| {}).unwrap();

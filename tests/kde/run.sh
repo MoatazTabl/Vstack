@@ -244,7 +244,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'and a copy after that is not' '2 1' "$(hidden)"
     busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
     sleep 0.6
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..4}) key 57 wait 600 key 1 wait 300 # the last page
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..5}) key 57 wait 600 key 1 wait 300 # the page before the last one
     expect 'the settings turn that off' '0 0' "$(hidden)"
     printf 'Winter2023!' | wl-copy; sleep 0.6
     expect 'for new copies too' '0 0' "$(hidden)"
@@ -252,7 +252,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'codes to log in are shown' '0 0' "$(hidden)"
     busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
     sleep 0.6
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..5}) key 57 wait 600 key 1 wait 300
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 600 key 1 wait 300
     printf 482914 | wl-copy; sleep 0.6
     expect 'the settings can hide them, without the other setting' '1 0' "$(hidden)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
@@ -430,7 +430,7 @@ if [ "${PART:-}" = days ]; then
     drops() { grep -c 'drop at' ~/vstack.log; }
     before=$(drops)
     pick 7
-    days7="wait 500 key 29+15 wait 200 key 15 key 15 key 15 key 15 key 57 wait 500" # the next page, and over the three pages
+    days7="wait 500 key 29+15 wait 200 key 15 key 15 key 15 key 15 key 15 key 57 wait 500" # the next page, and over the four pages
     press $days7
     expect 'the settings change the limits' 'uuu 5000 7 500' "$(vstack Limits)"
     tabs=$(printf 'key 15 %.0s' {1..14})
@@ -440,8 +440,8 @@ if [ "${PART:-}" = days ]; then
     pick 7
     press $days7
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
-    # The page before, over the three pages and "Change" to the light theme, then over to the drop, and Esc
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 400
+    # The page before, over the four pages and "Change" to the light theme, then over to the drop, and Esc
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 400
     press key 15 key 15 key 15 key 57 wait 400 key 1 wait 500
     printf 'no drop' | wl-copy; sleep 0.6
     expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"
@@ -471,8 +471,8 @@ if [ "${PART:-}" = start ]; then
     printf 'put back' | wl-copy; sleep 0.4 # the first copy may be Plasma's
     printf three | wl-copy; sleep 0.4
 
-    # Tab goes over the three pages to "Change".
-    record="wait 200 key 15 key 15 key 15 key 15 key 57 wait 400"
+    # Tab goes over the four pages to "Change".
+    record="wait 200 key 15 key 15 key 15 key 15 key 15 key 57 wait 400"
     settings
     press $record key 125+48 wait 800 key 1 wait 400 # Meta+B
     expect 'another shortcut can be picked' 'yes yes no' "$(has 0x10000042) $(has 0x1000fefb) $(has 0x10000056)"
@@ -511,7 +511,7 @@ if [ "${PART:-}" = start ]; then
 
     copy="$clean key 25 key 24 key 24 key 23" # p o o i
     settings
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 900 # "Add app" on the last page
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 900 # "Add app" on the page before the last one
     press key 37 key 17 key 19 wait 200 key 28 wait 500 key 1 wait 400 # k w r
     expect 'an app can be excluded' '*"id": "org.kde.kwrite"*' "$(cat ~/.config/vstack/settings.json)"
     press move 640,360 click wait 200 $copy key 42+105 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
@@ -522,7 +522,7 @@ if [ "${PART:-}" = start ]; then
     press key 107 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
     expect 'not after a restart either' 'ooi 0' "$(wl-paste --no-newline) $(count ooi)"
     settings
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 500 key 1 wait 400 # "Remove"
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 500 key 1 wait 400 # "Remove"
     press move 640,360 click wait 200 key 107 key 42+105 key 42+105 key 29+46 wait 600
     expect 'until it is taken off the list' 'oi 1' "$(wl-paste --no-newline) $(count oi)"
 

@@ -205,6 +205,12 @@ impl History {
         self.0.find(query, tab, limit).map_err(to_fdo)
     }
 
+    /// Do at once what would have been done later, before this is stopped while the user goes on: wipe what was
+    /// removed, and delete passwords and codes that aren't pinned.
+    fn close(&self) -> fdo::Result<()> {
+        self.0.close().map_err(to_fdo)
+    }
+
     /// These items were over a limit, or were passwords and keys, and are gone.
     #[zbus(signal)]
     async fn expired(emitter: &SignalEmitter<'_>, ids: Vec<String>) -> zbus::Result<()>;

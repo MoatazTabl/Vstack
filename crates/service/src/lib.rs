@@ -33,6 +33,9 @@ const EXPIRE_PAUSE: Duration = Duration::from_millis(20);
 /// comes at the last moment still works.
 const WIPE_AFTER: Duration = UNDO.saturating_add(Duration::from_secs(1));
 
+/// A time when every password and code is too old. Not the last one there is, because times are added to it.
+const LATER: i64 = i64::MAX / 2;
+
 /// Why something wasn't done. It is logged already.
 #[derive(Debug)]
 pub enum Error {
@@ -127,6 +130,13 @@ impl Service {
     /// Wipe everything that was removed, as if there was no time left to undo that.
     pub fn wipe_now(&self) -> Result<()> {
         self.run(|store| store.wipe(None))
+    }
+
+    /// Before this is stopped while the user goes on: do at once what would have been done later. That is to wipe
+    /// what was removed, and to delete passwords and codes that aren't pinned.
+    pub fn close(&self) -> Result<()> {
+        self.wipe_now()?;
+        self.run(|store| store.expire_secrets(LATER)).map(drop)
     }
 
     /// So that the first search isn't slower than the others.

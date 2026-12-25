@@ -179,6 +179,9 @@ QJsonObject describe(const Program &program) {
 
 QSystemTrayIcon *s_tray;
 QAction *s_pause, *s_keep, *s_resume, *s_update;
+/// What the menu only has while the clipboard is on.
+QAction *s_clear, *s_line;
+bool s_watching;
 
 /// Hands a result to Rust, which copies it.
 using Sink = void (*)(void *to, const char *bytes, qsizetype size);
@@ -197,21 +200,11 @@ bool desktop_is_first(const char *file) {
 }
 
 void desktop_notify(const char *text);
+void desktop_show_pause(bool paused, bool untilResumed);
 
 void desktop_start(const Calls *calls) {
     s_calls = *calls;
-    watchClipboard([] {
-        if (QGuiApplication::clipboard()->ownsClipboard())
-            return;
-        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
-            qInfo("vstack: clipboard changed at %lld", QDateTime::currentMSecsSinceEpoch());
-        QJsonObject copy = describe(frontProgram());
-        const auto extension = copyingExtension();
-        // It may be a password manager, so without an answer nothing is saved.
-        copy.insert(QStringLiteral("secret"), isSecretCopy() || !extension);
-        copy.insert(QStringLiteral("extension"), extension.value_or(QString()));
-        s_calls.copied(json(copy).constData());
-    });
+    prepareSystem();
 
     auto *menu = new QMenu;
     const auto add = [menu](const QString &text, int what) {
@@ -219,13 +212,14 @@ void desktop_start(const Calls *calls) {
                menu->actions().last();
     };
     QObject::connect(menu->addAction(QStringLiteral("Open Vstack")), &QAction::triggered, menu, [] { s_calls.shortcut(); });
-    menu->addSeparator();
+    s_line = menu->addSeparator();
     // The same words as in crates/kde/src/tray.rs.
     s_pause = add(QStringLiteral("Pause for 10 minutes"), 0);
     s_keep = add(QStringLiteral("Pause until I resume"), 1);
     s_resume = add(QStringLiteral("Resume"), 2);
     menu->addSeparator();
     auto *clear = menu->addMenu(QStringLiteral("Clear all"));
+    s_clear = clear->menuAction();
     QObject::connect(clear->addAction(QStringLiteral("Delete everything that isn't pinned")), &QAction::triggered, menu,
                      [] { s_calls.picked(3); });
     add(QStringLiteral("Settings…"), 4);
@@ -251,9 +245,32 @@ void desktop_start(const Calls *calls) {
     s_tray->show();
 }
 
+static void noticeCopy() {
+    if (QGuiApplication::clipboard()->ownsClipboard())
+        return;
+    if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+        qInfo("vstack: clipboard changed at %lld", QDateTime::currentMSecsSinceEpoch());
+    QJsonObject copy = describe(frontProgram());
+    const auto extension = copyingExtension();
+    // It may be a password manager, so without an answer nothing is saved.
+    copy.insert(QStringLiteral("secret"), isSecretCopy() || !extension);
+    copy.insert(QStringLiteral("extension"), extension.value_or(QString()));
+    s_calls.copied(json(copy).constData());
+}
+
+/// Notice copies, and have entries for the clipboard in the menu. `desktop_show_pause` comes after this.
+void desktop_watch(bool watch) {
+    s_watching = watch;
+    watchClipboard(watch ? noticeCopy : std::function<void()>());
+    for (QAction *action : {s_line, s_clear})
+        action->setVisible(watch);
+    desktop_show_pause(false, false);
+}
+
 void desktop_show_pause(bool paused, bool untilResumed) {
-    s_pause->setVisible(!paused);
-    s_keep->setVisible(!untilResumed);
+    paused = paused && s_watching;
+    s_pause->setVisible(s_watching && !paused);
+    s_keep->setVisible(s_watching && !untilResumed);
     s_resume->setVisible(paused);
     s_keep->setText(paused ? QStringLiteral("Keep paused") : QStringLiteral("Pause until I resume"));
     s_tray->setIcon(QIcon(paused ? QStringLiteral(":/tray-paused.svg") : QStringLiteral(":/tray.svg")));
@@ -419,6 +436,8 @@ bool desktop_may_paste() { return mayPaste(); }
 int desktop_shortcut(int keys, bool force) {
     return int(setShortcut(keys, force, [] { s_calls.shortcut(); }));
 }
+
+void desktop_release_shortcut() { releaseShortcut(); }
 
 /// Call this on the thread of the interface after so many milliseconds.
 void desktop_later(int milliseconds, void (*call)()) { QTimer::singleShot(milliseconds, Qt::PreciseTimer, qApp, call); }

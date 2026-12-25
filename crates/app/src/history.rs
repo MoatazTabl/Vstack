@@ -70,6 +70,9 @@ pub trait History {
     /// Where the last damaged file is kept, if there was one.
     fn damaged_file(&self) -> Result<String>;
 
+    /// The module is turned off. Nothing deletes passwords or wipes what was removed after this, so do that now.
+    fn close(&self) -> Result<()>;
+
     /// Its build if it is from another version than we are. One of us is still running from before an update.
     fn other_build(&self) -> Result<Option<String>> {
         Ok(None)
@@ -84,7 +87,7 @@ pub trait History {
     }
 }
 
-/// Runs until nobody sends requests any more.
+/// Runs until nobody sends requests any more, because the module is off.
 pub fn run(
     history: impl History,
     queue: Queue,
@@ -147,7 +150,13 @@ pub fn run(
                 sync.flush();
             }
             Err(RecvTimeoutError::Timeout) => sync.flush(),
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => {
+                sync.flush(); // what is left waits in its file until the module is on again
+                if let Err(error) = sync.history.close() {
+                    eprintln!("vstack: passwords and removed copies may still be in the history: {error}");
+                }
+                return;
+            }
         }
     }
 }

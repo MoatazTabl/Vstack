@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::modules::Modules;
 use crate::{App, state};
 
 /// The colours of all windows.
@@ -38,6 +39,7 @@ pub struct Settings {
     pub updates: Updates,
     /// Copies from these apps are never saved.
     pub excluded: Vec<App>,
+    pub modules: Modules,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             drop: true,
             updates: Updates::Install,
             excluded: Vec::new(),
+            modules: Modules::default(),
         }
     }
 }
@@ -103,6 +106,9 @@ mod tests {
         assert_eq!(Settings::read(file), changed);
         fs::write(file.unwrap(), r#"{"animations": false, "later": 1}"#).unwrap();
         assert_eq!(Settings::read(file), Settings { animations: false, ..Settings::default() });
+        assert!(Settings::read(file).modules.clipboard, "it was always on before there were modules");
+        fs::write(file.unwrap(), r#"{"modules": {"clipboard": false}}"#).unwrap();
+        assert!(!Settings::read(file).modules.clipboard);
         fs::write(file.unwrap(), "{").unwrap();
         assert_eq!(Settings::read(file), Settings::default());
         fs::remove_dir_all(folder).unwrap();

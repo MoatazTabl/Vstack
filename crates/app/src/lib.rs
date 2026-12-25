@@ -2,11 +2,14 @@
 //! Each system brings a `System`.
 
 mod app;
+mod clipboard;
 pub mod copy;
 mod export;
 pub mod focus;
 pub mod history;
+mod icons;
 pub mod large;
+pub mod modules;
 pub mod settings;
 pub mod shortcut;
 mod ui;
@@ -27,6 +30,7 @@ use files::Known;
 use kind::Tab;
 use large::Files;
 use list::{Found, Origin, Secrets};
+use modules::Module;
 use pause::{Left, Pause};
 use queue::Change;
 use settings::{Settings, Updates};
@@ -34,6 +38,9 @@ use settings::{Settings, Updates};
 /// What Vstack needs from the system that it runs on. Nothing here may take long, except for `apps`, `icons`,
 /// `image` and `thumbnail`: answers come later, as `News`.
 pub trait System: Send + Sync {
+    /// Start everything that a module needs, or end all of it: its threads, its connections and what it has loaded.
+    /// Orders, requests and questions for a module that is off do nothing.
+    fn switch(&self, module: Module, on: bool, settings: &Settings) -> Result<(), String>;
     fn order(&self, order: Order);
     /// For the history. Done in this order.
     fn request(&self, request: Request);
@@ -318,14 +325,12 @@ fn system() -> &'static dyn System {
 pub struct Start {
     pub news: Mailbox,
     pub pause: Arc<Mutex<Pause>>,
-    /// The ids of the apps whose copies are never saved.
-    pub excluded: Vec<String>,
     pub updates: Updates,
     /// The number of the latest search.
     pub searches: Arc<AtomicU64>,
 }
 
-/// Runs until the user quits. `start` is called once Qt can be used.
+/// Runs until the user quits. `start` is called once Qt can be used. The modules are started after that.
 pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System>, String>) -> ExitCode {
     trace("program started");
     if !ui::init() {
@@ -338,9 +343,12 @@ pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System
     let pause = Arc::new(Mutex::new(Pause::open(folders.state("paused"))));
     let settings = Settings::read(folders.settings.as_deref());
     let searches = Arc::new(AtomicU64::new(0));
-    let (excluded, updates) = (settings.excluded_ids(), settings.updates);
-    let begin =
-        Start { news: news.clone(), pause: pause.clone(), excluded, updates, searches: searches.clone() };
+    let begin = Start {
+        news: news.clone(),
+        pause: pause.clone(),
+        updates: settings.updates,
+        searches: searches.clone(),
+    };
     match start(begin) {
         Ok(system) => drop(SYSTEM.set(system)),
         Err(error) => {
@@ -348,7 +356,12 @@ pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System
             return ExitCode::FAILURE;
         }
     }
-    if lock(&pause).left() == Some(Left::UntilResumed) {
+    let has_clipboard = settings.modules.clipboard;
+    if has_clipboard && let Err(error) = system().switch(Module::Clipboard, true, &settings) {
+        eprintln!("vstack: {error}");
+        return ExitCode::FAILURE;
+    }
+    if has_clipboard && lock(&pause).left() == Some(Left::UntilResumed) {
         system().notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
     }
     ExitCode::from(ui::run(app::App::new(inbox, news, searches, pause, settings)) as u8)

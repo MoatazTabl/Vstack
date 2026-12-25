@@ -43,6 +43,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Older copies:** scroll down to go back through the whole history. Each day before today has a heading.
 - **QR code:** "Show QR code" in the actions (Tab) lets a phone scan a link or a text of up to about 1,000 letters, or half of that in Arabic. Short ones have the logo in the middle. It is made on your computer, so it needs no network. Passwords and keys don't have it.
 - **Links:** open one in your browser from its actions, or paste it without the tracking codes that Vstack knows, such as `utm_source`. The saved copy stays as it was.
+- **Modules:** the settings have a page to turn the clipboard off. Nothing is saved then, and the shortcut is free for other programs. The history stays, but passwords and keys that aren't pinned are deleted at once. The tray icon opens the settings meanwhile.
 - **Tray icon:** a click opens Vstack. Its menu can pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
 - **Theme:** light, dark, or like KDE. You can pick one in the settings.
@@ -134,7 +135,7 @@ Press Super+V inside that window.
 
 - **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies and all pinned ones in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
-- **App** (`crates/app`): what the popup and the settings do on KDE, Windows and macOS. Each of them only adds what the system does differently.
+- **App** (`crates/app`): what the popup and the settings do on KDE, Windows and macOS. `app.rs` is the shell, and `clipboard.rs` is the clipboard, a module that can be turned off. Each of them only adds what the system does differently.
 - **KDE version** (`crates/kde`): the clipboard, the shortcut and pasting on KDE Plasma. `tests/kde/run.sh` tries it in a hidden KDE session.
 - **Windows and macOS version** (`crates/desktop`): the same for these two, with the history in the same program.
 - **Interface** (`ui`): the popup, made with Qt, the same everywhere. `kde.cpp`, `windows.cpp` and `mac.mm` are what each system needs. `desktop.cpp` is for both Windows and macOS.
@@ -208,6 +209,7 @@ cargo test                      # storage, search and the rules of the popup
 cargo test -p vstack-service    # also random histories; SEED=7 repeats one of them
 cargo bench -p vstack-core      # search over 5,000 items, and the index with up to 100,000
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
+tests/measure.sh path/to/vstack  # processor time and memory while nothing is visible, on macOS and KDE
 tests/desktop/mac.sh Vstack.app pictures                          # on a Mac; fills the clipboard and presses keys
 cargo run -p vstack-desktop --example try -- path/to/vstack.exe   # the same on Windows
 ```

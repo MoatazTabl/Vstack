@@ -19,6 +19,7 @@ pub struct Calls {
 unsafe extern "C" {
     fn desktop_is_first(file: *const c_char) -> bool;
     fn desktop_start(calls: *const Calls);
+    fn desktop_watch(watch: bool);
     fn desktop_show_pause(paused: bool, forever: bool);
     fn desktop_show_update(text: *const c_char);
     fn desktop_quit();
@@ -43,6 +44,7 @@ unsafe extern "C" {
     fn desktop_paste();
     fn desktop_may_paste() -> bool;
     fn desktop_shortcut(keys: c_int, force: bool) -> c_int;
+    fn desktop_release_shortcut();
     fn desktop_later(milliseconds: c_int, call: extern "C" fn());
 }
 
@@ -80,6 +82,12 @@ pub fn is_first(file: &Path) -> bool {
 pub fn start(calls: &Calls) {
     // SAFETY: Qt copies them.
     unsafe { desktop_start(calls) }
+}
+
+/// Notice copies, and have entries for the clipboard in the menu of the tray. Or stop both.
+pub fn watch(watch: bool) {
+    // SAFETY: only a number.
+    unsafe { desktop_watch(watch) }
 }
 
 pub fn show_pause(paused: bool, forever: bool) {
@@ -240,6 +248,12 @@ pub fn shortcut(keys: i32, force: bool) -> Wish {
         1 => Wish::Taken,
         _ => Wish::Failed,
     }
+}
+
+/// Give the keys back to other programs.
+pub fn release_shortcut() {
+    // SAFETY: nothing is passed.
+    unsafe { desktop_release_shortcut() }
 }
 
 /// Call this after so many milliseconds.

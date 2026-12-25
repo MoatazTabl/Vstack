@@ -8,14 +8,16 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use vstack_app::copy::Origin;
 use vstack_app::focus::{self, Step, Target};
+use vstack_app::modules::Module;
 use vstack_app::pause::{Left, Pause};
 use vstack_app::queue::Queue;
+use vstack_app::settings::Settings;
 use vstack_app::{
     App, Folders, Mailbox, News, Order, Picked, Request, Start, System, Wish, history, lock, trace,
 };
@@ -77,7 +79,7 @@ pub fn run() -> ExitCode {
 }
 
 fn start(start: Start, folder: PathBuf) -> Result<Box<dyn System>, String> {
-    let Start { news, pause, excluded, updates, searches } = start;
+    let Start { news, pause, updates, searches } = start;
     fs::create_dir_all(&folder).map_err(|error| format!("{} can't be used: {error}", folder.display()))?;
     if !qt::is_first(&folder.join("running")) {
         return Err("Vstack is running already".into());
@@ -89,26 +91,17 @@ fn start(start: Start, folder: PathBuf) -> Result<Box<dyn System>, String> {
     if let Some(session) = &folders.session {
         let _ = fs::remove_dir_all(session); // what the last one left
     }
-    let (keys, is_taken) = Keys::start(folders.state("shortcut"));
+    let keys = Keys::new(folders.state("shortcut"));
     let programs = Programs::read(folders.state("programs.json"));
     let desktop =
-        Desktop { news: news.clone(), pause, excluded: excluded.into(), programs, keys, count: 0.into() };
+        Desktop { news: news.clone(), pause, excluded: Mutex::default(), programs, keys, count: 0.into() };
     if DESKTOP.set(desktop).is_err() {
         return Err("it was started twice".into());
     }
     qt::start(&qt::Calls { copied, shortcut, picked, pasted, replaced });
     show_pause();
-    if is_taken {
-        qt::notify(
-            "Win+V now opens Vstack instead of the clipboard history of Windows. You can change that in Vstack's settings.",
-        );
-    }
     let wishes = update::start(folder.clone(), updates, news.clone());
-    let saved = Saved::new(folder, news.clone());
-    let (requests, requested) = mpsc::channel();
-    let (queue, here) = (Queue::open(folders.state("pending.json")), Here(saved.clone()));
-    thread::spawn(move || history::run(here, queue, &requested, &searches, &news));
-    Ok(Box::new(Vstack { folders, requests, saved, wishes }))
+    Ok(Box::new(Vstack { folder, folders, news, searches, clipboard: Mutex::default(), wishes }))
 }
 
 fn desktop() -> &'static Desktop {
@@ -201,15 +194,84 @@ extern "C" fn look() {
     }
 }
 
+/// The clipboard module.
+enum Clipboard {
+    /// The thread of the last time may still be saving what was left.
+    Off(Option<JoinHandle<()>>),
+    On {
+        requests: Sender<Request>,
+        saved: Arc<Saved>,
+        thread: JoinHandle<()>,
+    },
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Self::Off(None)
+    }
+}
+
 struct Vstack {
+    folder: PathBuf,
     folders: Folders,
-    requests: Sender<Request>,
-    saved: Arc<Saved>,
+    news: Mailbox,
+    searches: Arc<AtomicU64>,
+    clipboard: Mutex<Clipboard>,
     /// Nothing if there are no updates in this build.
     wishes: Option<Sender<Wish>>,
 }
 
+impl Vstack {
+    /// Nothing while the module is off.
+    fn saved(&self) -> Option<Arc<Saved>> {
+        match &*lock(&self.clipboard) {
+            Clipboard::On { saved, .. } => Some(saved.clone()),
+            Clipboard::Off(_) => None,
+        }
+    }
+
+    fn start_clipboard(&self, before: Option<JoinHandle<()>>, settings: &Settings) -> Clipboard {
+        *lock(&desktop().excluded) = settings.excluded_ids();
+        let saved = Saved::new(self.folder.clone(), self.news.clone());
+        let (requests, requested) = mpsc::channel();
+        let (file, here) = (self.folders.state("pending.json"), Here(saved.clone()));
+        let (searches, news) = (self.searches.clone(), self.news.clone());
+        let thread = thread::spawn(move || {
+            // Two at once would write the same files.
+            if let Some(before) = before {
+                let _ = before.join();
+            }
+            history::run(here, Queue::open(file), &requested, &searches, &news);
+        });
+        if desktop().keys.start() {
+            qt::notify(
+                "Win+V now opens Vstack instead of the clipboard history of Windows. You can change that in Vstack's settings.",
+            );
+        }
+        qt::watch(true);
+        show_pause();
+        Clipboard::On { requests, saved, thread }
+    }
+}
+
 impl System for Vstack {
+    fn switch(&self, module: Module, on: bool, settings: &Settings) -> Result<(), String> {
+        let Module::Clipboard = module;
+        let mut clipboard = lock(&self.clipboard);
+        *clipboard = match std::mem::take(&mut *clipboard) {
+            Clipboard::Off(before) if on => self.start_clipboard(before, settings),
+            // Without its requests the thread ends, and the history is closed.
+            Clipboard::On { thread, .. } if !on => {
+                WAITING.set(None);
+                qt::watch(false);
+                desktop().keys.stop();
+                Clipboard::Off(Some(thread))
+            }
+            same => same,
+        };
+        Ok(())
+    }
+
     fn order(&self, order: Order) {
         match order {
             Order::Offer(item, files, plain, secret) => clipboard::offer(&item, &files, plain, secret, 0),
@@ -230,7 +292,9 @@ impl System for Vstack {
     }
 
     fn request(&self, request: Request) {
-        let _ = self.requests.send(request); // nobody listens while the program ends
+        if let Clipboard::On { requests, .. } = &*lock(&self.clipboard) {
+            let _ = requests.send(request); // nobody listens while the program ends
+        }
     }
 
     fn find_pointer(&self) {
@@ -279,11 +343,11 @@ impl System for Vstack {
     }
 
     fn image(&self, id: &str) -> Option<(String, File)> {
-        self.saved.image(id)
+        self.saved()?.image(id)
     }
 
     fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
-        self.saved.thumbnail(id)
+        self.saved()?.thumbnail(id)
     }
 
     fn folders(&self) -> &Folders {

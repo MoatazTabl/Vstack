@@ -91,11 +91,16 @@ void markSecret(QMimeData *) {
     });
 }
 
+// No icon in the Dock, and no menu bar.
+void prepareSystem() { [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; }
+
 void watchClipboard(std::function<void()> changed) {
-    // No icon in the Dock, and no menu bar.
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    static QTimer *timer;
+    delete std::exchange(timer, nullptr);
+    if (!changed)
+        return;
     // macOS tells nobody about a copy, it only counts them.
-    auto *timer = new QTimer(qApp);
+    timer = new QTimer(qApp);
     timer->setInterval(250);
     QObject::connect(timer, &QTimer::timeout, qApp,
                      [changed = std::move(changed), count = NSPasteboard.generalPasteboard.changeCount]() mutable {
@@ -224,6 +229,12 @@ Shortcut setShortcut(int keys, bool, std::function<void()> pressed) {
     s_hotKey = hotKey;
     s_pressed = std::move(pressed);
     return Shortcut::Set;
+}
+
+void releaseShortcut() {
+    if (s_hotKey)
+        UnregisterEventHotKey(std::exchange(s_hotKey, nullptr));
+    s_pressed = nullptr;
 }
 
 void pauseShortcut(bool pause) { s_isPaused = pause; }
