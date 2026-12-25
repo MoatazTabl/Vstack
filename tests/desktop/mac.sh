@@ -17,7 +17,7 @@ trap 'kill $vstack 2> /dev/null' EXIT
 check() { # name, what it should be, what it is
     if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: '$3', not '$2'"; failed=1; fi
 }
-saved() { sqlite3 "$folder/history.db" "SELECT $1 FROM items $2"; }
+saved() { sqlite3 "$folder/history.db" "SELECT $1 FROM items ${2:-}"; }
 key() { osascript -e "tell application \"System Events\" to key code $1 ${2:-}" 2>&1; }
 
 start

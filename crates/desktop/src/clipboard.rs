@@ -5,7 +5,7 @@ use std::thread;
 
 use vstack_app::copy::{self, Contents, Copied, Offer, Origin};
 use vstack_app::large::Files;
-use vstack_app::{Mailbox, News};
+use vstack_app::{Mailbox, News, trace};
 use vstack_ipc::Item;
 
 use crate::qt;
@@ -45,6 +45,7 @@ pub fn save(number: u64, app: Origin, news: Mailbox) {
         (mime, bytes)
     });
     let taken = Taken { formats: formats.filter(|(_, bytes)| !bytes.is_empty()).collect(), image };
+    trace(&format!("copy {number} taken"));
     thread::spawn(move || match copy::read(&taken) {
         Ok(Some((item, files))) => news.send(News::Copied(Copied { number, item, files, app })),
         Ok(None) => {}

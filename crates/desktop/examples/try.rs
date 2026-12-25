@@ -9,7 +9,7 @@ mod windows {
     use std::process::{Child, Command};
     use std::ptr::{null, null_mut};
     use std::thread::sleep;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::DataExchange::{
@@ -168,6 +168,9 @@ mod windows {
             }
             CloseClipboard();
         }
+        // To compare with the log of Vstack.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        println!("copied at {}", now.as_millis());
         pump(400);
     }
 
@@ -227,9 +230,19 @@ mod windows {
             let log = File::options().create(true).append(true).open(folder.join("log.txt")).unwrap();
             let mut command = Command::new(program);
             command.env("LOCALAPPDATA", folder).env("VSTACK_DEBUG", "1").env("QT_FORCE_STDERR_LOGGING", "1");
+            let start = Instant::now();
             let process = command.stderr(log).spawn().expect("Vstack doesn't start");
-            pump(3000);
-            Self { program: program.into(), folder: folder.into(), process }
+            let vstack = Self { program: program.into(), folder: folder.into(), process };
+            // Not a fixed time: until it has drawn everything once, it can't hear about copies, and how long that
+            // takes depends on the computer.
+            let before = vstack.says("program started at");
+            wait(5000, || vstack.says("program started at") > before);
+            let starts = vstack.says("program started at");
+            let is_ready = wait(60_000, || vstack.says("warm-up ended at") >= starts);
+            assert!(is_ready, "Vstack isn't ready after a minute: {}", vstack.log());
+            println!("Vstack was ready after {} ms", start.elapsed().as_millis());
+            pump(200);
+            vstack
         }
 
         fn log(&self) -> String {
@@ -294,6 +307,32 @@ mod windows {
         let pasted = field.pasted();
         check(
             "the one below is pasted with Down, in Arabic",
+            pasted == "مرحبا بالعالم",
+            &format!(": {pasted:?}"),
+        );
+
+        // Something can be copied while the popup is open, or arrive late.
+        let copy_while_open = |text: &str| {
+            let before = vstack.says(" listed at ");
+            copy_text(&field, text);
+            assert!(wait(5000, || vstack.says(" listed at ") > before), "{text:?} was not saved");
+            pump(100);
+        };
+        field.clear();
+        vstack.open();
+        copy_while_open("while open");
+        press(&[VK_RETURN]);
+        let pasted = field.pasted();
+        check("a new copy is selected if nothing was", pasted == "while open", &format!(": {pasted:?}"));
+
+        field.clear();
+        vstack.open();
+        press(&[VK_DOWN]);
+        copy_while_open("too late");
+        press(&[VK_RETURN]);
+        let pasted = field.pasted();
+        check(
+            "a new copy doesn't take the place of what was selected",
             pasted == "مرحبا بالعالم",
             &format!(": {pasted:?}"),
         );
@@ -410,6 +449,20 @@ mod windows {
         let _ = process.kill();
         let _ = process.wait();
         if failed == 0 {
+            // How long each copy took, to compare with "copied at".
+            let steps = [
+                "program started at",
+                "interface loaded at",
+                "warm-up",
+                "clipboard changed at",
+                " noticed at",
+                " taken at",
+                " listed at",
+                "shortcut heard at",
+            ];
+            log.lines()
+                .filter(|line| steps.iter().any(|step| line.contains(step)))
+                .for_each(|line| println!("{line}"));
             let _ = fs::remove_dir_all(&folder);
         } else {
             println!("{log}");

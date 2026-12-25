@@ -45,6 +45,7 @@ Glass {
     signal pauseClicked
     signal settingsClicked
     signal restartClicked
+    signal selectedByMouse
     signal keepClicked
     signal resumeClicked
     signal undoClicked
@@ -430,8 +431,10 @@ Glass {
                 onPositionChanged: event => {
                     const index = spot(event.y);
                     adding = part(event.x) === "order" ? index : -1;
-                    if (index >= 0 && !panel.previewed)
+                    if (index >= 0 && !panel.previewed) {
                         panel.selected = index;
+                        panel.selectedByMouse();
+                    }
                 }
                 onPressed: event => {
                     pressedIndex = spot(event.y);

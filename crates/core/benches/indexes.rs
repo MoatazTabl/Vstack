@@ -107,6 +107,7 @@ fn sizes_without(path: &Path) -> (f64, f64) {
     let without = size(&copy);
     db.execute_batch("UPDATE items SET folded = ''; VACUUM;").unwrap();
     let both = size(&copy);
+    drop(db); // Windows doesn't delete a file that is open
     fs::remove_file(copy).unwrap();
     (without, both)
 }

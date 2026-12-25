@@ -16,7 +16,7 @@ use vstack_app::copy::Origin;
 use vstack_app::focus::{self, Step, Target};
 use vstack_app::pause::{Left, Pause};
 use vstack_app::queue::Queue;
-use vstack_app::{App, Folders, Mailbox, News, Order, Picked, Request, Start, System, history, lock};
+use vstack_app::{App, Folders, Mailbox, News, Order, Picked, Request, Start, System, history, lock, trace};
 
 use crate::clipboard;
 use crate::history::{Here, Saved};
@@ -131,6 +131,7 @@ extern "C" fn copied(json: *const c_char) {
         id = format!("{id} {extension}");
     }
     let number = desktop.count.fetch_add(1, Ordering::Relaxed) + 1;
+    trace(&format!("copy {number} noticed"));
     clipboard::save(number, Origin { name, id }, desktop.news.clone());
 }
 

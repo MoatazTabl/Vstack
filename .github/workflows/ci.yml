@@ -1,6 +1,13 @@
 name: CI
-# Paused: runs only when started by hand. To resume: on: [push, pull_request, workflow_dispatch]
-on: workflow_dispatch
+# Paused: runs only when started by hand, and then everything. To resume, take the comments away: pushes to main and
+# pull requests then only get the quick jobs on Ubuntu, and everything runs once a week.
+on:
+  # push:
+  #   branches: [main]
+  # pull_request:
+  # schedule:
+  #   - cron: '17 4 * * 1' # Monday
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -8,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +33,7 @@ jobs:
       - run: cargo build --locked --workspace --exclude vstack-kde --exclude vstack-app
   desktop:
     # The versions for Windows and macOS. What they make can be downloaded from the page of the run.
-    if: github.event_name != 'pull_request' # the push did it already, and a Mac costs ten times as many minutes
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' # a Mac costs ten times as many minutes
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +92,8 @@ jobs:
           path: pictures
           if-no-files-found: ignore
   arch:
-    # Rolling release: also run by hand to see whether today's packages still work.
+    # Rolling release: this also shows whether today's packages still work.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
@@ -101,6 +109,7 @@ jobs:
           runuser -u build -- makepkg -si --noconfirm
           pacman -Qi vstack
   arch-kde:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel

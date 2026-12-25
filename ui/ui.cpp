@@ -250,6 +250,12 @@ static QRegion rounded(const QRect &area, int r) {
     return region;
 }
 
+/// Tell when something happened, for tests that ask for it. Rust does the same.
+static void trace(const char *what) {
+    if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+        qInfo("vstack: %s at %lld", what, QDateTime::currentMSecsSinceEpoch());
+}
+
 class Ui : public QObject {
     Q_OBJECT
     Q_PROPERTY(Rows *rows READ rows CONSTANT)
@@ -308,12 +314,15 @@ public:
         connect(m_view, &QQuickWindow::frameSwapped, this, &Ui::coolDown,
                 Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
         m_warming = true;
+        trace("warm-up began");
         m_view->show();
+        trace("warm-up shown");
     }
     Q_INVOKABLE void coolDown() {
         if (!m_warming)
             return;
         m_warming = false;
+        trace("warm-up ended");
         m_view->hide();
         m_view->setFlag(Qt::WindowTransparentForInput, false);
         takeKeys(m_view, true);

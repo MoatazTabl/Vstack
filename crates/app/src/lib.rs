@@ -15,7 +15,8 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use vstack_ipc::Item;
@@ -219,6 +220,15 @@ impl Mailbox {
     }
 }
 
+/// Tell when something happened, for tests that ask for it with `VSTACK_DEBUG`. The interface does the same.
+pub fn trace(what: &str) {
+    static IS_ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("VSTACK_DEBUG").is_some());
+    if *IS_ON {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        eprintln!("vstack: {what} at {}", now.as_millis());
+    }
+}
+
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -242,10 +252,12 @@ pub struct Start {
 
 /// Runs until the user quits. `start` is called once Qt can be used.
 pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System>, String>) -> ExitCode {
+    trace("program started");
     if !ui::init() {
         eprintln!("vstack: the interface can't be loaded");
         return ExitCode::FAILURE;
     }
+    trace("interface loaded");
     let (sender, inbox) = mpsc::channel();
     let news = Mailbox(sender);
     let pause = Arc::new(Mutex::new(Pause::open(folders.state("paused"))));

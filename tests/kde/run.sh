@@ -161,6 +161,19 @@ if [ "${PART:-}" = order ]; then
     press key 29+30 key 28 wait 200 move 640,360 wait 100 $open wait 400 move 676,432 wait 100 click wait 200 move 676,388 wait 100 click wait 200
     press key 28 wait 500 $paste $paste
     check 'a click on an icon adds that copy to the order' "$(printf 'threefresh')"
+    # Something can be copied while the popup is open, or arrive late.
+    press key 29+30 key 28 wait 200 $open wait 400
+    printf 'while open' | wl-copy; sleep 0.6
+    press key 28 wait 500
+    check 'a new copy is selected if nothing was' 'while open'
+    press key 29+30 key 28 wait 200 $open wait 400 key 108 wait 100
+    printf 'too late' | wl-copy; sleep 0.6
+    press key 28 wait 500
+    check "a new copy doesn't take the place of what was selected" fresh
+    press key 29+30 key 28 wait 200 $open wait 400 key 106 wait 400
+    printf 'also late' | wl-copy; sleep 0.6
+    press key 28 wait 500
+    check 'or of what the preview shows' fresh
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi
@@ -489,14 +502,17 @@ if [ "${PART:-}" = start ]; then
     if [ -n "${OLD:-}" ]; then
         service=$XDG_RUNTIME_DIR/dbus-1/services/io.github.MoatazTabl.Vstack.service
         daemon() { busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p'; }
-        cp "$service" ~/new.service
-        sed -i "s|^Exec=.*|Exec=$OLD/vstack-daemon|" "$service"
+        # The installed package has its service elsewhere, and this one goes before that.
+        rm -f ~/new.service
+        [ -e "$service" ] && cp "$service" ~/new.service
+        mkdir -p "$(dirname "$service")"
+        printf '[D-BUS Service]\nName=io.github.MoatazTabl.Vstack\nExec=%s/vstack-daemon\n' "$OLD" > "$service"
         dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig > /dev/null
         kill "$(daemon)"; sleep 0.4
         printf 'to the old one' | wl-copy; sleep 0.8
         expect 'a daemon from another build is noticed' "*but the daemon is 'old'*" "$(cat ~/vstack.log)"
         expect 'and still used' 1 "$(count 'to the old one')"
-        cp ~/new.service "$service"
+        if [ -e ~/new.service ]; then cp ~/new.service "$service"; else rm "$service"; fi
         dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig > /dev/null
         # "Restart" is in the last line of the popup. There is no systemd here, so it can only say that.
         press $open wait 500 move 932,698 wait 100 click wait 900 key 1 wait 300

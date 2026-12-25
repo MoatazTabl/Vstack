@@ -204,6 +204,8 @@ void desktop_start(const Calls *calls) {
     watchClipboard([] {
         if (QGuiApplication::clipboard()->ownsClipboard())
             return;
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack: clipboard changed at %lld", QDateTime::currentMSecsSinceEpoch());
         QJsonObject copy = describe(frontProgram());
         const auto extension = copyingExtension();
         // It may be a password manager, so without an answer nothing is saved.

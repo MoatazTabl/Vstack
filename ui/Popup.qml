@@ -31,6 +31,9 @@ Item {
     property bool outdated: false
     // How many clips can still be brought back.
     property int undoable: 0
+    // Whether the user moved the selection, typed or opened something since the popup opened. Until then the newest
+    // clip is selected, also if it arrives late.
+    property bool touched: false
     property string keptId
     property int keptIndex: 0
     readonly property var current: panel.current
@@ -66,7 +69,7 @@ Item {
         Ui.coolDown();
         if (!open) {
             open = true;
-            placed = chosen = offered = false;
+            placed = chosen = offered = touched = false;
             pointer = origin = null;
             panel.takeKeys();
             tell("open");
@@ -151,6 +154,7 @@ Item {
     }
 
     function select(index: int): void {
+        touched = true;
         panel.selected = Math.max(0, Math.min(index, panel.count - 1));
     }
     // Scroll as little as possible to see the selected clip.
@@ -164,6 +168,7 @@ Item {
     function scroll(rows: int): void {
         if (panel.acting || !current)
             return;
+        touched = true;
         const within = (value, low, high) => Math.max(low, Math.min(value, high));
         const offset = within(panel.offset + rows * Theme.pitch, 0, Math.max(0, Ui.rows.height - Theme.clipsHeight));
         if (preview.open) {
@@ -220,6 +225,7 @@ Item {
         }
         if (!placed || preview.open === show || !current)
             return;
+        touched = true;
         if (show && preview.progress === 0) {
             preview.clipY = Ui.rows.top(panel.selected) - panel.offset;
             const needed = Theme.previewGap + Theme.previewWidth;
@@ -256,6 +262,7 @@ Item {
         showPreview(false);
         if (show && !current)
             return;
+        touched = true;
         panel.action = 0;
         panel.acting = show;
     }
@@ -298,6 +305,7 @@ Item {
     }
     // Add the selected clip to the paste order, or take it out.
     function order(): void {
+        touched = true;
         if (current)
             tell("order", {
                 id: current.id
@@ -425,7 +433,7 @@ Item {
             if (message.rows) {
                 root.info = message;
                 const restart = message.restart || !root.open;
-                const index = restart ? 0 : Ui.rows.indexOf(root.keptId);
+                const index = restart || !root.touched ? 0 : Ui.rows.indexOf(root.keptId);
                 panel.selected = index >= 0 ? index : Math.max(0, Math.min(root.keptIndex, panel.count - 1));
                 if (restart)
                     panel.offset = 0;
@@ -589,12 +597,14 @@ Item {
                 // Holding it would pin and unpin.
                 if (event.isAutoRepeat)
                     return true;
-                if (shift)
+                if (shift) {
                     root.setPause(root.pauseLeft >= 0 ? "resume" : "pause");
-                else if (root.current)
+                } else if (root.current) {
+                    root.touched = true;
                     root.tell("pin", {
                         id: root.current.id
                     });
+                }
                 return true;
             }
             if (control && !shift && Ui.keyPlace() === physicalZ && root.undoable > 0) {
@@ -848,10 +858,14 @@ Item {
             onPreviewClicked: root.showPreview(!preview.open)
             onRestartClicked: root.tell("restart")
             onResumeClicked: root.setPause("resume")
-            onSearched: text => root.tell("search", {
+            onSearched: text => {
+                root.touched = true;
+                root.tell("search", {
                     text: text
-                })
+                });
+            }
             onSelectedChanged: root.reveal()
+            onSelectedByMouse: root.touched = true
             onSettingsClicked: root.openSettings()
             onStartClicked: root.start()
             onTabPicked: tab => root.showTab(tab)

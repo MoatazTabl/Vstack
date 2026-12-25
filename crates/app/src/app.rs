@@ -22,7 +22,7 @@ use vstack_logic::state;
 use crate::copy::{self, Copied};
 use crate::large::{self, Files};
 use crate::settings::{Settings, Theme};
-use crate::{Limits, Mailbox, News, Order, Picked, Request, Showing, export, lock, system};
+use crate::{Limits, Mailbox, News, Order, Picked, Request, Showing, export, lock, system, trace};
 
 pub struct App {
     inbox: mpsc::Receiver<News>,
@@ -292,6 +292,7 @@ impl App {
     fn hear(&mut self, news: News) -> bool {
         match news {
             News::Copied(Copied { number, item, files, app }) => {
+                trace(&format!("copy {number} listed"));
                 large::remember(&item.id, &files);
                 let change = self.list.add(item, files);
                 self.change(Some(change));
@@ -383,6 +384,7 @@ impl App {
                 return false;
             }
             News::Open => {
+                trace("shortcut heard");
                 self.look();
                 self.show(false); // the times have changed
                 self.messages.push(json!({"toggle": true, "calm": self.is_calm(), "light": self.is_light()}));
