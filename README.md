@@ -13,7 +13,7 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | A stable base: checks that pass, more secrets recognised, version 0.1 | Next |
 | 5 | The shell: every feature becomes a module that can be turned off | Works on KDE and macOS. Translations are planned |
-| 6 | Network speed: which apps are downloading, and how fast | Each app on macOS, only the total on KDE and Windows |
+| 6 | Network speed: which apps are downloading, and how fast | Each app on KDE and macOS, only the total on Windows |
 | 7 | File shelf | Planned |
 | 8 | Send and receive with LocalSend | Planned |
 | 9 | Flyouts for media, volume and lock keys | Planned |
@@ -172,7 +172,7 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
-- On Linux, Vstack never uses the network, and the services aren't allowed to. On Windows and macOS only a separate small program does, `vstack-update`, to get new versions from GitHub. GitHub sees your IP address then, but the program knows nothing about your copies. You can turn it off in the settings. Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
+- On Linux, Vstack never uses the network, and the services aren't allowed to. For the network page the popup's service may only ask the kernel how much each connection carried. On Windows and macOS only a separate small program does, `vstack-update`, to get new versions from GitHub. GitHub sees your IP address then, but the program knows nothing about your copies. You can turn it off in the settings. Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
 
 ## Known limits
 

@@ -174,7 +174,7 @@ impl System for Kde {
     }
 
     fn meter(&self) -> Option<Box<dyn Meter>> {
-        Some(Box::new(traffic::Traffic))
+        Some(Box::new(traffic::Traffic::start()))
     }
 }
 

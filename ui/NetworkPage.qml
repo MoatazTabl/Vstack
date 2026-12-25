@@ -9,6 +9,11 @@ Item {
     readonly property var now: Ui.traffic
     // The last minute, in bytes per second.
     property var past: []
+    // Why there are no apps.
+    readonly property string unknown: ({
+            linux: "Linux doesn't tell which app it is. If the system was just updated, restart the computer",
+            windows: "Windows only tells administrators which app it is"
+        })[Qt.platform.os] ?? "This system doesn't tell which app it is"
     readonly property real most: past.reduce((most, one) => Math.max(most, one[0], one[1]), 1000)
 
     onMeasuresChanged: {
@@ -207,7 +212,7 @@ Item {
         Label {
             anchors.centerIn: parent
             color: Theme.second
-            text: root.now.down === undefined ? "Measuring…" : "This system doesn't tell which app it is"
+            text: root.now.down === undefined ? "Measuring…" : root.unknown
             visible: !root.now.apps
         }
     }

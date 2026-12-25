@@ -118,10 +118,15 @@ The smallest new module, so it also proves that the three states work.
 | Windows | From the system | Needs an administrator, so it is optional and a small service of its own |
 | macOS | From the system | `nettop` can tell, but is said to need much processor time. Measure that first |
 
-- Tried on Linux as a normal user: one look at 314 connections took 0.44 ms of processor time, and the speed was right. That was without finding the app of each connection, which is still to be measured.
+- Tried on Linux as a normal user: one look at 314 connections took 0.44 ms of processor time, and the speed was right. The app of a connection is only looked for when that is new, first in the programs that had some before. Looking through all of about 320 processes takes 17 ms.
 - Not done by reading every packet, as the helper of KDE's System Monitor does. That needs more rights, and has used a whole core with many connections.
 - **What it can't tell:** the kernel doesn't count bytes for UDP, which browsers use for much video (QUIC). The rest of the total is shown as "Other", never guessed. The same goes for programs of other users, such as pacman, which runs as root.
 - **To find out:** whether the name and progress of a file that is downloading can be shown too. The kernel doesn't know them. Plasma does for some apps, such as Dolphin, and for browsers with its add-on.
+
+**Done so far**
+- KDE: each app over TCP. Tried in a virtual machine with downloads and an upload of a known speed: within 5%, apart from the first second. On a real desktop with VS Code too. Still to try with Firefox, Chromium and Steam.
+- If the kernel was updated and the computer wasn't restarted, the kernel can't load the part that tells. The page says that, and shows the total.
+- macOS: each app. Windows: only the total.
 
 **Done when** a download over TCP in Firefox, Chromium and Steam is shown with the right speed, within 10%, and everything stops when it is hidden.
 
