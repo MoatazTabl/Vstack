@@ -302,7 +302,7 @@ Item {
         // The actions can still be clicked while they disappear.
         if (!panel.acting || !current)
             return;
-        if (action === "special" || action === "plain" || action === "clean") {
+        if (action === "special" || action === "plain" || action === "clean" || action === "path") {
             choose(action);
         } else if (action === "open") {
             openLink();
@@ -315,6 +315,11 @@ Item {
                 tell("mark", {
                     id: id,
                     secret: action === "hide"
+                });
+            else if (action === "save")
+                tell("save", {
+                    id: id,
+                    time: Qt.formatDateTime(new Date(), "yyyy-MM-dd hh.mm.ss")
                 });
             else
                 tell(action, {
@@ -517,6 +522,7 @@ Item {
         readonly property int physicalE: 26
         readonly property int physicalO: 32
         readonly property int physicalP: 33
+        readonly property int physicalS: 39
         readonly property int physicalComma: 59
         readonly property int physicalZ: 52
 
@@ -659,6 +665,8 @@ Item {
                 root.pick(shift && panel.actions.includes("plain") ? "plain" : panel.actions[panel.action]);
             else if (event.nativeScanCode === physicalP && !event.isAutoRepeat)
                 root.pick("pin");
+            else if (event.nativeScanCode === physicalS && !event.isAutoRepeat && panel.actions.includes("save"))
+                root.pick("save");
             else
                 switch (event.key) {
                 case Qt.Key_Escape:

@@ -237,6 +237,16 @@ if [ "${PART:-}" = images ]; then
     same 'a small one too' image/png ~/image.png
     wl-copy --type image/png < ~/large.png; sleep 0.8
     expect 'the same image is saved once' 2 "$(saved)"
+    # In a terminal, this path is all that a program needs.
+    press $open wait 400 key 15 wait 200 key 28 wait 700
+    lent=$(wl-paste --no-newline)
+    expect 'an image can be pasted as the path of a file' "$XDG_RUNTIME_DIR/vstack/*.png" "$lent"
+    if cmp "$lent" ~/large.png; then echo 'PASS which has the whole image'; else echo 'FAIL the lent image'; failed=1; fi
+    check 'and the path is typed' "$lent"
+    press $open wait 400 key 15 wait 200 key 108 key 28 wait 700 key 15 wait 200 key 31 wait 700 key 1 wait 300
+    pictures=(~/Pictures/Vstack*.png)
+    expect 'images can be saved as files' 2 "${#pictures[@]}"
+    if cmp "${pictures[0]}" ~/large.png; then echo 'PASS byte for byte'; else echo 'FAIL the saved image'; failed=1; fi
     # The list is now: large image between three ...
     kill $kde; wait $kde; vstack-kde 2>> ~/vstack.log &
     kde=$!; sleep 1.5
@@ -264,6 +274,8 @@ if [ "${PART:-}" = images ]; then
     same 'images can be pasted in order' image/png ~/image.png
     press $open wait 400 key 29+42+111 wait 300 key 1 wait 12500
     expect 'their files are deleted with them' 0 "$(saved)"
+    expect 'and so is the one with a path, but not what was saved' '0 2' \
+        "$(find "$XDG_RUNTIME_DIR/vstack" -type f | wc -l) $(find ~/Pictures -type f | wc -l)"
     # Reading the first image above counted as a paste, so the second one was next.
     same 'but what is on the clipboard stays whole' image/png ~/large.png
     [ $failed = 1 ] && tail -n 30 ~/vstack.log

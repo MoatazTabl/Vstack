@@ -81,6 +81,7 @@ Found by trying everyday cases after milestone 3.
 
 **Small actions** (done on KDE)
 - Open a link, show a color next to its code, and remove tracking codes from a web address.
+- Save an image as a file, or paste the path of one, for programs in a terminal.
 - All of it works offline. Only opening a link starts another app.
 
 **Size limit** (done on KDE)

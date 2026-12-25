@@ -5,6 +5,7 @@ mod apps;
 mod bus;
 mod clipboard;
 mod desktop;
+mod export;
 mod face;
 mod files;
 mod graphics;
@@ -117,6 +118,8 @@ enum Paste {
     Edited {
         text: String,
     },
+    /// The path of a file with the image, which is only there for this session.
+    Path,
     /// Something else instead, made from the item.
     Text {
         text: String,
@@ -162,6 +165,11 @@ enum Call {
     },
     /// The popup is gone, so the keys arrive in the app.
     Paste,
+    /// Save an image in the folder for pictures, with the time in its name.
+    Save {
+        id: String,
+        time: String,
+    },
     Pin {
         id: String,
     },
@@ -334,7 +342,10 @@ impl App {
             }
             News::Secrets(secrets) => self.list.set_secrets(secrets),
             News::Origins(origins) => self.list.learn(origins),
-            News::Expired(ids) => self.list.expire(&ids),
+            News::Expired(ids) => {
+                export::take_back(Some(&ids));
+                self.list.expire(&ids);
+            }
             News::Replaces(id, before) => self.list.replace(&id, &before),
             News::Looked(known) => {
                 if known == self.known {
@@ -507,6 +518,7 @@ impl App {
                 }
             }
             Call::Paste => drop(self.orders.send(Order::Paste)),
+            Call::Save { id, time } => save(id, time),
             Call::Pin { id } => {
                 let change = self.list.position(&id).and_then(|index| self.list.toggle_pin(index));
                 self.change(change);
@@ -521,6 +533,7 @@ impl App {
                 let change = self.list.position(&id).and_then(|index| self.list.remove(index));
                 self.change(change);
                 self.keep_ordered(|item| item.id != id);
+                export::take_back(Some(&[id]));
                 self.show(false);
             }
             Call::Clear => self.clear(),
@@ -607,6 +620,7 @@ impl App {
         let change = self.list.clear();
         self.change(Some(change));
         self.keep_ordered(|item| item.pinned);
+        export::take_back(None);
         self.show(false);
     }
 
@@ -841,7 +855,17 @@ impl App {
             }
         }
         let secret = self.list.secret(&item.id).is_some();
-        let order = match changed(&whole, kind, how) {
+        let other = match how {
+            Paste::Path => match lend(&item.id, &files) {
+                Some(path) => Some(path),
+                None => {
+                    bus::notify("The image could not be written to a file.");
+                    return self.messages.push(json!({"close": true}));
+                }
+            },
+            _ => changed(&whole, kind, how),
+        };
+        let order = match other {
             Some(text) => {
                 let only = Item { text, formats: Vec::new(), large: Vec::new(), ..whole };
                 Order::Offer(only, Files::new(), true, secret)
@@ -877,6 +901,30 @@ impl App {
     }
 }
 
+/// Write the image among these to a file for other programs. Returns its path.
+fn lend(id: &str, files: &Files) -> Option<String> {
+    let (mime, image) = files.iter().find(|(mime, _)| large::is_image(mime))?;
+    let path = export::lend(id, image, mime);
+    let path = path.inspect_err(|error| eprintln!("vstack-kde: an image can't be written: {error}")).ok()?;
+    path.into_os_string().into_string().ok()
+}
+
+/// Save an image, and say where it is. In a thread, because the daemon and the disk may take a while.
+fn save(id: String, time: String) {
+    thread::spawn(move || {
+        let Some((mime, image)) = large::image(&id) else {
+            return bus::notify("That image could not be loaded.");
+        };
+        match export::save(&image, &mime, &time) {
+            Ok(path) => bus::notify(format!("The image was saved: {}", path.display())),
+            Err(error) => {
+                eprintln!("vstack-kde: an image can't be saved: {error}");
+                bus::notify("The image could not be saved.");
+            }
+        }
+    });
+}
+
 /// Whether everything of an item is here. Large contents, and what was found in the full history, are
 /// still in the daemon.
 fn is_complete(item: &Item) -> bool {
@@ -900,7 +948,7 @@ fn changed(item: &Item, kind: Kind, how: &Paste) -> Option<String> {
     let text = &item.text;
     match how {
         _ if kind == Kind::Image => None,
-        Paste::Rich | Paste::Plain => None,
+        Paste::Rich | Paste::Plain | Paste::Path => None,
         Paste::Text { text } | Paste::Edited { text } => Some(text.clone()),
         Paste::Clean => Some(links::clean(text)),
         Paste::Lines { lines } => {

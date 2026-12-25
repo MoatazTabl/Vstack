@@ -275,8 +275,8 @@ fn file_of(file: OwnedFd) -> File {
     std::os::fd::OwnedFd::from(file).into()
 }
 
-/// The image of an item, from the daemon.
-pub fn image(id: &str) -> Option<File> {
+/// The image of an item and its type, from the daemon.
+pub fn image(id: &str) -> Option<(String, File)> {
     static BUS: OnceLock<Connection> = OnceLock::new();
     let opened = zbus::block_on(async {
         let bus = match BUS.get() {
@@ -288,8 +288,9 @@ pub fn image(id: &str) -> Option<File> {
         };
         HistoryProxy::builder(bus).destination(APP_ID).path(OBJECT_PATH).build().await?.open_large(id).await
     });
-    let files = opened.inspect_err(|error| eprintln!("vstack-kde: an image can't be shown: {error}")).ok()?;
-    files.into_iter().find(|(mime, _)| large::is_image(mime)).map(|(_, file)| file_of(file))
+    let files =
+        opened.inspect_err(|error| eprintln!("vstack-kde: an image can't be loaded: {error}")).ok()?;
+    files.into_iter().find(|(mime, _)| large::is_image(mime)).map(|(mime, file)| (mime, file_of(file)))
 }
 
 async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mailbox) -> zbus::Result<()> {

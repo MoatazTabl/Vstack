@@ -13,10 +13,11 @@ use rustix::fs::{MemfdFlags, memfd_create};
 use crate::{bus, lock};
 
 /// The MIME type of each, in the same order as in the item.
-pub type Files = Vec<(String, Arc<File>)>;
+pub type Files = Vec<Typed>;
+type Typed = (String, Arc<File>);
 
 /// Images that the daemon may not have yet, by the id of their item.
-static NEW: Mutex<Option<HashMap<String, Arc<File>>>> = Mutex::new(None);
+static NEW: Mutex<Option<HashMap<String, Typed>>> = Mutex::new(None);
 
 /// A file without a name, which is gone once nobody has it open.
 pub fn unnamed() -> io::Result<File> {
@@ -49,8 +50,8 @@ pub fn is_image(mime: &str) -> bool {
 
 /// Remember an image until the daemon has it.
 pub fn remember(id: &str, files: &Files) {
-    if let Some((_, file)) = files.iter().find(|(mime, _)| is_image(mime)) {
-        lock(&NEW).get_or_insert_default().insert(id.into(), file.clone());
+    if let Some(image) = files.iter().find(|(mime, _)| is_image(mime)) {
+        lock(&NEW).get_or_insert_default().insert(id.into(), image.clone());
     }
 }
 
@@ -58,8 +59,17 @@ pub fn forget(id: &str) {
     lock(&NEW).get_or_insert_default().remove(id);
 }
 
-/// The image of an item, for Qt to read and close. Below 0 if there is none. Not from the thread of the
-/// interface, because it may have to wait for the daemon.
+/// The image of an item, and its type. Not from the thread of the interface, because it may have to wait
+/// for the daemon.
+pub fn image(id: &str) -> Option<(String, File)> {
+    let new = lock(&NEW).as_ref().and_then(|new| new.get(id).cloned());
+    match new {
+        Some((mime, file)) => Some((mime, reopen(&file).ok()?)),
+        None => bus::image(id),
+    }
+}
+
+/// The same, for Qt to read and close. Below 0 if there is none.
 ///
 /// # Safety
 /// `id` ends with a zero.
@@ -67,12 +77,7 @@ pub fn forget(id: &str) {
 unsafe extern "C" fn vstack_picture(id: *const std::ffi::c_char) -> std::ffi::c_int {
     // SAFETY: the caller promises that.
     let id = unsafe { std::ffi::CStr::from_ptr(id) }.to_string_lossy();
-    let new = lock(&NEW).as_ref().and_then(|new| new.get(&*id).cloned());
-    let file = match new {
-        Some(file) => reopen(&file).ok(),
-        None => bus::image(&id),
-    };
-    file.map_or(-1, IntoRawFd::into_raw_fd)
+    image(&id).map_or(-1, |(_, file)| file.into_raw_fd())
 }
 
 /// The width and height of an image, if its format is one of the common ones.
