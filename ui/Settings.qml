@@ -46,7 +46,7 @@ Sheet {
     }
 
     panelHeight: 440
-    title: "Vstack settings"
+    title: "Settings"
 
     Component.onDestruction: Ui.stopRecording()
     Keys.onPressed: event => {
@@ -481,20 +481,35 @@ Sheet {
         y: 104
 
         Card {
-            height: 72
+            height: 124
 
             Switch {
                 accent: Theme.text
                 more: "Saves what you copy, and pastes it again"
                 on: root.hasClipboard
                 path: "M5.500 3H3.500v11h9V3h-2M5.500 1.750h5v2.500h-5zM6 8h4M6 11h4"
-                title: "Clipboard"
+                title: "Vstack, the clipboard"
                 width: parent.width
                 y: 10
 
                 onFlipped: on => Ui.call({
                     do: "module",
                     module: "clipboard",
+                    on: on
+                })
+            }
+            Switch {
+                accent: Theme.link
+                more: "Which apps use the network, and how fast"
+                on: root.chosen.modules?.network ?? false
+                path: "M5 13V3M2.500 5.500 5 3l2.500 2.500M11 3v10M8.500 10.500 11 13l2.500-2.500"
+                title: "Network"
+                width: parent.width
+                y: 62
+
+                onFlipped: on => Ui.call({
+                    do: "module",
+                    module: "network",
                     on: on
                 })
             }
@@ -508,7 +523,7 @@ Sheet {
             width: 520
             wrapMode: Text.Wrap
             x: 30
-            y: 86
+            y: 138
         }
     }
 
@@ -546,16 +561,16 @@ Sheet {
                     readonly property var titles: ({
                             looking: "Looking for a new version…",
                             newest: "This is the newest version",
-                            available: `Vstack ${updates.next} is available`,
-                            loading: `Downloading Vstack ${updates.next}…`,
-                            ready: `Vstack ${updates.next} is ready`,
+                            available: `${Ui.appName} ${updates.next} is available`,
+                            loading: `Downloading ${Ui.appName} ${updates.next}…`,
+                            ready: `${Ui.appName} ${updates.next} is ready`,
                             failed: "The update didn't work"
                         })
 
                     accent: updates.now === "failed" ? Theme.file : Theme.code
-                    more: updates.now === "ready" ? "It is installed when Vstack starts again" : `You have ${Ui.settings.version ?? ""}`
+                    more: updates.now === "ready" ? `It is installed when ${Ui.appName} starts again` : `You have ${Ui.settings.version ?? ""}`
                     path: "M8 2.500v8M4.500 7.500 8 11l3.500-3.500M3 13.500h10"
-                    title: titles[updates.now] ?? "Vstack"
+                    title: titles[updates.now] ?? Ui.appName
                     width: parent.width
 
                     Button {
@@ -580,7 +595,7 @@ Sheet {
             color: Theme.second
             height: 60
             size: 12
-            text: updates.now === "failed" ? root.update.reason : "Vstack asks GitHub for new versions. Nothing about your copies is sent."
+            text: updates.now === "failed" ? root.update.reason : `${Ui.appName} asks GitHub for new versions. Nothing about your copies is sent.`
             verticalAlignment: Text.AlignTop
             width: 520
             wrapMode: Text.Wrap

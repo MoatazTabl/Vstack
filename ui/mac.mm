@@ -1,14 +1,23 @@
 // What only macOS can do. The rest of desktop.h is in desktop.cpp.
 #include "desktop.h"
 
+#include <QMenu>
+#include <QSystemTrayIcon>
 #include <QCoreApplication>
 #include <QHash>
+#include <QJsonArray>
 #include <QTimer>
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #import <ServiceManagement/ServiceManagement.h>
+#include <dlfcn.h>
+#include <libproc.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <net/route.h>
+#include <sys/sysctl.h>
 
 const char *const systemName = "macOS";
 
@@ -92,7 +101,45 @@ void markSecret(QMimeData *) {
 }
 
 // No icon in the Dock, and no menu bar.
-void prepareSystem() { [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; }
+void prepareSystem(std::function<void()> opened) {
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    static std::function<void()> s_opened;
+    s_opened = std::move(opened);
+    // AppKit sets its own handler while it starts, so ours has to come after that.
+    [NSNotificationCenter.defaultCenter
+        addObserverForName:NSApplicationDidFinishLaunchingNotification
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification *) {
+                    AEInstallEventHandler(kCoreEventClass, kAEReopenApplication,
+                                          NewAEEventHandlerUPP([](const AppleEvent *, AppleEvent *, SRefCon) -> OSErr {
+                                              s_opened();
+                                              return noErr;
+                                          }), nullptr, false);
+                    // Opened by the user, not at login and not from a terminal.
+                    NSAppleEventDescriptor *event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+                    const bool isOpened = event.eventID == kAEOpenApplication && getppid() == 1;
+                    const OSType how = [event paramDescriptorForKeyword:keyAEPropData].enumCodeValue;
+                    if (isOpened && how != keyAELaunchedAsLogInItem && how != keyAELaunchedAsServiceItem)
+                        s_opened();
+                }];
+}
+
+// Qt would open the menu with every click.
+void attachMenu(QSystemTrayIcon *tray, QMenu *menu, std::function<void()> clicked) {
+    NSMenu *native = menu->toNSMenu();
+    const auto activated = [tray, native, clicked = std::move(clicked)](QSystemTrayIcon::ActivationReason reason) {
+        const bool withControl = NSApp.currentEvent.modifierFlags & NSEventModifierFlagControl;
+        if (reason == QSystemTrayIcon::Trigger && !withControl)
+            return clicked();
+        if (reason != QSystemTrayIcon::Trigger && reason != QSystemTrayIcon::Context)
+            return;
+        const QRect icon = tray->geometry();
+        const CGFloat height = NSScreen.screens.firstObject.frame.size.height; // Cocoa counts from below
+        [native popUpMenuPositioningItem:nil atLocation:NSMakePoint(icon.left(), height - icon.bottom() - 6) inView:nil];
+    };
+    QObject::connect(tray, &QSystemTrayIcon::activated, menu, activated);
+}
 
 void watchClipboard(std::function<void()> changed) {
     static QTimer *timer;
@@ -175,6 +222,197 @@ bool opensAtLogin() { return SMAppService.mainAppService.status == SMAppServiceS
 bool openAtLogin(bool open) {
     SMAppService *app = SMAppService.mainAppService;
     return open ? [app registerAndReturnError:nil] : [app unregisterAndReturnError:nil];
+}
+
+// Network. What `nettop` uses: the program itself needs a whole core to do the same.
+
+using Statistics = void *;
+static struct {
+    Statistics (*create)(CFAllocatorRef, dispatch_queue_t, void (^)(Statistics source, void *));
+    void (*addTcp)(Statistics), (*addUdp)(Statistics), (*destroy)(Statistics);
+    void (*onDescription)(Statistics, void (^)(CFDictionaryRef)), (*onCounts)(Statistics, void (^)(CFDictionaryRef));
+    void (*onRemoved)(Statistics, void (^)(void));
+    void (*describeAll)(Statistics, void (^)(void)), (*countAll)(Statistics, void (^)(void));
+} s_statistics;
+
+/// One connection, or what a process receives without one.
+struct Source {
+    pid_t process = 0;
+    QString name;
+    bool isLocal = false;
+    quint64 down = 0, up = 0;
+};
+struct AppTraffic {
+    QString name, file;
+    quint64 down = 0, up = 0;
+};
+/// All of these only on the queue.
+static dispatch_queue_t s_queue;
+static Statistics s_manager;
+static QHash<Statistics, Source> s_sources;
+/// What connections had that are closed by now.
+static QHash<QString, AppTraffic> s_closed;
+static QHash<pid_t, AppTraffic> s_processes;
+
+static bool loadStatistics() {
+    static const bool isLoaded = [] {
+        void *library = dlopen("/System/Library/PrivateFrameworks/NetworkStatistics.framework/NetworkStatistics", RTLD_LAZY);
+        if (!library)
+            return false;
+        auto &all = s_statistics;
+        bool isComplete = true;
+        const auto find = [&](auto &function, const char *name) {
+            function = reinterpret_cast<std::decay_t<decltype(function)>>(dlsym(library, name));
+            isComplete &= function != nullptr;
+        };
+        find(all.create, "NStatManagerCreate");
+        find(all.destroy, "NStatManagerDestroy");
+        find(all.addTcp, "NStatManagerAddAllTCP");
+        find(all.addUdp, "NStatManagerAddAllUDP");
+        find(all.onDescription, "NStatSourceSetDescriptionBlock");
+        find(all.onCounts, "NStatSourceSetCountsBlock");
+        find(all.onRemoved, "NStatSourceSetRemovedBlock");
+        find(all.describeAll, "NStatManagerQueryAllSourcesDescriptions");
+        find(all.countAll, "NStatManagerQueryAllSources");
+        return isComplete;
+    }();
+    return isLoaded;
+}
+
+/// The app that a process belongs to, also if it is a helper inside of that.
+static AppTraffic &appOf(const Source &source) {
+    const auto known = s_processes.find(source.process);
+    if (known != s_processes.end())
+        return *known;
+    AppTraffic app{source.name, {}};
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(source.process, path, sizeof path) > 0) {
+        app.file = QString::fromUtf8(path);
+        if (const qsizetype end = app.file.indexOf(QLatin1String(".app/")); end > 0) {
+            app.file.truncate(end + 4);
+            app.name = app.file.sliced(app.file.lastIndexOf(u'/') + 1).chopped(4);
+        } else {
+            app.name = app.file.sliced(app.file.lastIndexOf(u'/') + 1);
+        }
+    }
+    return *s_processes.insert(source.process, app);
+}
+
+static void addTo(QHash<QString, AppTraffic> &apps, const Source &source) {
+    if (source.isLocal || !source.process)
+        return;
+    const AppTraffic &app = appOf(source);
+    AppTraffic &sum = apps[app.file.isEmpty() ? app.name : app.file];
+    sum.name = app.name;
+    sum.file = app.file;
+    sum.down += source.down;
+    sum.up += source.up;
+}
+
+void startTraffic() {
+    if (!loadStatistics())
+        return;
+    if (!s_queue)
+        s_queue = dispatch_queue_create("vstack.traffic", DISPATCH_QUEUE_SERIAL);
+    dispatch_sync(s_queue, ^{
+        const auto &all = s_statistics;
+        s_manager = all.create(kCFAllocatorDefault, s_queue, ^(Statistics source, void *) {
+            s_sources.insert(source, {});
+            s_statistics.onDescription(source, ^(CFDictionaryRef about) {
+                NSDictionary *values = (__bridge NSDictionary *)about;
+                Source &known = s_sources[source];
+                known.process = [values[@"processID"] intValue];
+                known.name = QString::fromNSString(values[@"processName"] ?: @"");
+                known.isLocal = [values[@"ifLoopback"] boolValue];
+            });
+            s_statistics.onCounts(source, ^(CFDictionaryRef counts) {
+                NSDictionary *values = (__bridge NSDictionary *)counts;
+                Source &known = s_sources[source];
+                known.down = [values[@"rxBytes"] unsignedLongLongValue];
+                known.up = [values[@"txBytes"] unsignedLongLongValue];
+            });
+            s_statistics.onRemoved(source, ^{ addTo(s_closed, s_sources.take(source)); });
+        });
+        if (s_manager) {
+            all.addTcp(s_manager);
+            all.addUdp(s_manager);
+        }
+    });
+}
+
+/// Every network that is a device. What a VPN carries goes through one of them too.
+static void countDevices(quint64 &down, quint64 &up) {
+    int what[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
+    size_t size = 0;
+    if (sysctl(what, 6, nullptr, &size, nullptr, 0))
+        return;
+    size += 4096; // there may be more by now
+    QByteArray list(qsizetype(size), '\0');
+    if (sysctl(what, 6, list.data(), &size, nullptr, 0))
+        return;
+    for (const char *at = list.constData(), *end = at + size; at < end;) {
+        const auto *header = reinterpret_cast<const if_msghdr *>(at);
+        if (!header->ifm_msglen)
+            return;
+        char name[IF_NAMESIZE];
+        if (header->ifm_type == RTM_IFINFO2 && if_indextoname(header->ifm_index, name) && !strncmp(name, "en", 2)) {
+            const auto &data = reinterpret_cast<const if_msghdr2 *>(at)->ifm_data;
+            down += data.ifi_ibytes;
+            up += data.ifi_obytes;
+        }
+        at += header->ifm_msglen;
+    }
+}
+
+QJsonObject readTraffic() {
+    @autoreleasepool {
+        __block bool isKnown = false;
+        __block QHash<QString, AppTraffic> apps;
+        if (s_queue) {
+            // The answers come on the queue, so wait here, but not forever.
+            const auto wait = [](void (*query)(Statistics, void (^)(void))) {
+                const dispatch_semaphore_t done = dispatch_semaphore_create(0);
+                __block bool isAsked = false;
+                dispatch_sync(s_queue, ^{
+                    isAsked = s_manager != nullptr;
+                    if (isAsked)
+                        query(s_manager, ^{ dispatch_semaphore_signal(done); });
+                });
+                return isAsked && !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2));
+            };
+            const bool isDone = wait(s_statistics.describeAll) && wait(s_statistics.countAll);
+            dispatch_sync(s_queue, ^{
+                isKnown = isDone;
+                apps = s_closed;
+                for (const Source &source : std::as_const(s_sources))
+                    addTo(apps, source);
+            });
+        }
+        quint64 down = 0, up = 0;
+        countDevices(down, up);
+        QJsonObject traffic{{QStringLiteral("down"), qint64(down)}, {QStringLiteral("up"), qint64(up)}};
+        if (!isKnown)
+            return traffic;
+        QJsonArray list;
+        for (auto app = apps.cbegin(); app != apps.cend(); ++app)
+            list << QJsonObject{{QStringLiteral("id"), app.key()},          {QStringLiteral("name"), app->name},
+                                {QStringLiteral("file"), app->file},        {QStringLiteral("down"), qint64(app->down)},
+                                {QStringLiteral("up"), qint64(app->up)}};
+        traffic.insert(QStringLiteral("apps"), list);
+        return traffic;
+    }
+}
+
+void stopTraffic() {
+    if (!s_queue)
+        return;
+    dispatch_sync(s_queue, ^{
+        if (s_manager)
+            s_statistics.destroy(std::exchange(s_manager, nullptr));
+        s_sources.clear();
+        s_closed.clear();
+        s_processes.clear();
+    });
 }
 
 // Keys

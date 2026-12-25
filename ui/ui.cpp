@@ -38,6 +38,9 @@ size_t vstack_thumbnail(const char *id, uint8_t *to, size_t room);
 void vstack_keep_thumbnail(const char *id, const uint8_t *picture, size_t size);
 }
 
+/// The app around the modules. Vstack is the one for the clipboard.
+static const char *const appName = "Toolbelt";
+
 /// The clips of the list. There may be thousands, so the views only get those around the visible ones.
 /// Only what changed is touched, so the rest can move to its new place.
 class Rows : public QAbstractListModel {
@@ -272,6 +275,11 @@ class Ui : public QObject {
     Q_PROPERTY(QVariantMap welcome MEMBER m_shownWelcome NOTIFY welcomeChanged)
     /// The global shortcut. See `Shortcut` in shortcut.rs.
     Q_PROPERTY(QVariantMap shortcut MEMBER m_shortcut NOTIFY shortcutChanged)
+    Q_PROPERTY(QString appName READ name CONSTANT)
+    /// What the network module measured last. See traffic.rs.
+    Q_PROPERTY(QVariantMap traffic MEMBER m_traffic NOTIFY trafficChanged)
+    /// In seconds, 0 if it lasts until the user resumes, below 0 if copies are saved.
+    Q_PROPERTY(int paused MEMBER m_paused NOTIFY pausedChanged)
     /// The apps that can be excluded.
     Q_PROPERTY(QVariantList apps MEMBER m_apps NOTIFY appsChanged)
     /// Whether the next keys become the shortcut.
@@ -295,6 +303,7 @@ public:
 
     Rows *rows() { return &m_rows; }
     bool blurs() const { return m_blurs; }
+    QString name() const { return QString::fromUtf8(appName); }
     QString system() const { return QString::fromUtf8(systemName); }
     QString meta() const { return modifierName(Qt::MetaModifier); }
     /// The key for shortcuts in apps.
@@ -457,6 +466,8 @@ public:
         if (token.typeId() == QMetaType::QString)
             showWindow(m_settings, "Settings", QStringLiteral("Vstack settings"), token.toString());
     }
+    /// Open the window with all modules.
+    Q_INVOKABLE void showHome(const QString &token) { showWindow(m_home, "Home", name(), token); }
     /// Show how Vstack works.
     Q_INVOKABLE void showWelcome(const QVariantMap &welcome) {
         m_shownWelcome = welcome;
@@ -578,6 +589,8 @@ signals:
     void welcomeChanged();
     void shortcutChanged();
     void appsChanged();
+    void trafficChanged();
+    void pausedChanged();
     void recordingChanged();
     void recorded(int key);
     /// The user closed what the first start shows.
@@ -644,8 +657,10 @@ private:
     }
 
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
-    QPointer<QQuickView> m_settings, m_welcome;
+    QPointer<QQuickView> m_settings, m_welcome, m_home;
     QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
+    QVariantMap m_traffic;
+    int m_paused = -1;
     QVariantList m_apps;
     Rows m_rows;
     QList<OtherScreen *> m_others;

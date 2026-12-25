@@ -1,5 +1,5 @@
 //! What Qt and the system do for us. See `ui/desktop.cpp`. Only `notify`, `open`,
-//! `programs`, `show_update` and `quit` work from any thread.
+//! `programs`, `show_update`, `quit` and those about traffic work from any thread.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
@@ -45,6 +45,9 @@ unsafe extern "C" {
     fn desktop_may_paste() -> bool;
     fn desktop_shortcut(keys: c_int, force: bool) -> c_int;
     fn desktop_release_shortcut();
+    fn desktop_start_traffic();
+    fn desktop_read_traffic(to: *mut c_void, sink: Sink);
+    fn desktop_stop_traffic();
     fn desktop_later(milliseconds: c_int, call: extern "C" fn());
 }
 
@@ -254,6 +257,23 @@ pub fn shortcut(keys: i32, force: bool) -> Wish {
 pub fn release_shortcut() {
     // SAFETY: nothing is passed.
     unsafe { desktop_release_shortcut() }
+}
+
+/// Begin to count what each app sends and receives.
+pub fn start_traffic() {
+    // SAFETY: nothing is passed.
+    unsafe { desktop_start_traffic() }
+}
+
+/// As JSON.
+pub fn read_traffic() -> Vec<u8> {
+    // SAFETY: see `programs`.
+    collect(|to, sink| unsafe { desktop_read_traffic(to, sink) })
+}
+
+pub fn stop_traffic() {
+    // SAFETY: nothing is passed.
+    unsafe { desktop_stop_traffic() }
 }
 
 /// Call this after so many milliseconds.

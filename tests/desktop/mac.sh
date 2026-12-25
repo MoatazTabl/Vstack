@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tries Vstack.app like a user would, with a history of its own: tests/desktop/mac.sh out/Vstack.app pictures
+# Tries Toolbelt.app like a user would, with a history of its own: tests/desktop/mac.sh out/Toolbelt.app pictures
 # It fills the clipboard and presses keys, so don't use the Mac meanwhile. Pressing keys needs the permission for
 # Accessibility. Without it, those checks are skipped. Pictures of the screen go to the second folder.
 set -u

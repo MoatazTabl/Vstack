@@ -75,7 +75,7 @@ fn main() {
 
     println!("cargo:rustc-link-search={}", libraries.display());
     let native: &[&str] = match system.as_str() {
-        "windows" => &["user32", "dwmapi", "version"],
+        "windows" => &["user32", "dwmapi", "version", "iphlpapi"],
         "macos" => &[
             "framework=AppKit",
             "framework=ApplicationServices",

@@ -452,7 +452,12 @@ Item {
             }
             if (message.next !== undefined)
                 Ui.showNext(message.next);
+            if (message.traffic)
+                Ui.traffic = message.traffic;
+            if (message.home !== undefined)
+                Ui.showHome(message.home);
             if (message.pause !== undefined) {
+                Ui.paused = message.pause;
                 root.pauseEnd = message.pause > 0 ? Date.now() + message.pause * 1000 : 0;
                 root.pauseLeft = message.pause > 0 ? Math.ceil(message.pause / 60) : message.pause;
             }

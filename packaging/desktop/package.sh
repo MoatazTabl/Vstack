@@ -12,7 +12,7 @@ rm -rf "$out"
 mkdir -p "$out"
 case "$(uname)" in
 Darwin)
-    app=$out/Vstack.app
+    app=$out/Toolbelt.app
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$program" "$app/Contents/MacOS/Vstack"
     cp "$updater" "$app/Contents/MacOS/"
@@ -26,9 +26,9 @@ Darwin)
     ditto -c -k --keepParent "$app" "$out/Vstack-$version-macos.zip"
     # The zip is for updates. This is easier for people.
     mkdir "$out/disk"
-    ditto "$app" "$out/disk/Vstack.app"
+    ditto "$app" "$out/disk/Toolbelt.app"
     ln -s /Applications "$out/disk/Applications"
-    hdiutil create -quiet -volname Vstack -srcfolder "$out/disk" -format UDZO "$out/Vstack-$version.dmg"
+    hdiutil create -quiet -volname Toolbelt -srcfolder "$out/disk" -format UDZO "$out/Vstack-$version.dmg"
     rm -r "$out/disk"
     ;;
 *)

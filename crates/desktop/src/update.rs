@@ -21,10 +21,10 @@ fn current() -> Version {
     env!("CARGO_PKG_VERSION").parse().expect("Cargo checks that")
 }
 
-/// The folder with Vstack.exe or Vstack.app.
+/// The folder with Vstack.exe or Toolbelt.app.
 fn program_folder() -> io::Result<PathBuf> {
     let program = std::env::current_exe()?;
-    // Vstack.app/Contents/MacOS/Vstack
+    // Toolbelt.app/Contents/MacOS/Vstack
     let above = if cfg!(target_os = "macos") { 4 } else { 1 };
     program.ancestors().nth(above).map(Into::into).ok_or_else(|| io::ErrorKind::NotFound.into())
 }

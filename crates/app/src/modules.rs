@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum Module {
     Clipboard,
+    /// Which apps use the network, and how fast.
+    Network,
 }
 
 /// Which ones are on. A new one starts off, so that an update never starts something by itself.
@@ -14,11 +16,12 @@ pub enum Module {
 #[serde(default)]
 pub struct Modules {
     pub clipboard: bool,
+    pub network: bool,
 }
 
 impl Default for Modules {
     fn default() -> Self {
-        Self { clipboard: true } // it was there before the others
+        Self { clipboard: true, network: false } // it was there before the others
     }
 }
 
@@ -26,12 +29,14 @@ impl Modules {
     pub fn has(self, module: Module) -> bool {
         match module {
             Module::Clipboard => self.clipboard,
+            Module::Network => self.network,
         }
     }
 
     pub fn set(&mut self, module: Module, on: bool) {
         match module {
             Module::Clipboard => self.clipboard = on,
+            Module::Network => self.network = on,
         }
     }
 }

@@ -9,6 +9,9 @@ Item {
     property bool previewed: false
     // Whether the mouse is on the icon, which adds it to the paste order.
     property bool adding: false
+    // Only the copy itself, without the buttons after it.
+    property bool plain: false
+    readonly property real textWidth: plain ? width - 45 - 130 : 202
     readonly property color solid: Theme.solid(copy)
     readonly property color ink: chosen ? Theme.inkOn(solid) : Theme.strong
     readonly property bool isColor: copy.kind === "color"
@@ -119,7 +122,7 @@ Item {
         text: !root.copy.styled ? root.copy.title : root.chosen ? root.copy.styled : root.copy.styled.split("<u>").join(`<font color="${Theme.codeInk}"><u>`).split("</u>").join("</u></font>")
         textFormat: root.copy.styled ? Text.StyledText : Text.PlainText
         weight: 500
-        width: 202
+        width: root.textWidth
         x: 45
         y: 4.5
     }
@@ -130,12 +133,13 @@ Item {
         horizontalAlignment: root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft
         size: 11
         text: root.copy.details
-        width: 202
+        width: root.textWidth
         x: 45
         y: 20.5
     }
     Icon {
         color: root.ink
+        visible: !root.plain
         path: "M4.2 2.5h7.6a2.7 2.7 0 0 1 2.7 2.7v5.6a2.7 2.7 0 0 1-2.7 2.7H4.2a2.7 2.7 0 0 1-2.7-2.7V5.2a2.7 2.7 0 0 1 2.7-2.7zM9.5 2.5v11"
         size: 17
         stroke: 1.4
@@ -147,7 +151,7 @@ Item {
         color: root.ink
         height: 11.7
         topRightRadius: 2.5
-        visible: root.previewed
+        visible: root.previewed && !root.plain
         width: 5.3
         x: 267.6
         y: 14.2
@@ -161,6 +165,7 @@ Item {
             color: root.ink
             height: 2.8
             radius: 1.4
+            visible: !root.plain
             width: 2.8
             x: 290.6 + 5 * index
             y: 18.6

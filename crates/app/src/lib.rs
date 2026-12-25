@@ -10,6 +10,7 @@ pub mod history;
 mod icons;
 pub mod large;
 pub mod modules;
+pub mod network;
 pub mod settings;
 pub mod shortcut;
 mod ui;
@@ -23,7 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use vstack_ipc::Item;
-pub use vstack_logic::{files, kind, links, list, pause, queue, state};
+pub use vstack_logic::{files, kind, links, list, pause, queue, state, traffic};
 
 use copy::Copied;
 use files::Known;
@@ -31,6 +32,7 @@ use kind::Tab;
 use large::Files;
 use list::{Found, Origin, Secrets};
 use modules::Module;
+use network::Meter;
 use pause::{Left, Pause};
 use queue::Change;
 use settings::{Settings, Updates};
@@ -38,7 +40,8 @@ use settings::{Settings, Updates};
 /// What Vstack needs from the system that it runs on. Nothing here may take long, except for `apps`, `icons`,
 /// `image` and `thumbnail`: answers come later, as `News`.
 pub trait System: Send + Sync {
-    /// Start everything that a module needs, or end all of it: its threads, its connections and what it has loaded.
+    /// Start everything that the clipboard needs, or end all of it: its threads, its connections and what it has
+    /// loaded. The network needs nothing before `meter`.
     /// Orders, requests and questions for a module that is off do nothing.
     fn switch(&self, module: Module, on: bool, settings: &Settings) -> Result<(), String>;
     fn order(&self, order: Order);
@@ -70,6 +73,8 @@ pub trait System: Send + Sync {
     /// Its small picture, if the history has one.
     fn thumbnail(&self, id: &str) -> Option<Vec<u8>>;
     fn folders(&self) -> &Folders;
+    /// To measure the network with, on any thread. Nothing if that can't be done here.
+    fn meter(&self) -> Option<Box<dyn Meter>>;
     /// Whether Vstack updates itself. On Linux the package manager does that.
     fn has_updates(&self) -> bool {
         false
@@ -192,6 +197,8 @@ pub enum Showing {
     Open(String),
     /// Correct them if they are open.
     Update,
+    /// Open the window with all modules, in the same way.
+    Home(String),
 }
 
 pub enum News {
@@ -241,6 +248,8 @@ pub enum News {
     Apps(Vec<App>),
     /// What is known about new versions.
     Update(Update),
+    /// What was counted for the network module, since its page was shown for this time.
+    Traffic(u64, traffic::Reading),
     /// Where the mouse is on the whole desktop.
     Pointer(f64, f64),
     /// The offer with this number was pasted.
@@ -259,6 +268,8 @@ pub enum Picked {
     Resume,
     Clear,
     Settings,
+    /// The window with all modules.
+    Home,
     /// Install the new version.
     Update,
 }

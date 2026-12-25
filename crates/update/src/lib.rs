@@ -38,7 +38,7 @@ const SYSTEM: &str = if cfg!(windows) {
 const PROGRAM: &str = if cfg!(windows) {
     "Vstack.exe"
 } else if cfg!(target_os = "macos") {
-    "Vstack.app"
+    "Toolbelt.app"
 } else {
     "Vstack"
 };
@@ -76,7 +76,7 @@ impl Waiting {
     pub fn installer(&self) -> PathBuf {
         let folder = self.contents();
         let folder =
-            if cfg!(target_os = "macos") { folder.join("Vstack.app/Contents/MacOS") } else { folder };
+            if cfg!(target_os = "macos") { folder.join("Toolbelt.app/Contents/MacOS") } else { folder };
         folder.join(format!("vstack-update{}", std::env::consts::EXE_SUFFIX))
     }
 

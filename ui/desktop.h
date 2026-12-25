@@ -3,8 +3,12 @@
 #include "ui.h"
 
 #include <QImage>
+#include <QJsonObject>
 #include <QMimeData>
 #include <QStringList>
+
+class QMenu;
+class QSystemTrayIcon;
 
 /// Whether what is on the clipboard was marked as a password, or as something that history programs should skip.
 bool isSecretCopy();
@@ -13,8 +17,10 @@ bool isSecretCopy();
 std::optional<QString> copyingExtension();
 /// The same mark, for what we offer.
 void markSecret(QMimeData *data);
-/// Once, before anything is shown.
-void prepareSystem();
+/// Once, before anything is shown. `opened` is called when the user opens the program, also if it runs already.
+void prepareSystem(std::function<void()> opened);
+/// Call `clicked` after a click on the icon, and open the menu with the other mouse button.
+void attachMenu(QSystemTrayIcon *tray, QMenu *menu, std::function<void()> clicked);
 /// Call this after each new copy, or nothing any more without it.
 void watchClipboard(std::function<void()> changed);
 
@@ -52,6 +58,13 @@ int plainKey(const QKeyEvent &event);
 bool opensAtLogin();
 /// Returns whether that worked.
 bool openAtLogin(bool open);
+
+/// Count what goes over the network, until `stopTraffic`. On any thread, but only once at a time.
+void startTraffic();
+/// All bytes `down` and `up` so far, and the same in `apps` for each app with its `id`, `name` and `file`, if the
+/// system tells that.
+QJsonObject readTraffic();
+void stopTraffic();
 
 /// Whether the user turned animations off.
 bool isCalm();

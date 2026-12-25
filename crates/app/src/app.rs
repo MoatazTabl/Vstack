@@ -14,6 +14,7 @@ use vstack_logic::state;
 use crate::clipboard::{self, Clipboard};
 use crate::icons::Icons;
 use crate::modules::Module;
+use crate::network::Network;
 use crate::settings::{Settings, Theme};
 use crate::{Hides, Limits, Mailbox, News, Order, Picked, Request, Showing, Update, Wish, system};
 
@@ -35,6 +36,7 @@ pub struct App {
     messages: Vec<Value>,
     /// Nothing while the module is off.
     clipboard: Option<Clipboard>,
+    network: Option<Network>,
 }
 
 /// What the interface asks for, apart from what `clipboard::Call` has.
@@ -82,6 +84,12 @@ enum Call {
         module: Module,
         on: bool,
     },
+    /// Open the window with all modules.
+    Home,
+    /// Whether the page of the network module can be seen.
+    Network {
+        visible: bool,
+    },
     /// Look for a new version.
     Look,
     /// Get and install it.
@@ -116,10 +124,14 @@ impl App {
             update: Update::default(),
             messages: Vec::new(),
             clipboard: None,
+            network: None,
         };
         app.messages.push(json!({"light": app.is_light()}));
         if app.settings.modules.clipboard {
             app.clipboard = Some(app.new_clipboard());
+        }
+        if app.settings.modules.network {
+            app.network = Some(Network::new(app.mailbox.clone()));
         }
         app
     }
@@ -157,12 +169,17 @@ impl App {
                 let (calm, light) = (self.is_calm(), self.is_light());
                 match &mut self.clipboard {
                     Some(clipboard) => clipboard.open(calm, light),
-                    None => self.open_settings(String::new()), // from the tray: there is nothing else to open
+                    None => self.refresh_settings(Showing::Home(String::new())), // from the tray: there is no popup
                 }
             }
             News::Limits(showing, known) => self.show_settings(showing, known),
             News::Tray(Picked::Settings, token) => self.open_settings(token),
+            News::Tray(Picked::Home, token) => self.open(Showing::Home(token)),
             News::Tray(Picked::Update, _) => self.update(),
+            News::Traffic(number, reading) => {
+                let shown = self.network.as_mut().and_then(|network| network.hear(number, reading));
+                self.messages.extend(shown.map(|shown| json!({"traffic": shown})));
+            }
             News::Tray(picked, _) => {
                 if let Some(clipboard) = &mut self.clipboard {
                     clipboard.tray(picked);
@@ -235,6 +252,12 @@ impl App {
                 self.messages.push(json!({"excluded": excluded}));
             }
             Call::Module { module, on } => self.switch(module, on),
+            Call::Home => self.open(Showing::Home(String::new())),
+            Call::Network { visible } => {
+                if let Some(network) = &mut self.network {
+                    network.show(visible);
+                }
+            }
             Call::Look => system().update(Wish::Look),
             Call::Update => self.update(),
             Call::Refresh => system().request(Request::Limits(Showing::Update)),
@@ -258,7 +281,11 @@ impl App {
     }
 
     fn try_switch(&mut self, module: Module, on: bool) -> Result<(), String> {
-        let Module::Clipboard = module;
+        if module == Module::Network {
+            // Without it a thread that measures ends.
+            self.network = on.then(|| Network::new(self.mailbox.clone()));
+            return Ok(());
+        }
         if !on && !system().has_tray() {
             // Without its shortcut and an icon, nothing could open the settings again.
             return Err(
@@ -284,10 +311,14 @@ impl App {
     }
 
     fn open_settings(&mut self, token: String) {
+        self.open(Showing::Open(token));
+    }
+
+    fn open(&mut self, showing: Showing) {
         if self.clipboard.is_some() {
             system().ask_shortcut();
         }
-        self.refresh_settings(Showing::Open(token));
+        self.refresh_settings(showing);
     }
 
     /// Once everything that they show is known.
@@ -323,9 +354,10 @@ impl App {
     }
 
     fn show_settings(&mut self, showing: Showing, known: Option<(Limits, (u32, u64), Hides)>) {
-        let token = match showing {
-            Showing::Open(token) => Some(token),
-            Showing::Update => None,
+        let (token, home) = match showing {
+            Showing::Open(token) => (Some(token), None),
+            Showing::Home(token) => (None, Some(token)),
+            Showing::Update => (None, None),
         };
         let count = known.map(|(_, (count, _), _)| match count {
             1 => "1 copy".into(),
@@ -354,6 +386,9 @@ impl App {
             "version": env!("CARGO_PKG_VERSION"),
             "token": token,
         }}));
+        if let Some(home) = home {
+            self.messages.push(json!({"home": home}));
+        }
     }
 
     fn is_calm(&self) -> bool {
@@ -383,6 +418,7 @@ mod tests {
 
     static SWITCHED: Mutex<Vec<bool>> = Mutex::new(Vec::new());
     static ASKED: AtomicUsize = AtomicUsize::new(0);
+    static METERS: AtomicUsize = AtomicUsize::new(0);
     static HAS_TRAY: AtomicBool = AtomicBool::new(true);
 
     /// Counts what it is asked for.
@@ -435,13 +471,18 @@ mod tests {
         fn folders(&self) -> &Folders {
             &self.0
         }
+        fn meter(&self) -> Option<Box<dyn crate::network::Meter>> {
+            METERS.fetch_add(1, Ordering::Relaxed);
+            None
+        }
     }
 
     #[test]
     fn a_module_that_is_off_does_nothing() {
         let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
         let (news, inbox) = mpsc::channel();
-        let settings = Settings { modules: Modules { clipboard: false }, ..Settings::default() };
+        let settings =
+            Settings { modules: Modules { clipboard: false, network: false }, ..Settings::default() };
         let mut app = App::new(
             inbox,
             Mailbox(mpsc::channel().0),
@@ -476,7 +517,7 @@ mod tests {
         news.send(News::Open).unwrap();
         app.news();
         let shown = app.take_messages();
-        assert_eq!(shown[0]["settings"]["token"], "", "a click on the tray opens the settings instead");
+        assert_eq!(shown[1]["home"], "", "a click on the tray opens the window instead");
         assert_eq!((ASKED.load(Ordering::Relaxed), lock(&SWITCHED).len()), (0, 0));
 
         app.call(&json!({"do": "module", "module": "clipboard", "on": true}));
@@ -494,6 +535,24 @@ mod tests {
         news.send(copy()).unwrap();
         app.news();
         assert_eq!(ASKED.load(Ordering::Relaxed), asked);
+
+        // The network is only measured while it can be seen.
+        let see = |visible| json!({"do": "network", "visible": visible});
+        let measured = || {
+            thread::sleep(std::time::Duration::from_millis(100));
+            METERS.load(Ordering::Relaxed)
+        };
+        app.call(&see(true));
+        assert!(app.network.is_none() && measured() == 0, "it is off at first");
+        app.call(&json!({"do": "module", "module": "network", "on": true}));
+        assert_eq!(measured(), 0, "nobody looks yet");
+        app.call(&see(true));
+        app.call(&see(true));
+        assert_eq!(measured(), 1);
+        app.call(&json!({"do": "module", "module": "network", "on": false}));
+        assert!(
+            app.network.is_none() && app.settings.modules == Modules { clipboard: false, network: false }
+        );
 
         // Otherwise nothing could open Vstack any more.
         app.call(&json!({"do": "module", "module": "clipboard", "on": true}));

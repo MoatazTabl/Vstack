@@ -413,7 +413,7 @@ if [ "${PART:-}" = days ]; then
     tray() { busctl --user "$1" -- "org.kde.StatusNotifierItem-$kde-1" "${@:2}"; }
     pick() { tray call /MenuBar com.canonical.dbusmenu Event isvu "$1" clicked s '' 0; sleep 0.6; }
     icon() { tray get-property /StatusNotifierItem org.kde.StatusNotifierItem IconName; }
-    expect 'the menu in the tray has all entries' '*Open Vstack*Pause for 10*Clear all*Delete everything*Settings*' \
+    expect 'the menu in the tray has all entries' '*Open Toolbelt*Pause for 10*Clear all*Delete everything*Settings*' \
         "$(tray call /MenuBar com.canonical.dbusmenu GetLayout iias 0 -1 0)"
     before=$(icon)
     pick 2

@@ -92,7 +92,7 @@ jobs:
         run: target/release/examples/try.exe out/Vstack/Vstack.exe
       - name: Try it on macOS
         if: runner.os == 'macOS'
-        run: tests/desktop/mac.sh out/Vstack.app pictures
+        run: tests/desktop/mac.sh out/Toolbelt.app pictures
       - uses: actions/upload-artifact@v4
         if: always() && runner.os == 'macOS'
         with:

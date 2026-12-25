@@ -1,6 +1,8 @@
 // What only Windows can do. The rest of desktop.h is in desktop.cpp.
 #include "desktop.h"
 
+#include <QMenu>
+#include <QSystemTrayIcon>
 #include <QAbstractNativeEventFilter>
 #include <QClipboard>
 #include <QCoreApplication>
@@ -8,9 +10,12 @@
 #include <QSettings>
 #include <QTimer>
 
+#include <winsock2.h>
 #include <windows.h>
 // After windows.h.
 #include <dwmapi.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 
 const char *const systemName = "Windows";
 
@@ -85,7 +90,16 @@ void markSecret(QMimeData *data) {
                   QByteArray(1, '\0'));
 }
 
-void prepareSystem() {}
+void prepareSystem(std::function<void()>) {}
+
+void attachMenu(QSystemTrayIcon *tray, QMenu *menu, std::function<void()> clicked) {
+    tray->setContextMenu(menu);
+    QObject::connect(tray, &QSystemTrayIcon::activated, tray,
+                     [clicked = std::move(clicked)](QSystemTrayIcon::ActivationReason reason) {
+                         if (reason == QSystemTrayIcon::Trigger)
+                             clicked();
+                     });
+}
 
 void watchClipboard(std::function<void()> changed) {
     static QMetaObject::Connection watching;
@@ -227,6 +241,28 @@ bool openAtLogin(bool open) {
         programs.remove(QStringLiteral("Vstack"));
     programs.sync();
     return programs.status() == QSettings::NoError;
+}
+
+// Network
+
+void startTraffic() {}
+void stopTraffic() {}
+QJsonObject readTraffic() {
+    MIB_IF_TABLE2 *table = nullptr;
+    if (GetIfTable2(&table) != NO_ERROR)
+        return {};
+    quint64 down = 0, up = 0;
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const MIB_IF_ROW2 &row = table->Table[i];
+        // Every filter on a network has a row with the same numbers.
+        if (!row.InterfaceAndOperStatusFlags.HardwareInterface || row.InterfaceAndOperStatusFlags.FilterInterface)
+            continue;
+        down += row.InOctets;
+        up += row.OutOctets;
+    }
+    FreeMibTable(table);
+    // Which app that was only an administrator may know.
+    return {{QStringLiteral("down"), qint64(down)}, {QStringLiteral("up"), qint64(up)}};
 }
 
 // Keys

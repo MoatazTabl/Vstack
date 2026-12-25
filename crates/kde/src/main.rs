@@ -10,6 +10,7 @@ mod pointer;
 mod shortcut;
 mod state;
 mod stop;
+mod traffic;
 mod tray;
 
 use std::fs::File;
@@ -21,6 +22,7 @@ use std::thread::JoinHandle;
 
 use smithay_client_toolkit::reexports::calloop::channel;
 use vstack_app::modules::Module;
+use vstack_app::network::Meter;
 use vstack_app::pause::Pause;
 use vstack_app::settings::Settings;
 use vstack_app::{App, Folders, Mailbox, Order, Request, Start, System, lock};
@@ -81,7 +83,9 @@ impl Kde {
 /// Nobody listens to these any more while the program ends.
 impl System for Kde {
     fn switch(&self, module: Module, on: bool, settings: &Settings) -> Result<(), String> {
-        let Module::Clipboard = module;
+        if module != Module::Clipboard {
+            return Ok(());
+        }
         let mut clipboard = lock(&self.clipboard);
         *clipboard = match std::mem::take(&mut *clipboard) {
             Clipboard::Off(before) if on => self.start_clipboard(settings, before)?,
@@ -164,6 +168,10 @@ impl System for Kde {
 
     fn folders(&self) -> &Folders {
         &self.folders
+    }
+
+    fn meter(&self) -> Option<Box<dyn Meter>> {
+        Some(Box::new(traffic::Traffic))
     }
 }
 

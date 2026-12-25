@@ -135,7 +135,8 @@ struct Calls {
     /// `extension` that it comes from, as JSON.
     void (*copied)(const char *json);
     void (*shortcut)();
-    /// 0 is a short pause, then until the user resumes, resume, clear, settings, install the update.
+    /// 0 is a short pause, then until the user resumes, resume, clear, settings, install the update,
+    /// open the window with all modules.
     void (*picked)(int what);
     /// The offer with this number was pasted, or something else is on the clipboard.
     void (*pasted)(quint64 number);
@@ -180,7 +181,7 @@ QJsonObject describe(const Program &program) {
 QSystemTrayIcon *s_tray;
 QAction *s_pause, *s_keep, *s_resume, *s_update;
 /// What the menu only has while the clipboard is on.
-QAction *s_clear, *s_line;
+QAction *s_open, *s_clear, *s_line;
 bool s_watching;
 
 /// Hands a result to Rust, which copies it.
@@ -204,14 +205,16 @@ void desktop_show_pause(bool paused, bool untilResumed);
 
 void desktop_start(const Calls *calls) {
     s_calls = *calls;
-    prepareSystem();
+    prepareSystem([] { s_calls.picked(6); });
 
     auto *menu = new QMenu;
     const auto add = [menu](const QString &text, int what) {
         return QObject::connect(menu->addAction(text), &QAction::triggered, menu, [what] { s_calls.picked(what); }),
                menu->actions().last();
     };
-    QObject::connect(menu->addAction(QStringLiteral("Open Vstack")), &QAction::triggered, menu, [] { s_calls.shortcut(); });
+    add(QStringLiteral("Open Toolbelt"), 6);
+    s_open = menu->addAction(QStringLiteral("Clipboard history (Vstack)"));
+    QObject::connect(s_open, &QAction::triggered, menu, [] { s_calls.shortcut(); });
     s_line = menu->addSeparator();
     // The same words as in crates/kde/src/tray.rs.
     s_pause = add(QStringLiteral("Pause for 10 minutes"), 0);
@@ -236,11 +239,7 @@ void desktop_start(const Calls *calls) {
     s_update->setVisible(false);
     QObject::connect(menu->addAction(QStringLiteral("Quit")), &QAction::triggered, qApp, &QCoreApplication::quit);
     s_tray = new QSystemTrayIcon(QIcon(QStringLiteral(":/tray.svg")));
-    s_tray->setContextMenu(menu);
-    QObject::connect(s_tray, &QSystemTrayIcon::activated, s_tray, [](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger && !s_tray->contextMenu()->isVisible())
-            s_calls.shortcut();
-    });
+    attachMenu(s_tray, menu, [] { s_calls.picked(6); });
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, s_tray, &QSystemTrayIcon::hide);
     s_tray->show();
 }
@@ -262,7 +261,7 @@ static void noticeCopy() {
 void desktop_watch(bool watch) {
     s_watching = watch;
     watchClipboard(watch ? noticeCopy : std::function<void()>());
-    for (QAction *action : {s_line, s_clear})
+    for (QAction *action : {s_open, s_line, s_clear})
         action->setVisible(watch);
     desktop_show_pause(false, false);
 }
@@ -274,7 +273,7 @@ void desktop_show_pause(bool paused, bool untilResumed) {
     s_resume->setVisible(paused);
     s_keep->setText(paused ? QStringLiteral("Keep paused") : QStringLiteral("Pause until I resume"));
     s_tray->setIcon(QIcon(paused ? QStringLiteral(":/tray-paused.svg") : QStringLiteral(":/tray.svg")));
-    s_tray->setToolTip(paused ? QStringLiteral("Vstack: paused, not saving copies") : QStringLiteral("Vstack"));
+    s_tray->setToolTip(paused ? QStringLiteral("Toolbelt: Vstack is paused, not saving copies") : QStringLiteral("Toolbelt"));
 }
 
 /// Offer in the menu to install an update, or not with an empty text. From any thread.
@@ -294,7 +293,7 @@ bool desktop_has_tray() { return QSystemTrayIcon::isSystemTrayAvailable(); }
 void desktop_notify(const char *text) {
     QMetaObject::invokeMethod(qApp, [text = QString::fromUtf8(text)] {
         if (s_tray)
-            s_tray->showMessage(QStringLiteral("Vstack"), text, QSystemTrayIcon::NoIcon);
+            s_tray->showMessage(QStringLiteral("Toolbelt"), text, QSystemTrayIcon::NoIcon);
     }, Qt::QueuedConnection);
 }
 
@@ -436,6 +435,13 @@ bool desktop_may_paste() { return mayPaste(); }
 int desktop_shortcut(int keys, bool force) {
     return int(setShortcut(keys, force, [] { s_calls.shortcut(); }));
 }
+
+void desktop_start_traffic() { startTraffic(); }
+void desktop_read_traffic(void *to, Sink sink) {
+    const QByteArray text = json(readTraffic());
+    sink(to, text.constData(), text.size());
+}
+void desktop_stop_traffic() { stopTraffic(); }
 
 void desktop_release_shortcut() { releaseShortcut(); }
 

@@ -321,6 +321,7 @@ impl Clipboard {
             | News::Shortcut(_)
             | News::Running(_)
             | News::Apps(_)
+            | News::Traffic(..)
             | News::Update(_) => return false,
             News::Pasted(offer) => {
                 let count = self.sequence.next().map_or(0, |(.., count)| count);
@@ -548,7 +549,7 @@ impl Clipboard {
             Picked::Keep => self.change_pause(Pause::keep),
             Picked::Resume => self.change_pause(Pause::resume),
             Picked::Clear => self.clear(),
-            Picked::Settings | Picked::Update => {} // the shell has these
+            Picked::Settings | Picked::Home | Picked::Update => {} // the shell has these
         }
     }
 

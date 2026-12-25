@@ -15,3 +15,4 @@ pub mod qr;
 pub mod queue;
 pub mod sequence;
 pub mod state;
+pub mod traffic;

@@ -34,6 +34,8 @@ const RESUME: i32 = 4;
 const CLEAR: i32 = 5;
 const REALLY_CLEAR: i32 = 6;
 const SETTINGS: i32 = 7;
+/// The window with all modules.
+const HOME: i32 = 10;
 /// The lines between the others.
 const LINES: [i32; 2] = [8, 9];
 
@@ -210,7 +212,7 @@ impl Item {
 
     /// A click.
     fn activate(&self, _x: i32, _y: i32) {
-        self.news.send(News::Open);
+        self.news.send(News::Tray(Picked::Home, std::mem::take(&mut *lock(&self.token))));
     }
 
     /// Comes before a click.
@@ -230,12 +232,12 @@ fn entries(parent: i32, saving: Saving) -> Vec<i32> {
     match parent {
         0 => {
             let pause: &[i32] = match saving {
-                Saving::Off => return vec![SETTINGS],
+                Saving::Off => return vec![HOME, SETTINGS],
                 Saving::On => &[PAUSE, KEEP],
                 Saving::Paused(Left::Time(_)) => &[RESUME, KEEP],
                 Saving::Paused(Left::UntilResumed) => &[RESUME],
             };
-            [&[OPEN, LINES[0]], pause, &[LINES[1], CLEAR, SETTINGS]].concat()
+            [&[HOME, OPEN, LINES[0]], pause, &[LINES[1], CLEAR, SETTINGS]].concat()
         }
         // Asks once more, because a slip would delete a lot.
         CLEAR => vec![REALLY_CLEAR],
@@ -250,7 +252,8 @@ fn look(id: i32, saving: Saving) -> Values {
         0 => vec![("children-display", "submenu".into())],
         _ => {
             let label = match id {
-                OPEN => "Open Vstack",
+                HOME => "Open Toolbelt",
+                OPEN => "Clipboard history",
                 PAUSE => "Pause for 10 minutes",
                 KEEP if matches!(saving, Saving::Paused(_)) => "Keep paused",
                 KEEP => "Pause until I resume",
@@ -284,6 +287,7 @@ impl Menu {
             RESUME => Picked::Resume,
             REALLY_CLEAR => Picked::Clear,
             SETTINGS => Picked::Settings,
+            HOME => Picked::Home,
             _ => return,
         };
         let token = std::mem::take(&mut *lock(&self.token));
@@ -373,19 +377,19 @@ mod tests {
         };
         assert_eq!(
             labels(0, Saving::On),
-            "Open Vstack, Pause for 10 minutes, Pause until I resume, Clear all, Settings…"
+            "Open Toolbelt, Clipboard history, Pause for 10 minutes, Pause until I resume, Clear all, Settings…"
         );
         assert_eq!(
             labels(0, Saving::Paused(Left::Time(Duration::from_secs(5)))),
-            "Open Vstack, Resume, Keep paused, Clear all, Settings…"
+            "Open Toolbelt, Clipboard history, Resume, Keep paused, Clear all, Settings…"
         );
         assert_eq!(
             labels(0, Saving::Paused(Left::UntilResumed)),
-            "Open Vstack, Resume, Clear all, Settings…"
+            "Open Toolbelt, Clipboard history, Resume, Clear all, Settings…"
         );
-        assert_eq!(labels(0, Saving::Off), "Settings…");
+        assert_eq!(labels(0, Saving::Off), "Open Toolbelt, Settings…");
         assert_eq!(labels(CLEAR, Saving::On), "Delete everything that isn't pinned");
-        assert_eq!(layout(0, -1, Saving::On).2.len(), 7);
+        assert_eq!(layout(0, -1, Saving::On).2.len(), 8);
         assert!(layout(0, 0, Saving::On).2.is_empty());
     }
 }

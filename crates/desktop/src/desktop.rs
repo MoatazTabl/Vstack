@@ -15,6 +15,7 @@ use serde::Deserialize;
 use vstack_app::copy::Origin;
 use vstack_app::focus::{self, Step, Target};
 use vstack_app::modules::Module;
+use vstack_app::network::Meter;
 use vstack_app::pause::{Left, Pause};
 use vstack_app::queue::Queue;
 use vstack_app::settings::Settings;
@@ -27,6 +28,7 @@ use crate::history::{Here, Saved};
 use crate::programs::{self, Program, Programs};
 use crate::qt::{self, Window};
 use crate::shortcut::Keys;
+use crate::traffic::Traffic;
 use crate::update;
 
 /// The popup is gone by then, for the system too.
@@ -140,8 +142,15 @@ extern "C" fn shortcut() {
 }
 
 extern "C" fn picked(what: c_int) {
-    let picked =
-        [Picked::Pause, Picked::Keep, Picked::Resume, Picked::Clear, Picked::Settings, Picked::Update];
+    let picked = [
+        Picked::Pause,
+        Picked::Keep,
+        Picked::Resume,
+        Picked::Clear,
+        Picked::Settings,
+        Picked::Update,
+        Picked::Home,
+    ];
     if let Some(picked) = usize::try_from(what).ok().and_then(|what| picked.get(what)) {
         desktop().news.send(News::Tray(*picked, String::new()));
     }
@@ -256,7 +265,9 @@ impl Vstack {
 
 impl System for Vstack {
     fn switch(&self, module: Module, on: bool, settings: &Settings) -> Result<(), String> {
-        let Module::Clipboard = module;
+        if module != Module::Clipboard {
+            return Ok(());
+        }
         let mut clipboard = lock(&self.clipboard);
         *clipboard = match std::mem::take(&mut *clipboard) {
             Clipboard::Off(before) if on => self.start_clipboard(before, settings),
@@ -352,6 +363,10 @@ impl System for Vstack {
 
     fn folders(&self) -> &Folders {
         &self.folders
+    }
+
+    fn meter(&self) -> Option<Box<dyn Meter>> {
+        Some(Box::new(Traffic::start()))
     }
 
     fn has_updates(&self) -> bool {
