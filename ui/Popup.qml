@@ -27,6 +27,8 @@ Item {
     // When the pause ends, or 0. `pauseLeft` is what the footer shows.
     property real pauseEnd: 0
     property int pauseLeft: -1
+    // Whether an update has to be finished.
+    property bool outdated: false
     // How many clips can still be brought back.
     property int undoable: 0
     property string keptId
@@ -248,13 +250,26 @@ Item {
         }, more));
         finish();
     }
-    // The link that is about to be opened.
-    property string opening
-    function openLink(): void {
-        if (chosen || opening || current?.kind !== "link")
+    // What to do once KDE lets another window come to the front.
+    property var opening: null
+    function openWindow(open: var): void {
+        if (chosen || opening)
             return;
-        opening = current.id;
+        opening = open;
         Ui.askForToken();
+    }
+    function openLink(): void {
+        const link = current;
+        if (link?.kind === "link")
+            openWindow(token => tell("link", {
+                    id: link.id,
+                    token: token
+                }));
+    }
+    function openSettings(): void {
+        openWindow(token => tell("settings", {
+                token: token
+            }));
     }
     // Add the selected clip to the paste order, or take it out.
     function order(): void {
@@ -331,15 +346,21 @@ Item {
             root.close(true);
         }
         function onToken(token: string): void {
-            const id = root.opening;
-            root.opening = "";
-            if (!id || !root.open)
+            const opening = root.opening;
+            root.opening = null;
+            if (!opening || !root.open)
                 return;
-            root.tell("link", {
-                id: id,
-                token: token
+            opening(token);
+            root.close(true); // the other window takes the keyboard
+        }
+        function onRecorded(key: int): void {
+            root.tell("shortcut", {
+                key: key,
+                force: false
             });
-            root.close(true); // the browser takes the keyboard
+        }
+        function onWelcomed(): void {
+            root.tell("welcomed");
         }
         function onNextClicked(): void {
             if (!root.open)
@@ -399,6 +420,18 @@ Item {
                 Theme.calm = message.calm;
             if (message.settings)
                 Ui.showSettings(message.settings);
+            if (message.excluded)
+                Ui.settings = Object.assign({}, Ui.settings, {
+                    excluded: message.excluded
+                });
+            if (message.apps)
+                Ui.apps = message.apps;
+            if (message.shortcut)
+                Ui.shortcut = message.shortcut;
+            if (message.welcome)
+                Ui.showWelcome(message.welcome);
+            if (message.outdated !== undefined)
+                root.outdated = message.outdated;
             if (message.toggle)
                 root.toggle();
             if (message.copied) {
@@ -484,6 +517,7 @@ Item {
         readonly property int physicalE: 26
         readonly property int physicalO: 32
         readonly property int physicalP: 33
+        readonly property int physicalComma: 59
         readonly property int physicalZ: 52
 
         function isPin(event: var): bool {
@@ -535,6 +569,11 @@ Item {
             if (control && !shift && event.nativeScanCode === physicalO) {
                 if (!event.isAutoRepeat)
                     root.openLink();
+                return true;
+            }
+            if (control && !shift && event.nativeScanCode === physicalComma) {
+                if (!event.isAutoRepeat)
+                    root.openSettings();
                 return true;
             }
             // Holding Enter would paste more than was meant.
@@ -730,6 +769,7 @@ Item {
             info: root.info
             keyTarget: keys
             live: root.placed
+            outdated: root.outdated
             pause: root.pauseLeft
             previewed: preview.open
             undoable: root.undoable
@@ -761,11 +801,13 @@ Item {
             onPasteClicked: root.choose(Ui.shiftDown() ? "plain" : "rich")
             onPauseClicked: root.setPause("pause")
             onPreviewClicked: root.showPreview(!preview.open)
+            onRestartClicked: root.tell("restart")
             onResumeClicked: root.setPause("resume")
             onSearched: text => root.tell("search", {
                     text: text
                 })
             onSelectedChanged: root.reveal()
+            onSettingsClicked: root.openSettings()
             onStartClicked: root.start()
             onTabPicked: tab => root.showTab(tab)
             onUndoClicked: root.tell("undo")

@@ -1,9 +1,8 @@
 import QtQuick
 import Vstack
 
-// The window with the settings: a panel like the popup, with room around it for its shadow. Every choice
-// counts at once.
-Item {
+// The window with the settings. Every choice counts at once.
+Sheet {
     id: root
 
     readonly property var limits: Ui.settings.limits ?? null
@@ -11,9 +10,8 @@ Item {
     // What the limits were before they were lowered. Nothing is deleted in the first minute.
     property var before: null
     readonly property int labelWidth: 158
-    // Where the panel is in the window
-    readonly property rect area: Qt.rect(panel.x, panel.y, panel.width, panel.height)
-    readonly property int radius: Theme.radius
+    readonly property var pages: ["General", "History", "Privacy"]
+    property int page: 0
 
     // The number of copies, days and megabytes. 0 days is forever.
     function limit(place: int, value: int): void {
@@ -41,11 +39,22 @@ Item {
         }, chosen));
     }
 
-    height: panel.height + 126
-    width: panel.width + 120
+    panelHeight: 388
+    title: "Vstack settings"
 
-    Keys.onEscapePressed: Ui.closeSettings()
-    Component.onCompleted: forceActiveFocus()
+    Component.onDestruction: Ui.stopRecording()
+    Keys.onPressed: event => {
+        const isTab = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab;
+        event.accepted = isTab && (event.modifiers & Qt.ControlModifier);
+        if (event.accepted) {
+            page = (page + (event.key === Qt.Key_Tab ? 1 : pages.length - 1)) % pages.length;
+            forceActiveFocus(); // what had it may be hidden now
+        }
+    }
+    onPageChanged: {
+        Ui.stopRecording();
+        apps.picking = false;
+    }
 
     Timer {
         id: minute
@@ -60,55 +69,6 @@ Item {
         }
     }
 
-    // A group of rows.
-    component Card: Rectangle {
-        color: Theme.white(0.06)
-        radius: 18
-        width: panel.width - 32
-        x: 16
-    }
-    // What a row is about, with an icon like those of the clips.
-    component About: Item {
-        id: about
-
-        property string path
-        property color accent
-        property string title
-        property string more
-
-        height: 52
-
-        Rectangle {
-            color: about.accent
-            height: 32
-            radius: 10
-            width: 32
-            x: 14
-            y: 10
-
-            Icon {
-                anchors.centerIn: parent
-                color: Theme.dark
-                path: about.path
-                stroke: 1.6
-            }
-        }
-        Label {
-            height: 17
-            text: about.title
-            weight: 600
-            x: 58
-            y: 9
-        }
-        Label {
-            color: Theme.second
-            height: 15
-            size: 11
-            text: about.more
-            x: 58
-            y: 27
-        }
-    }
     // One of several values. The highlight slides to it, like that of the tabs.
     component Choice: About {
         id: choice
@@ -181,114 +141,132 @@ Item {
             }
         }
     }
-    // On or off.
-    component Switch: About {
-        id: toggle
+    // The pages. The highlight slides like that of the tabs in the popup.
+    Rectangle {
+        id: bar
 
-        property string name
-        property bool on: root.chosen[name] ?? true
+        readonly property real part: (width - 6) / root.pages.length
 
-        function flip(): void {
-            root.set(name, !on);
-        }
-
-        Accessible.checkable: true
-        Accessible.checked: on
-        Accessible.description: more
-        Accessible.name: title
-        Accessible.onPressAction: flip()
-        Accessible.onToggleAction: flip()
-        Accessible.role: Accessible.CheckBox
-        activeFocusOnTab: true
-        width: parent.width
-
-        Keys.onReturnPressed: flip()
-        Keys.onSpacePressed: flip()
+        color: Theme.fade("#000000", 0.28)
+        height: 34
+        radius: 17
+        width: 548
+        x: 16
+        y: 58
 
         Rectangle {
-            border.color: Theme.link
-            border.width: toggle.activeFocus ? 2 : 0
-            color: toggle.on ? Theme.code : Theme.quiet
-            height: 26
-            radius: 13
-            width: 44
-            x: toggle.width - width - 14
-            y: 13
+            color: "#ffffff"
+            height: 28
+            radius: 14
+            width: bar.part
+            x: 3 + root.page * bar.part
+            y: 3
 
-            Behavior on color {
-                ColorAnimation {
-                    duration: Theme.time(160)
+            Behavior on x {
+                NumberAnimation {
+                    duration: Theme.time(240)
+                    easing.bezierCurve: Theme.highlightCurve
                 }
             }
+        }
+        Repeater {
+            model: root.pages
 
-            Rectangle {
-                color: toggle.on ? Theme.dark : Theme.main
-                height: 18
-                radius: 9
-                width: 18
-                x: toggle.on ? 22 : 4
-                y: 4
+            Button {
+                required property int index
+                required property string modelData
+                readonly property bool isChosen: index === root.page
 
-                Behavior on x {
-                    NumberAnimation {
-                        duration: Theme.time(240)
-                        easing.bezierCurve: Theme.highlightCurve
+                Accessible.checked: isChosen
+                Accessible.role: Accessible.PageTab
+                back: "transparent"
+                backHover: isChosen ? "transparent" : Theme.hover
+                ink: isChosen ? Theme.dark : Theme.second
+                text: modelData
+                weight: isChosen ? 600 : 500
+                width: bar.part
+                x: 3 + index * bar.part
+                y: 3
+
+                onClicked: {
+                    root.page = index;
+                    forceActiveFocus();
+                }
+            }
+        }
+    }
+
+    // General
+    Item {
+        visible: root.page === 0
+        width: 580
+        y: 104
+
+        Card {
+            height: 228
+
+            Column {
+                width: parent.width
+                y: 10
+
+                ShortcutRow {
+                    width: parent.width
+                }
+                Switch {
+                    accent: Theme.file
+                    more: "In the popup and the preview"
+                    on: root.chosen.animations ?? true
+                    path: "M8 2l1.600 4.400L14 8l-4.400 1.600L8 14l-1.600-4.400L2 8l4.400-1.600z"
+                    title: "Animations"
+
+                    onFlipped: on => root.set("animations", on)
+                }
+                Switch {
+                    accent: Theme.text
+                    more: "Falls beside the pointer when a copy is saved"
+                    on: root.chosen.drop ?? true
+                    path: "M8 2c2.500 3 4.200 5.300 4.200 7.600a4.200 4.200 0 0 1-8.400 0C3.800 7.300 5.500 5 8 2z"
+                    title: "Drop"
+
+                    onFlipped: on => root.set("drop", on)
+                }
+                About {
+                    accent: Theme.image
+                    more: "The keys, and what happens to your copies"
+                    path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 7.500v3.500M8 5h.010"
+                    title: "How Vstack works"
+                    width: parent.width
+
+                    Button {
+                        text: "Show"
+                        width: 74
+                        x: parent.width - width - 14
+                        y: 12
+
+                        onClicked: Ui.call({
+                            do: "welcome"
+                        })
                     }
                 }
             }
         }
-        MouseArea {
-            anchors.fill: parent
+        ShortcutNote {
+            y: 228
 
-            onClicked: toggle.flip()
+            onForced: root.forceActiveFocus()
         }
     }
 
-    Glass {
-        id: panel
-
-        height: look.y + look.height + 46
+    // History
+    Item {
+        visible: root.page === 1
         width: 580
-        x: 60
-        y: 34
-
-        // There is no frame, so the panel itself moves the window.
-        MouseArea {
-            anchors.fill: parent
-
-            onPressed: Ui.moveSettings()
-        }
-        Label {
-            height: 22
-            size: 17
-            text: "Vstack settings"
-            weight: 600
-            x: 30
-            y: 18
-        }
-        Pill {
-            Accessible.name: "Close"
-            back: Theme.white(0.08)
-            height: 32
-            width: 32
-            x: panel.width - 62
-            y: 13
-
-            onClicked: Ui.closeSettings()
-
-            Icon {
-                anchors.centerIn: parent
-                path: "M3 3l10 10M13 3 3 13"
-                size: 12
-                stroke: 2
-            }
-        }
+        y: 104
 
         Card {
             id: history
 
             height: limited.y + limited.height + 10
-            y: 58
 
             Label {
                 height: 20
@@ -369,11 +347,9 @@ Item {
 
         // What a lower limit does, only once there is one.
         Item {
-            id: note
-
             height: 44
             width: parent.width
-            y: history.y + history.height
+            y: history.height
 
             Label {
                 anchors.fill: parent
@@ -400,83 +376,48 @@ Item {
                 visible: !!root.before
                 weight: 500
             }
-            Pill {
-                activeFocusOnTab: true
-                back: "#ffffff"
-                backHover: Theme.fade(Theme.dark, 0.1)
-                border.color: Theme.link
-                border.width: activeFocus ? 2 : 0
-                height: 28
-                ink: Theme.dark
+            Button {
+                strong: true
                 text: "Undo"
                 visible: !!root.before
-                weight: 600
                 width: 68
                 x: parent.width - width - 30
                 y: 8
 
-                Keys.onReturnPressed: clicked()
-                Keys.onSpacePressed: clicked()
                 onClicked: {
                     const before = root.before;
                     root.before = null;
                     root.setLimits(before);
+                    root.forceActiveFocus(); // the button is gone
                 }
             }
         }
+    }
+
+    // Privacy
+    Item {
+        visible: root.page === 2
+        width: 580
+        y: 104
 
         Card {
-            id: look
+            height: 72
+            visible: !apps.picking
 
-            height: 176
-            y: note.y + note.height
-
-            Column {
+            Secrets {
                 width: parent.width
                 y: 10
-
-                Switch {
-                    accent: Theme.code
-                    more: "What is certainly one is deleted after a minute"
-                    name: "secrets"
-                    on: Ui.settings.secrets ?? true
-                    path: "M7.500 5.500a2.750 2.750 0 1 1-5.500 0a2.750 2.750 0 0 1 5.500 0zM6.700 7.450 13.500 14.250M10.500 11.250 12.500 9.250"
-                    title: "Hide passwords and keys"
-
-                    function flip(): void {
-                        const hide = !on;
-                        Ui.settings = Object.assign({}, Ui.settings, {
-                            secrets: hide
-                        });
-                        Ui.call({
-                            do: "secrets",
-                            hide: hide
-                        });
-                    }
-                }
-                Switch {
-                    accent: Theme.file
-                    more: "In the popup and the preview"
-                    name: "animations"
-                    path: "M8 2l1.600 4.400L14 8l-4.400 1.600L8 14l-1.600-4.400L2 8l4.400-1.600z"
-                    title: "Animations"
-                }
-                Switch {
-                    accent: Theme.text
-                    more: "Falls beside the pointer when a copy is saved"
-                    name: "drop"
-                    path: "M8 2c2.500 3 4.200 5.300 4.200 7.600a4.200 4.200 0 0 1-8.400 0C3.800 7.300 5.500 5 8 2z"
-                    title: "Drop"
-                }
             }
         }
-        Label {
-            color: Theme.hint
-            height: 46
-            size: 12
-            text: "Change the shortcut in System Settings, under Shortcuts."
-            x: 30
-            y: look.y + look.height
+        Card {
+            height: apps.picking ? 272 : 188
+            y: apps.picking ? 0 : 84
+
+            ExcludedApps {
+                id: apps
+
+                height: parent.height
+            }
         }
     }
 }

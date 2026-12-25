@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use limits::Picked;
 use vstack_core::{Mark, Store, is_damage, is_key, is_like_password, is_password_app, set_aside};
-use vstack_ipc::{APP_ID, Item, MAX_BYTES, Match, OBJECT_PATH, UNDO};
+use vstack_ipc::{APP_ID, BUILD, Item, MAX_BYTES, Match, OBJECT_PATH, UNDO};
 use zbus::OwnedFd;
 use zbus::object_server::{InterfaceRef, SignalEmitter};
 use zbus::{connection, fdo, interface};
@@ -374,6 +374,12 @@ impl History {
     /// These items were over a limit, or were passwords and keys, and are gone.
     #[zbus(signal)]
     async fn expired(emitter: &SignalEmitter<'_>, ids: Vec<String>) -> zbus::Result<()>;
+
+    /// Which build this is. Clients of another one ask the user to restart.
+    #[zbus(property(emits_changed_signal = "const"))]
+    fn build(&self) -> &str {
+        BUILD
+    }
 
     /// Where the last damaged history file is kept, or empty if none was found since the start.
     #[zbus(property)]

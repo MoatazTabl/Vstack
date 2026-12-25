@@ -22,8 +22,8 @@ Found by trying everyday cases after milestone 3.
 - Pause for 10 minutes, or until turned back on. The popup shows when capture is paused.
 - Copies made while paused are never saved, not even after resuming.
 
-**Excluded apps**
-- Copies made in these apps are not saved. The list starts with common password managers and can be changed.
+**Excluded apps** (done on KDE, still to do on GNOME)
+- Copies made in these apps are not saved. The list starts empty: password managers are recognised anyway, and what comes from them is hidden and deleted after a minute.
 - Needed because Vstack can only skip passwords that the app marks.
 - First step: check how reliably the shell can tell which app a copy came from. The focused window may not be the source.
 
@@ -96,7 +96,6 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 **Done on KDE:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
 
 **Still to do, in this order**
-- First start. The settings and the tray menu are done on KDE.
 - Send a copy to a phone with LocalSend.
 - A light version. It isn't designed yet.
 
@@ -112,7 +111,7 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 ## Milestone 5: ready for daily use
 
-- More settings for GNOME: its page only has the switch for hiding passwords and keys. On KDE the shortcut and excluded apps are missing.
+- More settings for GNOME: its page only has the switch for hiding passwords and keys.
 - Notice when another GNOME extension uses Super+V too, and say so.
 - Top bar icon for GNOME: pause capture, clear history, settings.
 - Start at login.

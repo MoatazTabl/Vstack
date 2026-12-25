@@ -13,7 +13,7 @@ use zbus::{Connection, ObjectPath, OwnedVariant, Variant, connection, fdo, inter
 
 use crate::bus::News;
 use crate::pause::{Left, Pause};
-use crate::{Mailbox, lock};
+use crate::{Mailbox, lock, state};
 
 const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/MenuBar";
@@ -56,6 +56,17 @@ struct Menu {
     news: Mailbox,
     pause: Arc<Mutex<Pause>>,
     token: Arc<Mutex<String>>,
+}
+
+/// Whether a panel has a system tray, or null if that isn't known. Plasma always takes icons, also if it
+/// shows them nowhere.
+pub fn is_shown() -> Option<bool> {
+    let file = state::config()?.join("plasma-org.kde.plasma.desktop-appletsrc");
+    Some(has_tray(&std::fs::read_to_string(file).ok()?))
+}
+
+fn has_tray(panels: &str) -> bool {
+    panels.lines().any(|line| line.trim() == "plugin=org.kde.plasma.systemtray")
 }
 
 /// Returns where to tell that saving copies was paused or resumed.
@@ -328,6 +339,14 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panel_without_a_tray_is_noticed() {
+        assert!(has_tray(
+            "[Containments][2]\nplugin=org.kde.panel\n[2][Applets][7]\nplugin=org.kde.plasma.systemtray\n"
+        ));
+        assert!(!has_tray("plugin=org.kde.plasma.digitalclock\nplugin=org.kde.plasma.private.systemtray\n"));
+    }
 
     #[test]
     fn the_menu_fits_the_pause() {

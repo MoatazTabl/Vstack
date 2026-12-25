@@ -18,6 +18,7 @@ mod pointer;
 mod queue;
 mod sequence;
 mod settings;
+mod shortcut;
 mod state;
 mod tray;
 mod ui;
@@ -74,6 +75,8 @@ pub struct App {
     /// Hears when saving copies was paused or resumed.
     tray: mpsc::Sender<()>,
     settings: Settings,
+    /// Whether the first start still has to be shown.
+    is_new: bool,
     list: List,
     /// Whether older items were asked for.
     loading_older: bool,
@@ -199,6 +202,28 @@ enum Call {
     },
     /// Tell the settings how much is used now.
     Refresh,
+    /// Open the settings. The token lets them come to the front.
+    Settings {
+        token: String,
+    },
+    /// Show again what the first start shows.
+    Welcome,
+    /// The user has seen that.
+    Welcomed,
+    /// Use these keys to open the popup, even if they do something else already with `force`.
+    Shortcut {
+        key: i32,
+        force: bool,
+    },
+    /// Ask for the apps that can be excluded.
+    Apps,
+    /// Never save copies from an app, or save them again.
+    Exclude {
+        app: apps::App,
+        exclude: bool,
+    },
+    /// Finish an update.
+    Restart,
 }
 
 fn main() -> ExitCode {
@@ -210,7 +235,8 @@ fn main() -> ExitCode {
     let (sender, inbox) = mpsc::channel();
     let news = Mailbox(sender);
     let pause = Arc::new(Mutex::new(Pause::open(state::file("paused"))));
-    let orders = match desktop::start(pause.clone(), news.clone()) {
+    let settings = Settings::read(settings::file().as_deref());
+    let orders = match desktop::start(pause.clone(), settings.excluded_ids(), news.clone()) {
         Ok(orders) => orders,
         Err(error) => {
             eprintln!("vstack-kde: KDE's clipboard can't be used: {error}");
@@ -221,6 +247,7 @@ fn main() -> ExitCode {
     let searches = Arc::new(AtomicU64::new(0));
     let pointer = pointer::start(news.clone());
     bus::start(requested, searches.clone(), news.clone());
+    shortcut::watch(news.clone());
     if lock(&pause).left() == Some(Left::UntilResumed) {
         bus::notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
     }
@@ -233,7 +260,8 @@ fn main() -> ExitCode {
         searches,
         pause,
         tray,
-        settings: Settings::read(settings::file().as_deref()),
+        settings,
+        is_new: state::file("welcomed").is_some_and(|file| !file.exists()),
         list: List::default(),
         loading_older: false,
         icons: Icons::default(),
@@ -331,6 +359,27 @@ impl App {
                 self.look();
                 self.show(false); // the times have changed
                 self.messages.push(json!({"toggle": true, "calm": self.is_calm()}));
+                return false;
+            }
+            News::Shortcut(shortcut) => {
+                self.messages.push(json!({"shortcut": shortcut}));
+                if std::mem::take(&mut self.is_new) {
+                    self.welcome();
+                }
+                return false;
+            }
+            News::Outdated(outdated) => {
+                self.messages.push(json!({"outdated": outdated}));
+                return false;
+            }
+            News::Running(ids) => {
+                // In a thread, because it reads the desktop files of all apps.
+                let news = self.mailbox.clone();
+                thread::spawn(move || news.send(News::Apps(apps::list(&ids))));
+                return false;
+            }
+            News::Apps(apps) => {
+                self.messages.push(json!({"apps": apps}));
                 return false;
             }
             News::KlipperGone => {
@@ -518,13 +567,29 @@ impl App {
                 }
             }
             Call::Set { settings } => {
-                self.settings = settings;
-                if let Err(error) = self.settings.write(settings::file().as_deref()) {
-                    eprintln!("vstack-kde: the settings can't be saved: {error}");
-                    bus::notify("The setting could not be saved.");
-                }
+                // The apps have a call of their own.
+                self.settings =
+                    Settings { excluded: std::mem::take(&mut self.settings.excluded), ..settings };
+                self.save_settings();
                 self.messages.push(json!({"calm": self.is_calm()}));
             }
+            Call::Settings { token } => self.open_settings(token),
+            Call::Welcome => self.welcome(),
+            Call::Welcomed => {
+                if let Some(Err(error)) = state::file("welcomed").map(|file| state::write(&file, "1")) {
+                    eprintln!("vstack-kde: the state can't be saved: {error}");
+                }
+            }
+            Call::Shortcut { key, force } => shortcut::change(key, force, self.mailbox.clone()),
+            Call::Apps => drop(self.orders.send(Order::Running)),
+            Call::Exclude { app, exclude } => {
+                self.settings.exclude(app, exclude);
+                self.save_settings();
+                let _ = self.orders.send(Order::Exclude(self.settings.excluded_ids()));
+                let excluded = self.excluded();
+                self.messages.push(json!({"excluded": excluded}));
+            }
+            Call::Restart => drop(self.requests.send(Request::Restart)),
             Call::Refresh => drop(self.requests.send(Request::Limits(Showing::Update))),
             Call::Secrets { hide } => drop(self.requests.send(Request::HideSecrets(hide))),
             Call::Limits { limits } => drop(self.requests.send(Request::SetLimits(limits))),
@@ -552,8 +617,37 @@ impl App {
             Picked::Keep => self.change_pause(Pause::keep),
             Picked::Resume => self.change_pause(Pause::resume),
             Picked::Clear => self.clear(),
-            Picked::Settings => drop(self.requests.send(Request::Limits(Showing::Open(token)))),
+            Picked::Settings => self.open_settings(token),
         }
+    }
+
+    /// Once everything that they show is known.
+    fn open_settings(&self, token: String) {
+        shortcut::ask(self.mailbox.clone());
+        let _ = self.requests.send(Request::Limits(Showing::Open(token)));
+    }
+
+    fn save_settings(&self) {
+        if let Err(error) = self.settings.write(settings::file().as_deref()) {
+            eprintln!("vstack-kde: the settings can't be saved: {error}");
+            bus::notify("The setting could not be saved.");
+        }
+    }
+
+    /// The apps whose copies are never saved, with their icons.
+    fn excluded(&mut self) -> Vec<apps::App> {
+        let mut apps = self.settings.excluded.clone();
+        self.icons.learn(apps.iter().map(|app| app.name.as_str()));
+        for app in &mut apps {
+            app.icon = self.icons.get(&app.name).into();
+        }
+        apps
+    }
+
+    /// Show how Vstack works, and what can be chosen.
+    fn welcome(&mut self) {
+        let _ = self.requests.send(Request::Limits(Showing::Update)); // whether passwords are hidden
+        self.messages.push(json!({"welcome": {"tray": tray::is_shown().unwrap_or(true)}}));
     }
 
     fn show_settings(&mut self, showing: Showing, known: Option<(Limits, (u32, u64), bool)>) {
@@ -573,6 +667,7 @@ impl App {
         let used =
             known.map(|((.., most), (_, bytes), _)| format!("{} of {}", files::size(bytes), space(most)));
         let full = known.map(|((.., most), (_, bytes), _)| bytes as f64 / (f64::from(most) * 1e6));
+        let excluded = self.excluded();
         self.messages.push(json!({"settings": {
             "limits": known.map(|(limits, ..)| limits),
             "secrets": known.map(|(.., hides)| hides),
@@ -580,6 +675,7 @@ impl App {
             "used": used,
             "full": full,
             "chosen": self.settings,
+            "excluded": excluded,
             "token": token,
         }}));
     }
@@ -881,6 +977,11 @@ mod tests {
         assert!(matches!(set, Call::Set { settings } if !settings.animations && settings.drop));
         let limits = call(json!({"do": "limits", "limits": [1000, 7, 250]}));
         assert!(matches!(limits, Call::Limits { limits: (1000, 7, 250) }));
+        let exclude =
+            call(json!({"do": "exclude", "exclude": true, "app": {"id": "a", "name": "A", "open": true}}));
+        assert!(matches!(exclude, Call::Exclude { app, exclude: true } if app.id == "a" && !app.open));
+        let shortcut = call(json!({"do": "shortcut", "key": 268435542, "force": false}));
+        assert!(matches!(shortcut, Call::Shortcut { key: 0x1000_0056, force: false }));
         assert!(matches!(call(json!({"do": "reset", "restore": true})), Call::Reset { restore: true }));
     }
 }

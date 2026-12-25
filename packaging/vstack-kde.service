@@ -1,7 +1,8 @@
 [Unit]
 Description=Vstack popup for KDE Plasma
 PartOf=graphical-session.target
-After=graphical-session.target
+# The daemon stops last, so it still hears about the latest changes.
+After=graphical-session.target vstack-daemon.service
 ConditionEnvironment=XDG_CURRENT_DESKTOP=KDE
 ConditionEnvironment=WAYLAND_DISPLAY
 

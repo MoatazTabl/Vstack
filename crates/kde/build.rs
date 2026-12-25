@@ -35,12 +35,12 @@ fn main() {
     for module in modules.iter().chain(&["QmlIntegration", "Network"]) {
         build.flag("-isystem").flag(path(headers.join(format!("Qt{module}"))));
     }
-    for library in ["KF6/KWindowSystem", "LayerShellQt"] {
+    for library in ["KF6/KGuiAddons", "KF6/KWindowSystem", "LayerShellQt"] {
         build.flag("-isystem").flag(path(headers.parent().unwrap().join(library)));
     }
     build.file(ui.join("ui.cpp")).file(ui.join("kde.cpp")).compile("ui");
     println!("cargo:rustc-link-search={}", folder("QT_INSTALL_LIBS").display());
-    for library in ["LayerShellQtInterface", "KF6WindowSystem"] {
+    for library in ["LayerShellQtInterface", "KF6GuiAddons", "KF6WindowSystem"] {
         println!("cargo:rustc-link-lib={library}");
     }
     modules.iter().rev().for_each(|module| println!("cargo:rustc-link-lib=Qt6{module}"));

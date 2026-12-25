@@ -13,6 +13,7 @@ options=(!lto !debug)  # the bundled SQLite doesn't link with makepkg's LTO flag
 
 _uuid=vstack@moataztabl.github.io
 _root="$startdir/../.."
+export VSTACK_BUILD=$pkgver  # tells an old daemon from a new one
 
 prepare() {
     cd "$_root"

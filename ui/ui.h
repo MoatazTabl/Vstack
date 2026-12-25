@@ -19,6 +19,10 @@ void moveToScreen(QWindow *window, QScreen *screen);
 void placeOnScreen(QWindow *window, QScreen *screen, QPoint place);
 /// Ask for a token that lets another program come to the front, while this window has the keys.
 void askToken(QWindow *window, std::function<void(QString)> answer);
+/// Tell which keys are pressed next in this window, the way Qt writes them, or 0 if the user gave up. Until then
+/// the global shortcuts of the system do nothing, so they can be pressed too.
+void recordKeys(QWindow *window, std::function<void(int)> answer);
+void stopRecording();
 bool canBlur();
 /// Blur what is behind this part of the window.
 void blurBehind(QWindow *window, const QRegion &region);

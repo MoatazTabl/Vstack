@@ -11,6 +11,8 @@ Glass {
     required property int pause
     // What was removed and can be brought back: see Footer.qml.
     required property int undoable
+    // Whether an update has to be finished: see Footer.qml.
+    required property bool outdated
     required property bool previewed
     // Hears about keys before the search box.
     required property Item keyTarget
@@ -40,6 +42,8 @@ Glass {
     signal tabPicked(int tab)
     signal clearClicked
     signal pauseClicked
+    signal settingsClicked
+    signal restartClicked
     signal keepClicked
     signal resumeClicked
     signal undoClicked
@@ -138,7 +142,7 @@ Glass {
             selectionColor: Theme.link
             verticalAlignment: TextInput.AlignVCenter
             // The buttons make room for what is typed.
-            width: Theme.panelWidth - (input.text ? 58 : 142)
+            width: Theme.panelWidth - (input.text ? 58 : 170)
             x: 42
             y: 3
 
@@ -216,6 +220,24 @@ Glass {
                 y: 46
 
                 onClicked: panel.tabPicked(index)
+            }
+        }
+        Pill {
+            Accessible.name: "Settings"
+            backHover: Theme.quiet
+            height: 26
+            visible: !input.text
+            width: 26
+            x: 202
+            y: 10
+
+            onClicked: panel.settingsClicked()
+
+            Icon {
+                anchors.centerIn: parent
+                color: Theme.second
+                path: "M2 4.500h6M12 4.500h2M12 4.500a2 2 0 1 1-4 0a2 2 0 0 1 4 0zM2 11.500h2M8 11.500h6M8 11.500a2 2 0 1 1-4 0a2 2 0 0 1 4 0z"
+                stroke: 1.5
             }
         }
         Pill {
@@ -471,6 +493,7 @@ Glass {
         Footer {
             hasClips: panel.count > 0
             ordered: panel.info.ordered
+            outdated: panel.outdated
             pause: panel.pause
             undoable: panel.undoable
             y: panel.height - height
@@ -479,6 +502,7 @@ Glass {
             onKeepClicked: panel.keepClicked()
             onPasteClicked: panel.pasteClicked()
             onPreviewClicked: panel.previewClicked()
+            onRestartClicked: panel.restartClicked()
             onResumeClicked: panel.resumeClicked()
             onStartClicked: panel.startClicked()
             onUndoClicked: panel.undoClicked()

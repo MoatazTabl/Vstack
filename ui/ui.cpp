@@ -256,6 +256,13 @@ class Ui : public QObject {
     Q_PROPERTY(bool blurs READ blurs NOTIFY blursChanged)
     /// What the settings window shows.
     Q_PROPERTY(QVariantMap settings MEMBER m_shownSettings NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantMap welcome MEMBER m_shownWelcome NOTIFY welcomeChanged)
+    /// The global shortcut. See `Shortcut` in shortcut.rs.
+    Q_PROPERTY(QVariantMap shortcut MEMBER m_shortcut NOTIFY shortcutChanged)
+    /// The apps that can be excluded.
+    Q_PROPERTY(QVariantList apps MEMBER m_apps NOTIFY appsChanged)
+    /// Whether the next keys become the shortcut.
+    Q_PROPERTY(bool recording MEMBER m_recording NOTIFY recordingChanged)
 
 public:
     explicit Ui(QQuickView *view) : m_view(view) {
@@ -425,38 +432,43 @@ public:
         m_shownSettings = settings;
         emit settingsChanged();
         const QVariant token = settings.value(QStringLiteral("token"));
-        if (token.typeId() != QMetaType::QString)
+        if (token.typeId() == QMetaType::QString)
+            showWindow(m_settings, "Settings", QStringLiteral("Vstack settings"), token.toString());
+    }
+    /// Show how Vstack works.
+    Q_INVOKABLE void showWelcome(const QVariantMap &welcome) {
+        m_shownWelcome = welcome;
+        emit welcomeChanged();
+        if (showWindow(m_welcome, "Welcome", QStringLiteral("Welcome to Vstack"), {}))
+            connect(m_welcome, &QQuickWindow::closing, this, &Ui::welcomed);
+    }
+
+    /// Ask for a new shortcut in this window. `recorded` tells which keys were pressed.
+    Q_INVOKABLE void record(QWindow *window) {
+        if (!window)
             return;
-        if (!m_settings) {
-            m_settings = new QQuickView(m_view->engine(), nullptr);
-            m_settings->setColor(Qt::transparent);
-            m_settings->setFlag(Qt::FramelessWindowHint, true);
-            m_settings->setTitle(QStringLiteral("Vstack settings"));
-            m_settings->setSource(QUrl(QStringLiteral("qrc:/Settings.qml")));
-            m_settings->setMinimumSize(m_settings->size());
-            m_settings->setMaximumSize(m_settings->size());
-            // The window is larger than the panel, for the shadow. Clicks there go to what is below.
-            const auto *root = m_settings->rootObject();
-            const QRect panel = root->property("area").toRectF().toRect();
-            m_settings->setMask(panel);
-            blurBehind(m_settings, rounded(panel, root->property("radius").toInt()));
-            connect(m_settings, &QQuickWindow::closing, m_settings, &QObject::deleteLater);
-        }
-        if (!token.toString().isEmpty())
-            qputenv("XDG_ACTIVATION_TOKEN", token.toString().toUtf8());
-        m_settings->show();
-        m_settings->requestActivate();
-        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
-            qInfo("vstack-kde: settings shown");
+        const auto answer = [this](int key) {
+            m_recording = false;
+            emit recordingChanged();
+            if (key)
+                emit recorded(key);
+        };
+        recordKeys(window, answer);
+        m_recording = true;
+        emit recordingChanged();
     }
-    /// While the mouse button is down.
-    Q_INVOKABLE void moveSettings() {
-        if (m_settings)
-            m_settings->startSystemMove();
-    }
-    Q_INVOKABLE void closeSettings() {
-        if (m_settings)
-            m_settings->close();
+    Q_INVOKABLE void stopRecording() { ::stopRecording(); }
+    /// What is on the keys of a shortcut, such as Meta and V.
+    Q_INVOKABLE QStringList keyNames(int shortcut) const {
+        const auto keys = QKeyCombination::fromCombined(shortcut);
+        QStringList names;
+        for (const auto &[modifier, name] : {std::pair(Qt::MetaModifier, "Meta"), std::pair(Qt::ControlModifier, "Ctrl"),
+                                             std::pair(Qt::AltModifier, "Alt"), std::pair(Qt::ShiftModifier, "Shift")})
+            if (keys.keyboardModifiers() & modifier)
+                names << QLatin1String(name);
+        if (keys.key())
+            names << QKeySequence(keys.key()).toString();
+        return names;
     }
 
     /// Whether no key is down. Keys that are would reach the app that is pasted into.
@@ -519,6 +531,13 @@ signals:
     void warm();
     void blursChanged();
     void settingsChanged();
+    void welcomeChanged();
+    void shortcutChanged();
+    void appsChanged();
+    void recordingChanged();
+    void recorded(int key);
+    /// The user closed what the first start shows.
+    void welcomed();
     /// The list is about to change.
     void rowsComing();
     void received(const QVariantMap &message);
@@ -533,6 +552,37 @@ signals:
     void elsewhere(const QString &screen, QPointF point);
 
 private:
+    /// Open a window that is a panel, or bring it to the front. Returns whether it is new. Its file needs
+    /// `area`, where the panel is in the window, and `radius`.
+    bool showWindow(QPointer<QQuickView> &window, const char *file, const QString &title, const QString &token) {
+        const bool isNew = !window;
+        if (isNew) {
+            window = new QQuickView(m_view->engine(), nullptr);
+            window->setColor(Qt::transparent);
+            window->setFlag(Qt::FramelessWindowHint, true);
+            window->setTitle(title);
+            window->setSource(QUrl(QStringLiteral("qrc:/%1.qml").arg(QLatin1String(file))));
+            for (const QQmlError &error : window->errors())
+                qWarning("vstack-kde: %s", qPrintable(error.toString()));
+            window->setMinimumSize(window->size());
+            window->setMaximumSize(window->size());
+            // The window is larger than the panel, for the shadow. Clicks there go to what is below.
+            if (const auto *root = window->rootObject()) {
+                const QRect panel = root->property("area").toRectF().toRect();
+                window->setMask(panel);
+                blurBehind(window, rounded(panel, root->property("radius").toInt()));
+            }
+            connect(window, &QQuickWindow::closing, window, &QObject::deleteLater);
+        }
+        if (!token.isEmpty())
+            qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
+        window->show();
+        window->requestActivate();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack-kde: %s shown", file);
+        return isNew;
+    }
+
     void watch(QScreen *screen) {
         auto *other = new OtherScreen;
         QSurfaceFormat format;
@@ -549,15 +599,16 @@ private:
     }
 
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
-    QPointer<QQuickView> m_settings;
-    QVariantMap m_shownSettings;
+    QPointer<QQuickView> m_settings, m_welcome;
+    QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
+    QVariantList m_apps;
     Rows m_rows;
     QList<OtherScreen *> m_others;
     QRegion m_region;
     QSet<quint32> m_held;
     QElapsedTimer m_clock;
     int m_repeats = 0, m_tokens = 0;
-    bool m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
+    bool m_recording = false, m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
 };
 
 /// The soft shadow of a panel, with a hole where the panel is: that is see-through. The picture is

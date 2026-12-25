@@ -4,7 +4,9 @@
 # With SCREENS=2 it only tries what is different with two screens, with PART=order only undo and
 # pasting in order, with PART=images only images, files and long text, with PART=edit only changing a copy
 # before it is pasted, and passwords and keys, and with PART=days only older copies, links, the menu in the
-# system tray and the settings. That one also needs sqlite3 or python3.
+# system tray and the settings. That one also needs sqlite3 or python3. PART=start tries the first start, the
+# shortcut, excluded apps, and with OLD=folder also an update while the daemon of another build is running.
+# With BIN=target/debug it tries the programs in that folder instead of the installed ones.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
 set -u
 if [ -z "${VSTACK_TEST_HOME:-}" ]; then
@@ -12,6 +14,15 @@ if [ -z "${VSTACK_TEST_HOME:-}" ]; then
     VSTACK_TEST_HOME=$(mktemp -d)
     trap 'rm -rf "$VSTACK_TEST_HOME"' EXIT
     mkdir -m 700 "$VSTACK_TEST_HOME/run"
+    if [ -n "${BIN:-}" ]; then
+        BIN=$(realpath "$BIN") packaging=$(dirname "$(realpath "$0")")/../../packaging
+        PATH=$BIN:$PATH
+        mkdir -p "$VSTACK_TEST_HOME"/{.local/share/applications,run/dbus-1/services}
+        sed "s|/usr/bin|$BIN|; /^SystemdService/d" "$packaging/io.github.MoatazTabl.Vstack.service" \
+            > "$VSTACK_TEST_HOME/run/dbus-1/services/io.github.MoatazTabl.Vstack.service"
+        sed "s|/usr/bin|$BIN|" "$packaging/io.github.MoatazTabl.Vstack.desktop" \
+            > "$VSTACK_TEST_HOME/.local/share/applications/io.github.MoatazTabl.Vstack.desktop"
+    fi
     env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
         VSTACK_TEST_HOME="$VSTACK_TEST_HOME" HOME="$VSTACK_TEST_HOME" XDG_RUNTIME_DIR="$VSTACK_TEST_HOME/run" \
         XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LANG=C.UTF-8 \
@@ -24,7 +35,8 @@ note=$HOME/note.txt
 trap 'kill $(jobs -p) 2> /dev/null' EXIT
 open='key 125+47' # Meta+V, by position
 failed=0
-mkdir -p ~/.config ~/.local/share/applications
+mkdir -p ~/.config ~/.local/share/applications ~/.local/state/vstack
+[ "${PART:-}" = start ] || echo 1 > ~/.local/state/vstack/welcomed # the first start has a part of its own
 printf '[Layout]\nUse=true\nLayoutList=us,ara\n' > ~/.config/kxkbrc
 printf '[Desktop Entry]\nType=Application\nName=press\nExec=%s\nX-KDE-Wayland-Interfaces=org_kde_kwin_fake_input\n' \
     "$press" > ~/.local/share/applications/press.desktop
@@ -195,7 +207,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'and a copy after that is not' '2 1' "$(hidden)"
     busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
     sleep 0.6
-    press $(printf 'key 42+15 %.0s' {1..3}) key 57 wait 600 key 1 wait 300 # back over the other two switches
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..4}) key 57 wait 600 key 1 wait 300 # the last page
     expect 'the settings turn that off' '0 0' "$(hidden)"
     printf 'Winter2023!' | wl-copy; sleep 0.6
     expect 'for new copies too' '0 0' "$(hidden)"
@@ -295,21 +307,117 @@ if [ "${PART:-}" = days ]; then
     drops() { grep -c 'drop at' ~/vstack.log; }
     before=$(drops)
     pick 7
-    press wait 500 key 15 key 57 wait 500 # Tab and space: 7 days
+    days7="wait 500 key 29+15 wait 200 key 15 key 15 key 15 key 15 key 57 wait 500" # the next page, and over the three pages
+    press $days7
     expect 'the settings change the limits' 'uuu 5000 7 500' "$(vstack Limits)"
     tabs=$(printf 'key 15 %.0s' {1..14})
     press $tabs key 57 wait 500 # over the other limits to Undo, which is only there after a lower limit
     expect 'and take it back' 'uuu 5000 0 500' "$(vstack Limits)"
-    press move 884,86 wait 100 click wait 500 key 57 wait 300 # the cross. Undo doesn't get this space any more
+    press move 938,181 wait 100 click wait 500 key 57 wait 300 # the cross. Undo doesn't get this space any more
     pick 7
-    press wait 500 key 15 key 57 wait 500
+    press $days7
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
-    press key 42+15 key 57 wait 400 key 1 wait 500 # back to the last one, and Esc
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 400 key 1 wait 500 # the page before, and Esc
     printf 'no drop' | wl-copy; sleep 0.6
     expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"
     kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.5
     expect 'the limits are still there after a restart' 'uuu 5000 7 500' "$(vstack Limits)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = start ]; then
+    clean='key 29+30 key 28 wait 200' # empty the editor
+    shown() { grep -c "$1 shown" ~/vstack.log; }
+    start() { VSTACK_DEBUG=1 vstack-kde 2>> ~/vstack.log & kde=$!; sleep 1.5; }
+    settings() {
+        busctl --user call "org.kde.StatusNotifierItem-$kde-1" /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
+        sleep 0.8
+    }
+    ours() { accel shortcutKeys as 4 vstack open Vstack 'Open clipboard history'; }
+    has() { [[ "$(ours) " == *" 4 $(($1)) 0 0 0 "* ]] && echo yes || echo no; }
+    state=~/.local/state/vstack/welcomed
+    expect 'the first start explains Vstack' '1 no' "$(shown Welcome) $([ -e $state ] && echo yes || echo no)"
+    kill $kde; wait $kde 2> /dev/null; start
+    expect 'again if nobody closed that' 2 "$(shown Welcome)"
+    press key 1 wait 500
+    kill $kde; wait $kde 2> /dev/null; start
+    expect 'but only once after that' '2 yes' "$(shown Welcome) $([ -e $state ] && echo yes || echo no)"
+    printf 'put back' | wl-copy; sleep 0.4 # the first copy may be Plasma's
+    printf three | wl-copy; sleep 0.4
+
+    # Tab goes over the three pages to "Change".
+    record="wait 200 key 15 key 15 key 15 key 15 key 57 wait 400"
+    settings
+    press $record key 125+48 wait 800 key 1 wait 400 # Meta+B
+    expect 'another shortcut can be picked' 'yes yes no' "$(has 0x10000042) $(has 0x1000fefb) $(has 0x10000056)"
+    press move 640,360 click wait 200 $clean key 125+48 wait 500 key 28 wait 600
+    check 'and opens the popup' three
+    dbus-send --session --print-reply --dest=org.kde.keyboard /Layouts org.kde.KeyboardLayouts.setLayout uint32:1 > /dev/null
+    press wait 300 key 125+48 wait 500 key 28 wait 600
+    check 'in the Arabic layout too' threethree
+    dbus-send --session --print-reply --dest=org.kde.keyboard /Layouts org.kde.KeyboardLayouts.setLayout uint32:0 > /dev/null
+    settings
+    press $record key 1 wait 300 key 1 wait 400 key 45 wait 200
+    expect 'Esc keeps the shortcut' yes "$(has 0x10000042)"
+    check 'and a second one closes the settings' threethreex
+
+    # Meta+Y belongs to KDE's own clipboard history.
+    klipper_has() { [[ "$(accel shortcutKeys as "${klipper[@]}") " == *" 4 $((0x10000059)) 0 0 0 "* ]] && echo yes || echo no; }
+    settings
+    press $record key 125+21 wait 800
+    expect 'keys that are in use are not taken at once' 'yes no yes' "$(has 0x10000042) $(has 0x10000059) $(klipper_has)"
+    press key 15 key 15 key 15 key 15 key 57 wait 800 # over the other rows to "Use anyway"
+    expect 'only if the user wants that' 'no yes no' "$(has 0x10000042) $(has 0x10000059) $(klipper_has)"
+    press key 1 wait 300
+    settings
+    press $record key 29+47 wait 600 key 1 wait 400 # Ctrl+V
+    expect 'keys that are needed to paste are refused' 'yes no' "$(has 0x10000059) $(has 0x04000056)"
+    kill $kde; wait $kde 2> /dev/null; start
+    expect 'the shortcut is still there after a restart' 'yes no' "$(has 0x10000059) $(has 0x10000056)"
+    open='key 125+21'
+
+    before=$(shown Settings)
+    press move 640,360 click wait 200 $open wait 500 key 29+51 wait 900 key 1 wait 400 # Ctrl+comma
+    expect 'the popup opens the settings' $((before + 1)) "$(shown Settings)"
+    # The popup is at 648,288 and its button for that is left of the one that pauses.
+    press $open wait 500 move 863,311 wait 100 click wait 900 key 1 wait 400
+    expect 'with a button too' $((before + 2)) "$(shown Settings)"
+
+    count() { vstack Search su "$1" 9 | cut -d' ' -f2; }
+    copy="$clean key 25 key 24 key 24 key 23" # p o o i
+    settings
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..5}) key 57 wait 900 # "Add app" on the last page
+    press key 37 key 17 key 19 wait 200 key 28 wait 500 key 1 wait 400 # k w r
+    expect 'an app can be excluded' '*"id": "org.kde.kwrite"*' "$(cat ~/.config/vstack/settings.json)"
+    press move 640,360 click wait 200 $copy key 42+105 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
+    expect 'its copies are not saved' 'pooi 0' "$(wl-paste --no-newline) $(count pooi)"
+    kill $kde; wait $kde 2> /dev/null; start
+    printf 'put back' | wl-copy; sleep 0.4
+    press move 640,360 click wait 200 key 42+106 key 42+105 key 29+46 wait 600
+    press key 107 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
+    expect 'not after a restart either' 'ooi 0' "$(wl-paste --no-newline) $(count ooi)"
+    settings
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 500 key 1 wait 400 # "Remove"
+    press move 640,360 click wait 200 key 107 key 42+105 key 42+105 key 29+46 wait 600
+    expect 'until it is taken off the list' 'oi 1' "$(wl-paste --no-newline) $(count oi)"
+
+    if [ -n "${OLD:-}" ]; then
+        service=$XDG_RUNTIME_DIR/dbus-1/services/io.github.MoatazTabl.Vstack.service
+        daemon() { busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p'; }
+        cp "$service" ~/new.service
+        sed -i "s|^Exec=.*|Exec=$OLD/vstack-daemon|" "$service"
+        dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig > /dev/null
+        kill "$(daemon)"; sleep 0.4
+        printf 'to the old one' | wl-copy; sleep 0.8
+        expect 'a daemon from another build is noticed' "*but the daemon is 'old'*" "$(cat ~/vstack.log)"
+        expect 'and still used' 1 "$(count 'to the old one')"
+        cp ~/new.service "$service"
+        dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig > /dev/null
+        # "Restart" is in the last line of the popup. There is no systemd here, so it can only say that.
+        press $open wait 500 move 932,698 wait 100 click wait 900 key 1 wait 300
+        expect 'the button asks for a restart' '*the restart failed*' "$(cat ~/vstack.log)"
+    fi
+    [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed
 fi
 printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
@@ -425,7 +533,7 @@ VSTACK_DEBUG=1 vstack-kde 2>> ~/vstack.log &
 kde=$!
 sleep 2
 expect 'it is done after the next login' 'a(ssa(uu)bas) 0' "$(vstack Search su unwanted 9)"
-expect 'and nothing is left waiting' shortcut-taken "$(ls ~/.local/state/vstack)"
+expect 'and nothing is left waiting' 'shortcut-taken welcomed' "$(ls ~/.local/state/vstack | xargs)"
 
 # Give Meta+V back to KDE, like in System Settings. Vstack must not take it again at the next login.
 accel setForeignShortcutKeys 'asa(ai)' 4 vstack open Vstack 'Open clipboard history' 1 4 $((0x10000059)) 0 0 0 > /dev/null

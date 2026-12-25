@@ -9,6 +9,13 @@ use zbus::Type;
 pub const APP_ID: &str = "io.github.MoatazTabl.Vstack";
 pub const OBJECT_PATH: &str = "/io/github/MoatazTabl/Vstack";
 
+/// Which build this is. The daemon and its clients come from the same one, unless one of them is still running
+/// from before an update.
+pub const BUILD: &str = match option_env!("VSTACK_BUILD") {
+    Some(build) => build,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 /// How long a client offers to undo a delete.
 pub const UNDO: Duration = Duration::from_secs(10);
 

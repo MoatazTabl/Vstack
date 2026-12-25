@@ -1,7 +1,7 @@
 //! Presses the paste keys in the focused window. KDE only allows this, and only tells which app is
 //! focused, if our desktop file asks for it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -71,13 +71,28 @@ impl Paster {
 
     /// Where a new copy most likely comes from: Wayland doesn't tell.
     pub fn source(&self) -> App {
-        let id = self.app().unwrap_or_default();
+        let ids = self.ids();
+        let id = ids.last().copied().unwrap_or_default();
         let entry = apps::entry(id);
         let name = entry.as_deref().and_then(|entry| apps::value(entry, "Name")).unwrap_or(id).trim().into();
+        App { name, id: ids.join(" ") }
+    }
+
+    /// The apps that a new copy may come from, the most likely one last.
+    fn ids(&self) -> Vec<&str> {
         // Some password managers hide first, and copy then.
         let before = self.before.as_ref().filter(|(_, time)| time.elapsed() < HIDING);
-        let ids: Vec<&str> = before.map(|(id, _)| id.as_str()).into_iter().chain([id]).collect();
-        App { name, id: ids.join(" ") }
+        before.map(|(id, _)| id.as_str()).into_iter().chain(self.app()).collect()
+    }
+
+    /// Whether a new copy may come from one of these. Their ids are in small letters.
+    pub fn comes_from(&self, apps: &HashSet<String>) -> bool {
+        !apps.is_empty() && self.ids().iter().any(|id| apps.contains(&id.to_lowercase()))
+    }
+
+    /// The ids of the apps that have a window.
+    pub fn running(&self) -> Vec<String> {
+        self.windows.values().map(|window| window.app.clone()).collect()
     }
 
     pub fn remember(&mut self) {

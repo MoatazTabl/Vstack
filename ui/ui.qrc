@@ -14,6 +14,18 @@
     <file>Drop.qml</file>
     <file>Next.qml</file>
     <file>Settings.qml</file>
+    <file>Welcome.qml</file>
+    <file>Sheet.qml</file>
+    <file>Card.qml</file>
+    <file>About.qml</file>
+    <file>Switch.qml</file>
+    <file>Secrets.qml</file>
+    <file>Button.qml</file>
+    <file>KeyCaps.qml</file>
+    <file>ShortcutRow.qml</file>
+    <file>ShortcutNote.qml</file>
+    <file>ExcludedApps.qml</file>
+    <file>AppRow.qml</file>
     <file>Label.qml</file>
     <file>Icon.qml</file>
     <file>Pill.qml</file>

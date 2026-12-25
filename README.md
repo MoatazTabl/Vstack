@@ -29,7 +29,7 @@ cd Vstack/packaging/arch-kde
 makepkg -si
 ```
 
-Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can change both shortcuts in System Settings.
+Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can pick other keys in Vstack's settings, which tell you if something else uses them already.
 
 - **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The look is dark only, whatever KDE uses. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
 - **Images and files:** images are saved and pasted byte for byte. Of copied files, Vstack only keeps where they are, and tells you if one was moved or deleted. Pasting them always copies, also if they were cut.
@@ -37,7 +37,11 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Older copies:** scroll down to go back through the whole history. Each day before today has a heading.
 - **Links:** open one in your browser from its actions, or paste it without the tracking codes that Vstack knows, such as `utm_source`. The saved copy stays as it was.
 - **Tray icon:** a click opens Vstack. Its menu can pause or resume saving, clear the history, and open the settings.
-- **Settings:** how much history to keep, whether to hide passwords and keys, animations, and the drop beside the pointer.
+- **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
+- **Settings:** the shortcut, how much history to keep, whether to hide passwords and keys, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
+- **Shortcut:** click "Change" and press the new keys. Vstack names what uses them already, and only takes them if you want that. Keys that are needed to type, copy or paste are refused.
+- **Excluded apps:** copies made in these apps are never saved. Wayland doesn't tell which app a copy comes from, so Vstack goes by the app that has the focus, or had it half a second before.
+- **After an update:** if a part of the old version is still running, the list says so and has a button to restart it.
 - **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it. Images can be shown in their real size.
 - **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
@@ -91,6 +95,7 @@ Press Super+V inside that window.
 | Right, Left | Open or close the preview, while the search is empty (KDE only) |
 | Ctrl+Down, Ctrl+Up | Go to the next or previous day (KDE only) |
 | Ctrl+O | Open the selected link in the browser (KDE only) |
+| Ctrl+comma | Open the settings (KDE only) |
 | Tab | Actions, such as pasting code on one line (KDE only) |
 | Ctrl+Tab | Next tab (KDE only) |
 | Ctrl+E | Change the text before pasting it. Enter pastes, Shift+Enter starts a new line, Esc goes back. The changed text is saved as a copy of its own; the original stays |

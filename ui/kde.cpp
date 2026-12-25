@@ -1,9 +1,12 @@
 #include "ui.h"
 
+#include <KKeySequenceRecorder>
 #include <KWaylandExtras>
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
 #include <QIcon>
+#include <QKeyEvent>
+#include <QPointer>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -68,6 +71,59 @@ void placeOnScreen(QWindow *window, QScreen *screen, QPoint place) {
 
 void askToken(QWindow *window, std::function<void(QString)> answer) {
     KWaylandExtras::xdgActivationToken(window, {}).then(window, std::move(answer));
+}
+
+/// Records one shortcut, and then deletes itself.
+class Recording : public QObject {
+public:
+    Recording(QWindow *window, std::function<void(int)> answer)
+        : QObject(window), m_recorder(window), m_answer(std::move(answer)) {
+        m_recorder.setMultiKeyShortcutsAllowed(false);
+        connect(&m_recorder, &KKeySequenceRecorder::gotKeySequence, this,
+                [this](const QKeySequence &keys) { finish(keys.isEmpty() ? 0 : keys[0].toCombined()); });
+        connect(window, &QWindow::activeChanged, this, [this, window] {
+            if (!window->isActive())
+                finish(0);
+        });
+        m_recorder.startRecording();
+        window->installEventFilter(this); // after the recorder, so this one is asked first
+    }
+    void finish(int key) {
+        if (!m_answer)
+            return;
+        const auto answer = std::exchange(m_answer, nullptr);
+        m_recorder.cancelRecording();
+        deleteLater();
+        answer(key);
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (!m_answer || (event->type() != QEvent::KeyPress && event->type() != QEvent::ShortcutOverride))
+            return false;
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() != Qt::Key_Escape || key->modifiers() != Qt::NoModifier)
+            return false;
+        event->accept();
+        if (event->type() == QEvent::KeyPress)
+            finish(0);
+        return true;
+    }
+
+private:
+    KKeySequenceRecorder m_recorder;
+    std::function<void(int)> m_answer;
+};
+static QPointer<Recording> s_recording;
+
+void recordKeys(QWindow *window, std::function<void(int)> answer) {
+    stopRecording();
+    s_recording = new Recording(window, std::move(answer));
+}
+
+void stopRecording() {
+    if (s_recording)
+        s_recording->finish(0);
 }
 
 bool canBlur() { return KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind); }

@@ -1,5 +1,5 @@
-//! The daemon with the full history, and KDE's global shortcuts. Both live on the session bus, in
-//! threads of their own, so the popup never waits for them.
+//! The daemon with the full history, and other programs on the session bus. In threads of their own, so the
+//! popup never waits for them.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -10,15 +10,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use vstack_ipc::{APP_ID, Item, Match, OBJECT_PATH};
+use vstack_ipc::{APP_ID, BUILD, Item, Match, OBJECT_PATH};
 use zbus::{Connection, Variant, fdo, proxy};
-use zbus::{Fd, OwnedFd};
+use zbus::{Fd, OwnedFd, OwnedObjectPath};
 
 use crate::files::Known;
 use crate::large::{self, Files};
 use crate::paste::App;
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
-use crate::{Mailbox, state, tray};
+use crate::{Mailbox, apps, shortcut, state, tray};
 
 /// Kept in memory, for the popup.
 pub const MAX_ITEMS: usize = 200;
@@ -30,19 +30,8 @@ const RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
 /// When to tell that it is down. A restart takes less.
 const TELL: Duration = Duration::from_secs(4);
-const META: i32 = 0x1000_0000;
-/// Meta+V, the way Qt writes it. With an Arabic layout the same key gives Meta+ر.
-const SHORTCUTS: [i32; 2] = [META | 'V' as i32, META | 'ر' as i32];
-/// What the first versions used: Meta+Shift+V, and the same keys in Arabic.
-const OLD_SHORTCUTS: [i32; 2] = [META | 0x0200_0000 | 'V' as i32, META | '{' as i32];
-/// Opens KDE's own clipboard history, with Meta+V unless the user changed it.
-const KLIPPER: [&str; 4] =
-    ["plasmashell", "show-on-mouse-pos", "plasmashell", "Show Clipboard Items at Mouse Position"];
-const ACTION: [&str; 4] = ["vstack", "open", "Vstack", "Open clipboard history"];
-const IS_DEFAULT: u32 = 8;
-const SET_PRESENT: u32 = 2;
-/// Use these keys, not the ones that were saved.
-const NO_AUTOLOADING: u32 = 4;
+/// How long a new daemon may need to start.
+const RESTART: Duration = Duration::from_secs(5);
 
 /// Handled in order, so a search never finds what was removed before.
 pub enum Request {
@@ -56,6 +45,8 @@ pub enum Request {
     Limits(Showing),
     SetLimits(Limits),
     HideSecrets(bool),
+    /// Replace the daemon, and then us if we are the older one.
+    Restart,
 }
 
 /// How many items are kept, for how many days (0 is forever), and how many megabytes.
@@ -101,8 +92,16 @@ pub enum News {
     Pinned(String),
     /// The daemon removed these: they were over a limit, or passwords and keys.
     Expired(Vec<String>),
+    /// Whether the daemon is from another version than we are. One of us is still running from before an update.
+    Outdated(bool),
     /// The shortcut was pressed.
     Open,
+    /// The shortcut, and what became of the wish to change it.
+    Shortcut(shortcut::Shortcut),
+    /// The ids of the apps that have a window.
+    Running(Vec<String>),
+    /// The apps that can be picked in the settings.
+    Apps(Vec<apps::App>),
     /// Where the mouse is on the whole desktop. See `pointer.rs`.
     Pointer(f64, f64),
     /// The offer with this number was pasted.
@@ -165,45 +164,25 @@ trait History {
     fn expired(&self, ids: Vec<String>) -> zbus::Result<()>;
     // Asked for after every change instead: the daemon only finds damage while it does something.
     #[zbus(property(emits_changed_signal = "false"))]
+    fn build(&self) -> zbus::Result<String>;
+    #[zbus(property(emits_changed_signal = "false"))]
     fn damaged_file(&self) -> zbus::Result<String>;
 }
 
-type Keys = Vec<(Vec<i32>,)>;
-
+/// Starts and stops the programs of the session.
 #[proxy(
-    interface = "org.kde.KGlobalAccel",
-    default_service = "org.kde.kglobalaccel",
-    default_path = "/kglobalaccel"
+    interface = "org.freedesktop.systemd1.Manager",
+    default_service = "org.freedesktop.systemd1",
+    default_path = "/org/freedesktop/systemd1"
 )]
-trait Shortcuts {
-    #[zbus(name = "doRegister")]
-    fn register(&self, action: &[&str]) -> zbus::Result<()>;
-    #[zbus(name = "shortcutKeys")]
-    fn keys(&self, action: &[&str]) -> zbus::Result<Keys>;
-    /// Also tells the program that the action belongs to.
-    #[zbus(name = "setForeignShortcutKeys")]
-    fn set_foreign_keys(&self, action: &[&str], keys: &Keys) -> zbus::Result<()>;
-    #[zbus(name = "setShortcutKeys")]
-    fn set_keys(&self, action: &[&str], keys: &Keys, flags: u32) -> zbus::Result<Keys>;
-}
-
-#[proxy(
-    interface = "org.kde.kglobalaccel.Component",
-    default_service = "org.kde.kglobalaccel",
-    default_path = "/component/vstack"
-)]
-trait Component {
-    #[zbus(signal, name = "globalShortcutPressed")]
-    fn pressed(&self, component: &str, action: &str, time: i64) -> zbus::Result<()>;
+trait Systemd {
+    /// Read the files of all units again. An update may have changed ours.
+    fn reload(&self) -> zbus::Result<()>;
+    fn restart_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
 }
 
 pub fn start(requests: Receiver<Request>, latest_search: Arc<AtomicU64>, news: Mailbox) {
-    let (shortcut, klipper, expired) = (news.clone(), news.clone(), news.clone());
-    thread::spawn(move || {
-        if let Err(error) = zbus::block_on(watch_shortcut(shortcut)) {
-            eprintln!("vstack-kde: no shortcut: {error}");
-        }
-    });
+    let (klipper, expired) = (news.clone(), news.clone());
     thread::spawn(move || {
         if let Err(error) = zbus::block_on(watch_expired(expired)) {
             eprintln!("vstack-kde: removed copies stay in the list until the next login: {error}");
@@ -284,61 +263,6 @@ async fn watch_klipper(news: Mailbox) -> zbus::Result<()> {
     Ok(())
 }
 
-async fn watch_shortcut(news: Mailbox) -> zbus::Result<()> {
-    let bus = Connection::session().await?;
-    let shortcuts = ShortcutsProxy::new(&bus).await?;
-    let keys = SHORTCUTS.map(sequence).to_vec();
-    shortcuts.register(&ACTION).await?;
-    let mut presses = ComponentProxy::new(&bus).await?.receive_pressed().await?;
-    shortcuts.set_keys(&ACTION, &keys, IS_DEFAULT).await?;
-    if let Err(error) = take_shortcut(&shortcuts, &keys).await {
-        eprintln!("vstack-kde: Meta+V could not be taken over: {error}");
-    }
-    // KDE answers with the keys that count: the user may have picked others in System Settings.
-    let active = shortcuts.set_keys(&ACTION, &keys, SET_PRESENT).await?;
-    if used(&active).is_empty() {
-        eprintln!("vstack-kde: there is no shortcut. Pick one in System Settings.");
-    }
-    while let Some(press) = presses.next().await {
-        if press.args().is_ok_and(|args| args.action == ACTION[1]) {
-            news.send(News::Open);
-        }
-    }
-    Ok(())
-}
-
-/// Meta+V belongs to KDE's own clipboard history at first. Take it over, but only once: whoever changes
-/// it back in System Settings, or picked another shortcut for Vstack before, keeps that.
-async fn take_shortcut(shortcuts: &ShortcutsProxy<'_>, keys: &Keys) -> zbus::Result<()> {
-    let Some(done) = state::file("shortcut-taken").filter(|file| !file.exists()) else { return Ok(()) };
-    let current = used(&shortcuts.keys(&ACTION).await?);
-    if current.iter().all(|key| OLD_SHORTCUTS.contains(key)) {
-        let klipper = used(&shortcuts.keys(&KLIPPER).await?);
-        let others: Vec<i32> = klipper.iter().copied().filter(|key| !SHORTCUTS.contains(key)).collect();
-        if others != klipper {
-            shortcuts.set_foreign_keys(&KLIPPER, &others.iter().map(|&key| sequence(key)).collect()).await?;
-            notify(
-                "Meta+V now opens Vstack instead of KDE's own clipboard history. You can change that in System Settings.",
-            );
-        }
-        shortcuts.set_keys(&ACTION, keys, SET_PRESENT | NO_AUTOLOADING).await?;
-    }
-    if let Err(error) = state::write(&done, "1") {
-        eprintln!("vstack-kde: the state can't be saved: {error}");
-    }
-    Ok(())
-}
-
-/// Up to four keys, one after another. We only use one.
-fn sequence(key: i32) -> (Vec<i32>,) {
-    (vec![key, 0, 0, 0],)
-}
-
-/// The first key of each shortcut that is set.
-fn used(keys: &Keys) -> Vec<i32> {
-    keys.iter().filter_map(|(keys,)| keys.first().copied()).filter(|&key| key != 0).collect()
-}
-
 /// An item with all its contents.
 async fn load(history: &HistoryProxy<'_>, id: &str) -> zbus::Result<Option<(Item, Files)>> {
     let Some(item) = history.get(id).await?.pop() else { return Ok(None) };
@@ -373,6 +297,7 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
     let history = HistoryProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build().await?;
     let queue = Queue::open(state::file("pending.json"));
     let mut daemon = Daemon {
+        bus: &bus,
         history,
         news,
         queue,
@@ -381,6 +306,7 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
         delay: RETRY,
         down: None,
         told: false,
+        outdated: false,
     };
     daemon.flush().await;
     loop {
@@ -417,6 +343,7 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
                 daemon.secrets().await;
                 daemon.limits(Showing::Update).await;
             }
+            Ok(Request::Restart) => daemon.restart().await,
             Ok(Request::Change(change)) => {
                 daemon.queue.push(change);
                 daemon.queue.save(); // before it is sent, because that may take until after a logout
@@ -429,6 +356,7 @@ async fn sync(requests: Receiver<Request>, latest_search: &AtomicU64, news: &Mai
 }
 
 struct Daemon<'a> {
+    bus: &'a Connection,
     history: HistoryProxy<'a>,
     news: &'a Mailbox,
     queue: Queue,
@@ -442,6 +370,8 @@ struct Daemon<'a> {
     down: Option<Instant>,
     /// Whether a notice was shown since everything was saved.
     told: bool,
+    /// Whether it is from another version than we are.
+    outdated: bool,
 }
 
 impl Daemon<'_> {
@@ -467,6 +397,7 @@ impl Daemon<'_> {
 
     /// Fails if the daemon can't be reached.
     async fn try_flush(&mut self) -> zbus::Result<()> {
+        self.check_build().await?;
         let mut sent = false;
         while let Some((index, change)) = self.queue.next(Instant::now()) {
             sent = true;
@@ -506,6 +437,59 @@ impl Daemon<'_> {
             sent = true;
         }
         if sent { self.check_damage().await } else { Ok(()) }
+    }
+
+    /// After an update one of us may still be the old one. Not everything works then.
+    async fn check_build(&mut self) -> zbus::Result<()> {
+        let build = match self.history.build().await {
+            Ok(build) => build,
+            // The first versions can't tell.
+            Err(error) if is_unknown(&error) => String::new(),
+            Err(error) => return Err(error),
+        };
+        let outdated = build != BUILD;
+        if outdated != self.outdated {
+            self.outdated = outdated;
+            self.news.send(News::Outdated(outdated));
+            if outdated {
+                eprintln!("vstack-kde: this is {BUILD}, but the daemon is '{build}'");
+                notify(
+                    "Vstack was updated, but a part of the old version is still running. Open Vstack and press Restart.",
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Replace the daemon with the installed one. If that isn't what we expect either, we are the old one.
+    async fn restart(&mut self) {
+        self.flush().await; // whatever the old one still takes
+        let result = async {
+            let names = fdo::DBusProxy::new(self.bus).await?;
+            let before = names.get_name_owner(APP_ID.try_into()?).await.ok();
+            let systemd = SystemdProxy::new(self.bus).await?;
+            systemd.reload().await?;
+            systemd.restart_unit("vstack-daemon.service", "replace").await?;
+            let start = Instant::now();
+            while start.elapsed() < RESTART {
+                thread::sleep(Duration::from_millis(50));
+                let now = names.get_name_owner(APP_ID.try_into()?).await.ok();
+                if now.is_some() && now != before {
+                    break;
+                }
+            }
+            self.stale = true;
+            self.flush().await;
+            if self.outdated {
+                systemd.restart_unit("vstack-kde.service", "replace").await?;
+            }
+            Ok::<_, zbus::Error>(())
+        };
+        if let Err(error) = result.await {
+            eprintln!("vstack-kde: the restart failed: {error}");
+            notify("Vstack could not restart itself. Log out and back in instead.");
+            self.news.send(News::Outdated(self.outdated));
+        }
     }
 
     /// The latest items, and after this many of them all other pinned ones.
@@ -609,7 +593,9 @@ impl Daemon<'_> {
         if !self.told {
             self.told = true;
             eprintln!("vstack-kde: {error}");
-            notify(text);
+            if !self.outdated {
+                notify(text); // otherwise the user already knows why
+            }
         }
     }
 }
@@ -618,6 +604,13 @@ impl Daemon<'_> {
 fn is_refusal(error: &zbus::Error) -> bool {
     let zbus::Error::FDO(error) = error else { return false };
     matches!(**error, fdo::Error::Failed(_) | fdo::Error::InvalidArgs(_))
+}
+
+/// Whether the daemon doesn't know what it was asked for.
+fn is_unknown(error: &zbus::Error) -> bool {
+    use fdo::Error::{InvalidArgs, UnknownInterface, UnknownMethod, UnknownProperty};
+    let zbus::Error::FDO(error) = error else { return false };
+    matches!(**error, UnknownProperty(_) | UnknownMethod(_) | UnknownInterface(_) | InvalidArgs(_))
 }
 
 /// Returns whether an added item is pinned: an identical older one may have been. If that had large
@@ -654,5 +647,7 @@ mod tests {
         assert!(is_refusal(&error(fdo::Error::Failed("database: disk is full".into()))));
         assert!(!is_refusal(&error(fdo::Error::ServiceUnknown("not activatable".into()))));
         assert!(!is_refusal(&error(fdo::Error::NoReply("crashed".into()))));
+        assert!(is_unknown(&error(fdo::Error::UnknownProperty("Build".into()))));
+        assert!(!is_unknown(&error(fdo::Error::NoReply("crashed".into()))));
     }
 }

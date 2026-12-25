@@ -148,13 +148,13 @@ impl Clipboard {
         self.login = Some(Instant::now() + LOGIN);
     }
 
-    fn capture(&mut self, offer: ExtDataControlOfferV1, mut app: App, paused: bool, conn: &Connection) {
+    fn capture(&mut self, offer: ExtDataControlOfferV1, mut app: App, ignored: bool, conn: &Connection) {
         let now = Instant::now();
         if mimes(&offer).iter().any(|mime| mime == PUT_BACK) {
             self.login = self.login.map(|end| end.min(now + LOGIN_REST));
             return offer.destroy();
         }
-        if self.login.take().is_some_and(|end| now < end) || paused {
+        if self.login.take().is_some_and(|end| now < end) || ignored {
             return offer.destroy();
         }
         let number = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
@@ -409,9 +409,11 @@ impl Dispatch2<ExtDataControlDeviceV1, Desktop> for Device {
         use ext_data_control_device_v1::Event;
         match event {
             Event::Selection { id: Some(offer) } => {
-                let paused = lock(&desktop.pause).left().is_some();
                 // Now, because some apps hide right after copying.
-                desktop.clipboard.capture(offer, desktop.paster.source(), paused, conn);
+                let source = desktop.paster.source();
+                let ignored =
+                    lock(&desktop.pause).left().is_some() || desktop.paster.comes_from(&desktop.excluded);
+                desktop.clipboard.capture(offer, source, ignored, conn);
             }
             Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
             _ => {}

@@ -1,6 +1,6 @@
 import QtQuick
 
-// The hints below the clips, or what matters more: the paste order, something to undo, or the pause.
+// The hints below the clips, or what matters more: the paste order, something to undo, an update, or the pause.
 Item {
     id: footer
 
@@ -11,16 +11,23 @@ Item {
     required property int ordered
     // How many clips can be brought back.
     required property int undoable
-    readonly property string mode: ordered > 0 ? "order" : undoable > 0 ? "undo" : pause >= 0 ? "pause" : hasClips ? "hints" : ""
+    // Whether a part of an older version is still running.
+    required property bool outdated
+    // The user wants to end that.
+    property bool restarting: false
+    readonly property string mode: ordered > 0 ? "order" : undoable > 0 ? "undo" : outdated ? "update" : pause >= 0 ? "pause" : hasClips ? "hints" : ""
 
     signal pasteClicked
     signal previewClicked
     signal actionsClicked
     signal keepClicked
     signal resumeClicked
+    signal restartClicked
     signal undoClicked
     signal startClicked
     signal unorderClicked
+
+    onOutdatedChanged: restarting = false
 
     height: Theme.footerHeight
     width: Theme.panelWidth
@@ -169,6 +176,45 @@ Item {
             y: 8
 
             onClicked: footer.undoClicked()
+        }
+    }
+    Item {
+        anchors.fill: parent
+        visible: footer.mode === "update"
+
+        Rectangle {
+            color: Theme.file
+            height: 18
+            radius: 2.5
+            width: 5
+            x: 16
+            y: 13
+        }
+        Label {
+            height: 16
+            size: 11
+            text: footer.restarting ? "Restarting…" : "Vstack was updated"
+            weight: 500
+            x: 28
+            y: 14
+        }
+        Pill {
+            back: "#ffffff"
+            backHover: Theme.fade(Theme.dark, 0.1)
+            height: 28
+            ink: Theme.dark
+            size: 11
+            text: "Restart"
+            visible: !footer.restarting
+            weight: 600
+            width: 68
+            x: 250
+            y: 8
+
+            onClicked: {
+                footer.restarting = true;
+                footer.restartClicked();
+            }
         }
     }
     Item {

@@ -1,5 +1,7 @@
 [Unit]
 Description=Vstack clipboard history
+# Or it would outlive a short logout, and an update would only replace the popup.
+PartOf=graphical-session.target
 
 [Service]
 Type=dbus

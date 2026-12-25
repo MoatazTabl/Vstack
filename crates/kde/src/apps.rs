@@ -1,8 +1,75 @@
-//! The icons of apps, found by the names that the history keeps.
+//! The installed apps, and their icons.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use vstack_ipc::APP_ID;
+
+/// An app that the user can pick, or did.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct App {
+    /// The name of its desktop file, or what its windows say if it has none.
+    pub id: String,
+    pub name: String,
+    #[serde(skip_deserializing)]
+    pub icon: String,
+    /// Whether it has a window now.
+    #[serde(skip_deserializing)]
+    pub open: bool,
+}
+
+/// What the windows of an app may say that they belong to, in small letters.
+pub fn window_ids(id: &str) -> Vec<String> {
+    ids_of(id, entry(id).as_deref().unwrap_or_default())
+}
+
+fn ids_of(id: &str, entry: &str) -> Vec<String> {
+    let class = value(entry, "StartupWMClass").filter(|class| !class.is_empty());
+    [Some(id), class].into_iter().flatten().map(str::to_lowercase).collect()
+}
+
+/// All apps in the menu, and those that have a window: they come first.
+pub fn list(running: &[String]) -> Vec<App> {
+    let files = folders().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
+    let files = files.filter_map(|file| {
+        let path = file.path();
+        let id = path.file_name()?.to_str()?.strip_suffix(".desktop")?.to_string();
+        Some((id, fs::read_to_string(path).ok()?))
+    });
+    pick(files, running)
+}
+
+fn pick(entries: impl Iterator<Item = (String, String)>, running: &[String]) -> Vec<App> {
+    let (mut seen, mut apps) = (HashSet::new(), Vec::new());
+    let mut left: Vec<&String> = running.iter().filter(|id| !id.is_empty() && *id != APP_ID).collect();
+    for (id, entry) in entries {
+        if !seen.insert(id.clone()) {
+            continue; // the user's own file replaces that of the system
+        }
+        let ids = ids_of(&id, &entry);
+        let open = left.iter().any(|window| ids.contains(&window.to_lowercase()));
+        let is = |key| value(&entry, key) == Some("true");
+        if value(&entry, "Type") != Some("Application") || is("Hidden") || is("NoDisplay") && !open {
+            continue;
+        }
+        left.retain(|window| !ids.contains(&window.to_lowercase()));
+        let get = |key| value(&entry, key).unwrap_or_default().to_string();
+        let name = Some(get("Name")).filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone());
+        apps.push(App { icon: get("Icon"), id, name, open });
+    }
+    let unknown: HashSet<&String> = left.into_iter().collect();
+    apps.extend(unknown.into_iter().map(|id| App {
+        id: id.clone(),
+        name: id.clone(),
+        icon: String::new(),
+        open: true,
+    }));
+    apps.sort_by_cached_key(|app| (!app.open, app.name.to_lowercase(), app.id.clone()));
+    apps
+}
 
 /// The desktop file of an app, if it has one.
 pub fn entry(app: &str) -> Option<String> {
@@ -69,6 +136,30 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_apps_come_first() {
+        let entries = [
+            ("b", "[Desktop Entry]\nType=Application\nName=Beta\nIcon=beta\n"),
+            ("a", "[Desktop Entry]\nType=Application\nName=alpha\n"),
+            ("a", "[Desktop Entry]\nType=Application\nName=Replaced\n"),
+            ("code", "[Desktop Entry]\nType=Application\nName=Code\nStartupWMClass=Code - OSS\n"),
+            ("helper", "[Desktop Entry]\nType=Application\nName=Helper\nNoDisplay=true\n"),
+            ("page", "[Desktop Entry]\nType=Link\nName=Page\n"),
+        ];
+        let entries = entries.map(|(id, entry)| (id.to_string(), entry.to_string()));
+        let running = ["code - oss", "unknown", "unknown", "", APP_ID].map(String::from);
+        let apps = pick(entries.into_iter(), &running);
+        let shown: Vec<_> = apps.iter().map(|app| (app.id.as_str(), app.name.as_str(), app.open)).collect();
+        let expected = [
+            ("code", "Code", true),
+            ("unknown", "unknown", true),
+            ("a", "alpha", false),
+            ("b", "Beta", false),
+        ];
+        assert_eq!(shown, expected);
+        assert_eq!(ids_of("code", "StartupWMClass=Code - OSS"), ["code", "code - oss"]);
+    }
 
     #[test]
     fn an_icon_is_found_by_the_name_of_the_app() {

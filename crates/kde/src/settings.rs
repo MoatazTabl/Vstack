@@ -1,10 +1,12 @@
 //! What the user picked in the settings window, except for the limits: those are the daemon's.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::apps::{self, App};
 use crate::state;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -13,11 +15,13 @@ pub struct Settings {
     pub animations: bool,
     /// Show a drop beside the pointer when something is copied.
     pub drop: bool,
+    /// Copies from these apps are never saved.
+    pub excluded: Vec<App>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { animations: true, drop: true }
+        Self { animations: true, drop: true, excluded: Vec::new() }
     }
 }
 
@@ -33,6 +37,20 @@ impl Settings {
             eprintln!("vstack-kde: the settings can't be read: {error}");
             Self::default()
         })
+    }
+
+    /// Start or stop ignoring what is copied in an app.
+    pub fn exclude(&mut self, app: App, exclude: bool) {
+        self.excluded.retain(|other| other.id != app.id);
+        if exclude {
+            self.excluded.push(app);
+            self.excluded.sort_by_cached_key(|app| app.name.to_lowercase());
+        }
+    }
+
+    /// What the windows of the excluded apps say that they belong to.
+    pub fn excluded_ids(&self) -> HashSet<String> {
+        self.excluded.iter().flat_map(|app| apps::window_ids(&app.id)).collect()
     }
 
     pub fn write(&self, file: Option<&Path>) -> std::io::Result<()> {
@@ -51,11 +69,17 @@ mod tests {
         let file = Some(folder.join("settings.json"));
         let file = file.as_deref();
         assert_eq!(Settings::read(file), Settings::default());
-        let changed = Settings { drop: false, ..Settings::default() };
+        let mut changed = Settings { drop: false, ..Settings::default() };
+        let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..App::default() };
+        changed.exclude(app("no.such.B", "b"), true);
+        changed.exclude(app("no.such.A", "A"), true);
+        changed.exclude(app("no.such.B", "b"), true);
+        assert_eq!(changed.excluded, [app("no.such.A", "A"), app("no.such.B", "b")]);
+        assert_eq!(changed.excluded_ids(), ["no.such.a", "no.such.b"].map(String::from).into());
         changed.write(file).unwrap();
         assert_eq!(Settings::read(file), changed);
         fs::write(file.unwrap(), r#"{"animations": false, "later": 1}"#).unwrap();
-        assert_eq!(Settings::read(file), Settings { animations: false, drop: true });
+        assert_eq!(Settings::read(file), Settings { animations: false, ..Settings::default() });
         fs::write(file.unwrap(), "{").unwrap();
         assert_eq!(Settings::read(file), Settings::default());
         fs::remove_dir_all(folder).unwrap();

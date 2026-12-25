@@ -1,6 +1,7 @@
 //! What only a Wayland client can do: watch the clipboard, fill it, and press the paste keys. It has a
 //! connection and a thread of its own, next to those of Qt.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -43,21 +44,31 @@ pub enum Order {
     Paste,
     /// KDE's own clipboard went away.
     ExpectPutBack,
+    /// Don't save copies from the apps with these ids.
+    Exclude(HashSet<String>),
+    /// Tell which apps have a window.
+    Running,
 }
 
 pub struct Desktop {
     pub clipboard: Clipboard,
     pub paster: Paster,
     pub pause: Arc<Mutex<Pause>>,
+    /// The ids of the apps whose copies are never saved.
+    pub excluded: HashSet<String>,
     news: Mailbox,
 }
 
 /// Returns once it is ready, or tells why it isn't.
-pub fn start(pause: Arc<Mutex<Pause>>, news: Mailbox) -> Result<Sender<Order>, String> {
+pub fn start(
+    pause: Arc<Mutex<Pause>>,
+    excluded: HashSet<String>,
+    news: Mailbox,
+) -> Result<Sender<Order>, String> {
     let (started, starts) = mpsc::channel();
     thread::spawn(move || {
         let ready = started.clone();
-        if let Err(error) = run(pause, news, &ready)
+        if let Err(error) = run(pause, excluded, news, &ready)
             && started.send(Err(error.to_string())).is_err()
         {
             eprintln!("vstack-kde: the connection to KDE ended: {error}");
@@ -69,6 +80,7 @@ pub fn start(pause: Arc<Mutex<Pause>>, news: Mailbox) -> Result<Sender<Order>, S
 
 fn run(
     pause: Arc<Mutex<Pause>>,
+    excluded: HashSet<String>,
     news: Mailbox,
     ready: &mpsc::Sender<Result<Sender<Order>, String>>,
 ) -> Result<(), Box<dyn Error>> {
@@ -81,7 +93,7 @@ fn run(
     let mut clipboard = Clipboard::new(&globals, &qh, copies)?;
     let seat: WlSeat = globals.bind(&qh, 1..=1, Quiet)?;
     clipboard.watch(&seat, &qh);
-    let mut desktop = Desktop { clipboard, paster: Paster::new(&globals, &qh), pause, news };
+    let mut desktop = Desktop { clipboard, paster: Paster::new(&globals, &qh), pause, excluded, news };
     events.handle().insert_source(copied, |event, (), desktop| {
         if let Event::Msg((item, files, app)) = event {
             desktop.news.send(News::Copied(item, files, app));
@@ -109,6 +121,8 @@ impl Desktop {
                 self.clipboard.offer_next(&item, &files, number, self.news.clone(), qh);
             }
             Order::ExpectPutBack => self.clipboard.expect_put_back(),
+            Order::Exclude(apps) => self.excluded = apps,
+            Order::Running => self.news.send(News::Running(self.paster.running())),
             Order::Remember => self.paster.remember(),
             Order::Restore => {
                 let _ = events.insert_source(Timer::from_duration(CLOSE_DELAY), |_, (), desktop| {
