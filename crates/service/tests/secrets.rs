@@ -1,7 +1,9 @@
 //! What the service does with passwords, keys and codes, and with a history that it can't read.
 
 use std::path::PathBuf;
-use std::{env, fs, process};
+use std::sync::Arc;
+use std::time::Duration;
+use std::{env, fs, process, thread};
 
 use vstack_service::{Error, Service};
 
@@ -15,6 +17,15 @@ fn folder(name: &str) -> PathBuf {
 
 fn copy(service: &Service, id: &str, text: &str) {
     service.add(id.into(), text.into(), false, vec![(TEXT.into(), text.into())]).unwrap();
+}
+
+/// Its threads may still finish something after the last one lets go of it.
+fn stop(service: Arc<Service>) {
+    let left = Arc::downgrade(&service);
+    drop(service);
+    while left.strong_count() > 0 {
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn hidden(service: &Service) -> (Vec<String>, Vec<String>) {
@@ -71,7 +82,7 @@ fn a_newer_history_is_refused_but_not_replaced() {
     let folder = folder("later");
     let service = Service::start(&folder, |_| {}).unwrap();
     copy(&service, "a", "kept");
-    drop(service);
+    stop(service);
     let path = folder.join("history.db");
     // SQLite keeps the version there, and a file of its own would be a dependency.
     let mut bytes = fs::read(&path).unwrap();
@@ -89,7 +100,7 @@ fn a_newer_history_is_refused_but_not_replaced() {
         assert!(matches!(service.clear(), Err(Error::Newer)));
     }
     assert_eq!(service.damaged_file(), "");
-    drop(service);
+    stop(service);
     assert!(fs::read(&path).unwrap() == bytes, "not one byte is different");
     assert_eq!(files(), before, "nothing new is started");
 
@@ -97,6 +108,6 @@ fn a_newer_history_is_refused_but_not_replaced() {
     fs::write(&path, &bytes).unwrap();
     let service = Service::start(&folder, |_| {}).unwrap();
     assert_eq!(service.recent(0, 10).unwrap()[0].text, "kept");
-    drop(service);
+    stop(service);
     let _ = fs::remove_dir_all(folder);
 }
