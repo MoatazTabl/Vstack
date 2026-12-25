@@ -14,9 +14,9 @@ use vstack_ipc::{APP_ID, BUILD, Item, Match, OBJECT_PATH};
 use zbus::{Connection, Variant, fdo, proxy};
 use zbus::{Fd, OwnedFd, OwnedObjectPath};
 
+use crate::clipboard::Copied;
 use crate::files::Known;
 use crate::large::{self, Files};
-use crate::paste::App;
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
 use crate::{Mailbox, apps, shortcut, state, tray};
 
@@ -63,7 +63,9 @@ pub enum Showing {
 
 pub enum News {
     /// Something was copied, probably in this app.
-    Copied(Item, Files, App),
+    Copied(Copied),
+    /// The window that was pasted into is gone, or did not get the focus back.
+    NotPasted,
     /// Where items were copied from, and when they were last used. Sent before the items themselves.
     Origins(Vec<Origin>),
     /// The latest items, newest first, and after this many of them the other pinned ones. Sent at the start

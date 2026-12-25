@@ -2,6 +2,7 @@
 //! when the shortcut is pressed. The interface is in `ui/`.
 
 mod apps;
+mod arrivals;
 mod bus;
 mod clipboard;
 mod desktop;
@@ -32,7 +33,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 
 use apps::Icons;
+use arrivals::Arrivals;
 use bus::{Limits, News, Request, Showing};
+use clipboard::Copied;
 use desktop::Order;
 use face::{Around, Secret};
 use files::Known;
@@ -80,6 +83,7 @@ pub struct App {
     /// Whether the first start still has to be shown.
     is_new: bool,
     list: List,
+    arrivals: Arrivals,
     /// Whether older items were asked for.
     loading_older: bool,
     icons: Icons,
@@ -276,6 +280,7 @@ fn main() -> ExitCode {
         settings,
         is_new: state::file("welcomed").is_some_and(|file| !file.exists()),
         list: List::default(),
+        arrivals: Arrivals::default(),
         loading_older: false,
         icons: Icons::default(),
         sequence: Sequence::default(),
@@ -306,13 +311,31 @@ impl App {
     /// Returns whether the list is different now.
     fn hear(&mut self, news: News) -> bool {
         match news {
-            News::Copied(item, files, app) => {
+            News::Copied(Copied { number, item, files, app }) => {
                 large::remember(&item.id, &files);
                 let change = self.list.add(item, files);
                 self.change(Some(change));
                 let origin = self.list.copied_from(app.name, app.id);
                 self.change(origin);
-                let _ = self.pointer.send(());
+                let id = self.list.latest().map(|item| item.id.clone()).unwrap_or_default();
+                let newer = self.arrivals.arrived(number, id);
+                // The drop is for what was copied just now.
+                if newer.is_empty() {
+                    let _ = self.pointer.send(());
+                }
+                for item in newer {
+                    if let Some(item) = self.list.recent(&item).cloned() {
+                        let change = self.list.touch(item);
+                        self.change(Some(change));
+                    }
+                }
+            }
+            News::NotPasted => {
+                eprintln!("vstack-kde: nothing was pasted: the window did not get the focus back");
+                bus::notify(
+                    "Nothing was pasted, because the window is not in front anymore. The copy is on the clipboard.",
+                );
+                return false;
             }
             News::Pointer(x, y) => {
                 if self.settings.drop {

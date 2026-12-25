@@ -6,6 +6,7 @@
 # before it is pasted, and passwords and keys, and with PART=days only older copies, links, the menu in the
 # system tray and the settings. That one also needs sqlite3 or python3. PART=start tries the first start, the
 # shortcut, excluded apps, and with OLD=folder also an update while the daemon of another build is running.
+# PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`.
 # With BIN=target/debug it tries the programs in that folder instead of the installed ones.
 # Needs kwin, kwrite, wl-clipboard and busctl. Not as root.
 set -u
@@ -278,6 +279,52 @@ if [ "${PART:-}" = images ]; then
         "$(find "$XDG_RUNTIME_DIR/vstack/images" -type f | wc -l) $(find ~/Pictures -type f | wc -l)"
     # Reading the first image above counted as a paste, so the second one was next.
     same 'but what is on the clipboard stays whole' image/png ~/large.png
+    [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = slow ]; then
+    slow=$(dirname "$press")/slow
+    count() { vstack Search su "$1" 9 | cut -d' ' -f2; }
+    # An app that needs 1.2 seconds, while something else is copied.
+    "$slow" 6 200 firstslow & sleep 0.4
+    printf secondfast | wl-copy; sleep 0.3
+    expect 'a copy does not wait for a slow one before it' '0 1' "$(count firstslow) $(count secondfast)"
+    sleep 1.4
+    expect 'the slow one is saved too' '1 1' "$(count firstslow) $(count secondfast)"
+    press move 640,360 click wait 300 $open wait 500 key 28 wait 600
+    check 'and the newer one stays first' secondfast
+    press $open wait 500 key 108 wait 100 key 28 wait 600
+    check 'with the older one below it' secondfastfirstslow
+    # The pause counts from when something is copied, not from when it was read.
+    "$slow" 6 200 thirdslow & sleep 0.4
+    press $open wait 400 key 29+42+25 wait 200 key 1 wait 200 # Ctrl+Shift+P
+    sleep 1.2
+    expect 'what was copied before a pause is saved' 1 "$(count thirdslow)"
+    "$slow" 6 200 fourthslow & sleep 0.4
+    press $open wait 400 key 29+42+25 wait 200 key 1 wait 200
+    sleep 1.4
+    expect 'and never what was copied during one' 0 "$(count fourthslow)"
+    "$slow" 6 100 hiddenslow secret & sleep 1.2
+    "$slow" 6 100 maybeslow emptysecret & sleep 1.2
+    expect 'nothing that a password manager marks, even without an answer' '0 0' "$(count hiddenslow) $(count maybeslow)"
+    "$slow" 0 0 hungapp & sleep 0.3
+    printf plaintext | wl-copy; sleep 0.4
+    expect 'an app that never answers holds nothing up' '0 1' "$(count hungapp) $(count plaintext)"
+    sleep 10.5
+    expect 'and is given up' '*could not read a copy: the app stopped answering*' "$(cat ~/vstack.log)"
+
+    # The window that was in front closes while the popup is open. KDE gives the focus to the one behind it.
+    press move 640,360 click wait 200 key 29+30 key 28 wait 300
+    echo > ~/other.txt
+    kwrite ~/other.txt > /dev/null 2>&1 &
+    other=$!; sleep 2.5
+    press $open wait 500; kill $other; sleep 0.6
+    press key 28 wait 2200
+    check 'nothing is pasted into another window' ''
+    expect 'the user hears about it' '*nothing was pasted*' "$(cat ~/vstack.log)"
+    expect 'and the copy is on the clipboard' plaintext "$(wl-paste --no-newline)"
+    press move 640,360 click wait 300 $open wait 500 key 28 wait 600
+    check 'the next paste works again' plaintext
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi

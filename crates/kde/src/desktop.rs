@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::delegate_dispatch2;
 use smithay_client_toolkit::dispatch2::Dispatch2;
@@ -23,13 +23,13 @@ use crate::Mailbox;
 use crate::bus::News;
 use crate::clipboard::Clipboard;
 use crate::large::Files;
-use crate::paste::Paster;
+use crate::paste::{Paster, Step};
 use crate::pause::Pause;
 
 /// The popup is gone by then, for KDE too.
 const CLOSE_DELAY: Duration = Duration::from_millis(10);
-/// Qt apps ignore shortcuts that arrive together with the focus.
-const FOCUS_DELAY: Duration = Duration::from_millis(50);
+/// How often to look whether the app has the focus again.
+const LOOK: Duration = Duration::from_millis(10);
 
 pub enum Order {
     /// Put this on the clipboard, or only its text. The last one is whether it is secret.
@@ -40,7 +40,7 @@ pub enum Order {
     Remember,
     /// Give it back.
     Restore,
-    /// Press the paste keys in the app that gets the focus now.
+    /// Press the paste keys once the window with the remembered focus has it again.
     Paste,
     /// KDE's own clipboard went away.
     ExpectPutBack,
@@ -95,8 +95,8 @@ fn run(
     clipboard.watch(&seat, &qh);
     let mut desktop = Desktop { clipboard, paster: Paster::new(&globals, &qh), pause, excluded, news };
     events.handle().insert_source(copied, |event, (), desktop| {
-        if let Event::Msg((item, files, app)) = event {
-            desktop.news.send(News::Copied(item, files, app));
+        if let Event::Msg(copied) = event {
+            desktop.news.send(News::Copied(copied));
         }
     })?;
     let (orders, ordered) = channel::channel();
@@ -131,8 +131,13 @@ impl Desktop {
                 });
             }
             Order::Paste => {
-                let _ = events.insert_source(Timer::from_duration(FOCUS_DELAY), |_, (), desktop| {
-                    desktop.paster.paste();
+                self.paster.wait();
+                let _ = events.insert_source(Timer::from_duration(LOOK), |_, (), desktop| {
+                    match desktop.paster.step(Instant::now()) {
+                        Step::Wait => return TimeoutAction::ToDuration(LOOK),
+                        Step::Press => desktop.paster.press(),
+                        Step::GiveUp => desktop.news.send(News::NotPasted),
+                    }
                     TimeoutAction::Drop
                 });
             }

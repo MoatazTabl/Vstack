@@ -147,6 +147,15 @@ impl List {
         Change::secret(id, secret)
     }
 
+    pub fn latest(&self) -> Option<&Item> {
+        self.items.first()
+    }
+
+    /// One of the recent items, also if the popup doesn't show it.
+    pub fn recent(&self, id: &str) -> Option<&Item> {
+        self.items.iter().find(|item| item.id == id)
+    }
+
     /// The latest copy came from the app with this name and id.
     pub fn copied_from(&mut self, app: String, source: String) -> Option<Change> {
         let id = self.items.first()?.id.clone();

@@ -3,11 +3,11 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use smithay_client_toolkit::reexports::client::backend::ObjectData;
@@ -49,6 +49,9 @@ const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
 /// the marker.
 const LOGIN: Duration = Duration::from_secs(15);
 const LOGIN_REST: Duration = Duration::from_secs(1);
+/// An app that hands over nothing for this long has stopped answering. A large copy may take much longer,
+/// as long as some of it keeps coming.
+const PATIENCE: Duration = Duration::from_secs(10);
 /// Programs that watch the clipboard read a new copy at once. Nobody pastes this fast.
 const TOO_FAST: Duration = Duration::from_millis(100);
 /// Some apps read a copy more than once to paste it.
@@ -64,12 +67,21 @@ const SOURCES: [(&str, &[&str]); 3] = [
 const IMAGES: [&str; 6] =
     ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml", "image/bmp"];
 
+/// A copy that was read completely.
+pub struct Copied {
+    /// Higher than those of all copies that were made before.
+    pub number: u64,
+    pub item: Item,
+    pub files: Files,
+    pub app: App,
+}
+
 pub struct Clipboard {
     manager: ExtDataControlManagerV1,
     device: Option<ExtDataControlDeviceV1>,
-    copies: Sender<(Item, Files, App)>,
-    /// Counts the copies, so one that was replaced while it was read can be dropped.
-    latest: Arc<AtomicU64>,
+    copies: Sender<Copied>,
+    /// Counts the copies, because they aren't always complete in the order they were made.
+    count: u64,
     /// Until when the first copy may be one that was put back at login.
     login: Option<Instant>,
 }
@@ -78,16 +90,10 @@ impl Clipboard {
     pub fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Desktop>,
-        copies: Sender<(Item, Files, App)>,
+        copies: Sender<Copied>,
     ) -> Result<Self, BindError> {
         let manager = globals.bind(qh, 1..=1, Quiet)?;
-        Ok(Self {
-            manager,
-            device: None,
-            copies,
-            latest: Arc::default(),
-            login: Some(Instant::now() + LOGIN),
-        })
+        Ok(Self { manager, device: None, copies, count: 0, login: Some(Instant::now() + LOGIN) })
     }
 
     pub fn watch(&mut self, seat: &WlSeat, qh: &QueueHandle<Desktop>) {
@@ -157,18 +163,21 @@ impl Clipboard {
         if self.login.take().is_some_and(|end| now < end) || ignored {
             return offer.destroy();
         }
-        let number = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
-        let (latest, copies, conn) = (self.latest.clone(), self.copies.clone(), conn.clone());
-        // A thread, because the other app decides how long this takes.
+        self.count += 1;
+        let (number, copies, conn) = (self.count, self.copies.clone(), conn.clone());
+        // A thread, because the other app decides how long this takes. It goes on after something else was
+        // copied. What is only asked for then comes back empty.
         thread::spawn(move || {
-            match read(&offer, &conn) {
-                Ok(Some((item, files))) if latest.load(Ordering::Relaxed) == number => {
-                    if let Some(extension) = extension(&offer, &conn) {
+            // Before anything else, while there is an answer.
+            let extension = extension(&offer, &conn);
+            match extension.and_then(|extension| Ok((extension, read(&offer, &conn)?))) {
+                Ok((extension, Some((item, files)))) => {
+                    if let Some(extension) = extension {
                         app.id = format!("{} {extension}", app.id);
                     }
-                    let _ = copies.send((item, files, app));
+                    let _ = copies.send(Copied { number, item, files, app });
                 }
-                Ok(_) => {}
+                Ok((_, None)) => {}
                 Err(error) => eprintln!("vstack-kde: could not read a copy: {error}"),
             }
             offer.destroy();
@@ -177,13 +186,17 @@ impl Clipboard {
     }
 }
 
-/// The browser extension that this was copied from. Not the page: that is nobody's business.
-fn extension(offer: &ExtDataControlOfferV1, conn: &Connection) -> Option<String> {
+/// The browser extension that this was copied from. Not the page: that is nobody's business. It may be a
+/// password manager, so without an answer this fails, and nothing is saved.
+fn extension(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<String>> {
     if !mimes(offer).iter().any(|mime| mime == PAGE) {
-        return None;
+        return Ok(None);
     }
-    let address = transfer(offer, PAGE, (EXTENSION.len() + EXTENSION_ID) as u64, conn).ok()?;
-    String::from_utf8(address).ok().filter(|address| address.starts_with(EXTENSION))
+    let address = transfer(offer, PAGE, (EXTENSION.len() + EXTENSION_ID) as u64, conn)?;
+    if address.is_empty() {
+        return Err(io::Error::other("the browser didn't tell where it comes from"));
+    }
+    Ok(String::from_utf8(address).ok().filter(|address| address.starts_with(EXTENSION)))
 }
 
 /// What to offer for an item: every saved format, or only its text.
@@ -219,8 +232,12 @@ fn read(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<(
     if offers(MARKER) {
         return Ok(None);
     }
-    if offers(HINT) && transfer(offer, HINT, 64, conn)?.starts_with(b"secret") {
-        return Ok(None);
+    if offers(HINT) {
+        let hint = transfer(offer, HINT, 64, conn)?;
+        // No answer may mean that something else was copied by now, not that this is harmless.
+        if hint.is_empty() || hint.starts_with(b"secret") {
+            return Ok(None);
+        }
     }
     let image = IMAGES.iter().find(|name| offers(name)).map(ToString::to_string);
     let image = image.or_else(|| offered.iter().find(|mime| is_image(mime)).cloned());
@@ -345,11 +362,28 @@ impl Copy {
     }
 }
 
-fn open(offer: &ExtDataControlOfferV1, mime: &str, conn: &Connection) -> io::Result<io::PipeReader> {
-    let (reader, writer) = io::pipe()?;
+fn open(offer: &ExtDataControlOfferV1, mime: &str, conn: &Connection) -> io::Result<Patient> {
+    let (pipe, writer) = io::pipe()?;
     offer.receive(mime.to_string(), writer.as_fd());
     conn.flush().map_err(io::Error::other)?;
-    Ok(reader)
+    Ok(Patient { pipe, patience: PATIENCE })
+}
+
+/// Reads what another app writes, for as long as something keeps coming.
+struct Patient {
+    pipe: io::PipeReader,
+    patience: Duration,
+}
+
+impl Read for Patient {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let patience = Timespec::try_from(self.patience).map_err(io::Error::other)?;
+        // A signal may interrupt this. Whoever reads tries again then.
+        if poll(&mut [PollFd::new(&self.pipe, PollFlags::IN)], Some(&patience))? == 0 {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the app stopped answering"));
+        }
+        self.pipe.read(bytes)
+    }
 }
 
 /// The start of something that isn't large.
@@ -504,6 +538,29 @@ mod tests {
         assert_eq!(all[1], (GNOME_FILES.into(), "copy\nfile:///tmp/a%20b\nfile:///c".into()));
         assert_eq!(all[2], (TEXT.into(), "/tmp/a b\n/c".into()));
         assert_eq!(offered(&list, "", true), [all[2].clone()]);
+    }
+
+    /// Reads from an app that writes this many parts, this far apart, and then waits before it is done.
+    fn read_from(parts: usize, pause: u64, rest: u64) -> io::Result<usize> {
+        let (pipe, mut writer) = io::pipe().unwrap();
+        let app = thread::spawn(move || {
+            for _ in 0..parts {
+                thread::sleep(Duration::from_millis(pause));
+                let _ = writer.write_all(b"part");
+            }
+            thread::sleep(Duration::from_millis(rest));
+        });
+        let read = Patient { pipe, patience: Duration::from_millis(250) }.read_to_end(&mut Vec::new());
+        app.join().unwrap();
+        read
+    }
+
+    #[test]
+    fn a_slow_app_has_time_as_long_as_it_goes_on() {
+        assert_eq!(read_from(12, 50, 0).unwrap(), 48, "much longer than it may be silent");
+        assert_eq!(read_from(1, 0, 600).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(read_from(0, 0, 600).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(read_from(0, 0, 0).unwrap(), 0);
     }
 
     #[test]

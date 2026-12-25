@@ -23,6 +23,10 @@ const LEFT_SHIFT: u32 = 42;
 const V: u32 = 47;
 const ACTIVE: u32 = 1;
 const HIDING: Duration = Duration::from_millis(500);
+/// Qt apps ignore shortcuts that arrive together with the focus.
+const SETTLE: Duration = Duration::from_millis(40);
+/// KDE gives the focus back at once, unless something else took it or the window is gone.
+const PATIENCE: Duration = Duration::from_millis(1500);
 
 /// Where something was copied.
 #[derive(Default)]
@@ -40,6 +44,27 @@ pub struct Paster {
     before: Option<(String, Instant)>,
     /// The window that had the focus when the popup opened.
     remembered: Option<OrgKdePlasmaWindow>,
+    /// Since when a paste waits for it.
+    waiting: Instant,
+}
+
+/// What to do about a paste that waits.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    Wait,
+    Press,
+    /// Another window would get the keys.
+    GiveUp,
+}
+
+/// The window that is pasted into.
+enum Target {
+    /// None had the focus, only something like the desktop or a search bar. KDE tells nothing about those.
+    Unknown,
+    Closed,
+    Unfocused,
+    /// Since then.
+    Focused(Instant),
 }
 
 #[derive(Default)]
@@ -47,7 +72,8 @@ struct Window {
     /// Missing until the first event.
     window: Option<OrgKdePlasmaWindow>,
     app: String,
-    active: bool,
+    /// Since when it has the focus.
+    active: Option<Instant>,
 }
 
 impl Paster {
@@ -61,12 +87,12 @@ impl Paster {
         }
         // It keeps reporting windows by itself.
         let _: Result<OrgKdePlasmaWindowManagement, _> = globals.bind(qh, 13..=16, Windows);
-        Self { keyboard, windows: HashMap::new(), before: None, remembered: None }
+        Self { keyboard, windows: HashMap::new(), before: None, remembered: None, waiting: Instant::now() }
     }
 
     /// The id of the app that has the focus.
     fn app(&self) -> Option<&str> {
-        self.windows.values().find(|window| window.active).map(|window| window.app.as_str())
+        self.windows.values().find(|window| window.active.is_some()).map(|window| window.app.as_str())
     }
 
     /// Where a new copy most likely comes from: Wayland doesn't tell.
@@ -96,25 +122,59 @@ impl Paster {
     }
 
     pub fn remember(&mut self) {
-        let active = self.windows.values().find(|window| window.active);
+        let active = self.windows.values().find(|window| window.active.is_some());
         self.remembered = active.and_then(|window| window.window.clone());
     }
 
     /// Give the focus back. KDE only does that by itself if the popup was on the same screen.
     pub fn restore(&mut self) {
-        let window = self.remembered.take().filter(|window| self.windows.contains_key(&window.id()));
+        let window = self.remembered.as_ref().filter(|window| self.windows.contains_key(&window.id()));
         if let Some(window) = window {
             window.set_state(ACTIVE, ACTIVE);
         }
     }
 
-    pub fn paste(&self) {
+    /// A paste begins to wait for the focus.
+    pub fn wait(&mut self) {
+        self.waiting = Instant::now();
+    }
+
+    pub fn step(&self, now: Instant) -> Step {
+        let target = match &self.remembered {
+            None => Target::Unknown,
+            Some(window) => match self.windows.get(&window.id()) {
+                None => Target::Closed,
+                Some(Window { active: None, .. }) => Target::Unfocused,
+                Some(Window { active: Some(since), .. }) => Target::Focused(*since),
+            },
+        };
+        step(target, self.waiting, now)
+    }
+
+    pub fn press(&self) {
         let Some(keyboard) = &self.keyboard else { return };
         let app = self.app();
         let keys: &[u32] =
             if app.is_some_and(is_terminal) { &[LEFT_CTRL, LEFT_SHIFT, V] } else { &[LEFT_CTRL, V] };
         keys.iter().for_each(|&key| keyboard.keyboard_key(key, 1));
         keys.iter().rev().for_each(|&key| keyboard.keyboard_key(key, 0));
+    }
+}
+
+fn step(target: Target, waiting: Instant, now: Instant) -> Step {
+    let press = |since: Instant| if now >= since + SETTLE { Step::Press } else { Step::Wait };
+    match target {
+        Target::Unknown => press(waiting),
+        Target::Closed => Step::GiveUp,
+        Target::Unfocused => {
+            if now >= waiting + PATIENCE {
+                Step::GiveUp
+            } else {
+                Step::Wait
+            }
+        }
+        // It may have it since before the popup opened, if KDE never took it away.
+        Target::Focused(since) => press(since.max(waiting)),
     }
 }
 
@@ -160,18 +220,42 @@ impl Dispatch2<OrgKdePlasmaWindow, Desktop> for Details {
                 let known = windows.entry(window.id()).or_default();
                 known.window = Some(window.clone());
                 let active = flags & ACTIVE != 0;
-                if known.active && !active {
+                if known.active.is_some() && !active {
                     desktop.paster.before = Some((known.app.clone(), Instant::now()));
                 }
-                known.active = active;
+                known.active = active.then(|| known.active.unwrap_or_else(Instant::now));
             }
             Event::Unmapped => {
-                if let Some(known) = windows.remove(&window.id()).filter(|known| known.active) {
+                if let Some(known) = windows.remove(&window.id()).filter(|known| known.active.is_some()) {
                     desktop.paster.before = Some((known.app, Instant::now()));
                 }
                 window.destroy();
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_only_pressed_in_the_window_from_before() {
+        let start = Instant::now();
+        let at = |milliseconds| start + Duration::from_millis(milliseconds);
+        let step = |target, now| step(target, start, at(now));
+        assert_eq!(step(Target::Unfocused, 1000), Step::Wait, "a slow computer");
+        assert_eq!(step(Target::Unfocused, 1500), Step::GiveUp);
+        assert_eq!(step(Target::Closed, 0), Step::GiveUp);
+        assert_eq!(step(Target::Focused(at(1000)), 1010), Step::Wait, "the app has to notice");
+        assert_eq!(step(Target::Focused(at(1000)), 1040), Step::Press);
+        assert_eq!(step(Target::Focused(at(1490)), 1530), Step::Press, "just in time");
+        assert_eq!((step(Target::Unknown, 10), step(Target::Unknown, 40)), (Step::Wait, Step::Press));
+        let before = start.checked_sub(Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            (step(Target::Focused(before), 10), step(Target::Focused(before), 40)),
+            (Step::Wait, Step::Press)
+        );
     }
 }

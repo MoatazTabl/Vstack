@@ -52,6 +52,8 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
 - **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
 
+Vstack only presses the paste keys in the window that you came from. If that is gone, or doesn't get the focus back, nothing is pasted, and Vstack tells you that the copy waits on the clipboard. An app that hands over nothing for 10 seconds has stopped answering, so its copy isn't saved. Large copies may take longer, as long as they go on.
+
 KDE's own clipboard history keeps working next to it, in the system tray, and keeps its own list. After removing Vstack, give it Meta+V back in System Settings if you want to. Removing a copy in Vstack doesn't remove it there. KDE also puts its latest copy back on the clipboard at login. Vstack doesn't save that again. Your own first copy can be mistaken for it in the 15 seconds after login or a restart of Plasma; copy it again if it is missing.
 
 ## Install on CachyOS or Arch Linux: GNOME
