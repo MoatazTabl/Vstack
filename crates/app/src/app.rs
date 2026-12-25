@@ -58,6 +58,8 @@ pub struct App {
     messages: Vec<Value>,
     /// The rows that it has.
     shown: Vec<Value>,
+    /// The id of the selected one while there is a query, or empty for the first one.
+    selected: String,
 }
 
 /// How to paste an item.
@@ -98,6 +100,10 @@ enum Call {
     },
     Search {
         text: String,
+    },
+    /// This row of the matches is selected now, so it has to stay where it is.
+    Select {
+        id: String,
     },
     /// Show what the last search found, before a key does something with it.
     Settle,
@@ -243,6 +249,7 @@ impl App {
             looking: false,
             messages: Vec::new(),
             shown: Vec::new(),
+            selected: String::new(),
         };
         app.messages.push(json!({"light": app.is_light()}));
         app.show(true);
@@ -330,7 +337,7 @@ impl App {
                 return false;
             }
             News::Found(number, items) if number == self.searches.load(Ordering::Relaxed) => {
-                self.list.found(items);
+                self.list.found(items, &self.selected);
             }
             News::Older(after, items) => {
                 // Not if the popup was closed, or the list changed at its end.
@@ -455,6 +462,9 @@ impl App {
             self.list.finish_search(HashMap::new()); // it looks through the rest itself
             restart = true;
         }
+        if restart {
+            self.selected.clear();
+        }
         let ids = (0..self.list.len()).filter_map(|index| Some(self.list.get(index)?.id.as_str()));
         self.learn_icons(ids.map(|id| self.list.origin(id).0.to_string()).collect());
         let items = || (0..self.list.len()).filter_map(|index| self.list.get(index));
@@ -519,6 +529,7 @@ impl App {
                 self.search(String::new());
             }
             Call::Search { text } => self.search(text),
+            Call::Select { id } => self.selected = id,
             Call::Settle if self.looking => self.show(true),
             Call::Settle => {}
             Call::Tab { tab } => {
@@ -545,6 +556,9 @@ impl App {
             Call::Mark { id, secret } => {
                 let change = self.list.mark(id, secret);
                 self.change(Some(change));
+                if !secret {
+                    self.search_all(); // what it found said nothing about this one
+                }
                 self.show(false);
             }
             Call::Delete { id } => {

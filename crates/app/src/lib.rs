@@ -11,7 +11,6 @@ pub mod settings;
 pub mod shortcut;
 mod ui;
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -130,7 +129,7 @@ pub enum Showing {
 
 pub enum News {
     /// Which of the recent items match the search with this number.
-    Matching(u64, HashMap<String, bool>),
+    Matching(u64, vstack_logic::list::Matching),
     /// Something was copied, probably in this app.
     Copied(Copied),
     /// The window that was pasted into is gone, or did not get the focus back.

@@ -5,14 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params};
-use vstack_kind::Kind;
+use vstack_kind::{Kind, fold};
 
 use crate::memory::Index;
-use crate::search::fold;
+use crate::words::searchable;
 use crate::{Error, Item, Result, is_damage, large};
-
-/// shortcut: only the start of a very long text is searchable, raise it if someone misses a match
-const SEARCHABLE_CHARS: usize = 100_000;
 
 /// The latest items only expire because of their age. What was just copied has to stay, even if the
 /// pinned items alone are over the other limits.
@@ -169,10 +166,10 @@ END;
 
 pub struct Store {
     pub(crate) db: Connection,
-    /// Every distinct word, one per line. Read on the first typo search after a change.
-    pub(crate) vocabulary: Option<String>,
-    /// Used instead of the indexes in the file, if it is there.
+    /// What isn't in the file. It is made for the first search.
     pub(crate) index: Option<Index>,
+    /// Whether it is also used instead of the index in the file.
+    pub(crate) is_in_memory: bool,
     last_batch: i64,
     /// Where large contents are.
     folder: PathBuf,
@@ -237,9 +234,15 @@ impl Store {
             find_kinds(&tx)?;
             tx.commit()?;
         }
+        if version < 7 {
+            let tx = db.transaction()?;
+            fold_digits(&tx)?;
+            tx.execute_batch("PRAGMA user_version = 7")?;
+            tx.commit()?;
+        }
         let last_batch =
             db.query_row("SELECT coalesce(max(abs(batch)), 0) FROM removed", [], |row| row.get(0))?;
-        let store = Self { db, vocabulary: None, index: None, last_batch, folder };
+        let store = Self { db, index: None, is_in_memory: false, last_batch, folder };
         let _ = store.sweep(); // what a crash left behind. It is tried again
         Ok(store)
     }
@@ -247,13 +250,13 @@ impl Store {
     /// Search with an index in memory from now on, instead of the ones in the file. They find the same.
     /// This is a prototype, to compare them: the ones in the file are still kept up to date.
     pub fn search_in_memory(&mut self) -> Result<()> {
-        self.index = Some(Index::load(&mut self.db)?);
-        Ok(())
+        self.is_in_memory = true;
+        self.index = None;
+        self.read_words()
     }
 
     /// After something was deleted, so that it isn't in memory any longer than in the file.
     fn forget(&mut self) -> Result<()> {
-        self.vocabulary = None;
         match &mut self.index {
             Some(index) => index.refresh(&self.db),
             None => Ok(()),
@@ -276,7 +279,6 @@ impl Store {
     }
 
     fn insert(&mut self, item: &Item, files: &[&File]) -> Result<Added> {
-        self.vocabulary = None;
         let size: usize = item.formats.iter().map(|(_, data)| data.len()).sum();
         let tx = self.db.transaction()?;
         let replaced;
@@ -291,7 +293,7 @@ impl Store {
             }
             None => {
                 replaced = tx.execute("DELETE FROM items WHERE id = ?", [&item.id])?;
-                let folded = fold(item.text.chars().take(SEARCHABLE_CHARS));
+                let folded = fold(searchable(&item.text).chars());
                 let mimes = item.formats.iter().map(|(mime, _)| mime);
                 let kind = Kind::of_formats(mimes.chain(item.large.iter().map(|(mime, _)| mime)), &item.text);
                 tx.execute(
@@ -748,6 +750,27 @@ fn find_kinds(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
+/// Version 7: Arabic digits are found like the others. Only what has some is indexed again.
+fn fold_digits(tx: &Transaction) -> Result<()> {
+    let mut items = tx.prepare("SELECT n, folded FROM items WHERE folded GLOB '*[٠-٩۰-۹]*'")?;
+    let items: Vec<(i64, String)> =
+        items.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_>>()?;
+    for (n, before) in items {
+        let folded = fold(before.chars());
+        for index in ["substrings", "words"] {
+            // This has to be exactly what is in there.
+            tx.prepare_cached(&format!(
+                "INSERT INTO {index}({index}, rowid, folded) VALUES ('delete', ?, ?)"
+            ))?
+            .execute(params![n, before])?;
+            tx.prepare_cached(&format!("INSERT INTO {index}(rowid, folded) VALUES (?, ?)"))?
+                .execute(params![n, folded])?;
+        }
+        tx.execute("UPDATE items SET folded = ? WHERE n = ?", params![folded, n])?;
+    }
+    Ok(())
+}
+
 fn formats(db: &Connection, n: i64) -> Result<Vec<(String, Vec<u8>)>> {
     db.prepare_cached("SELECT mime, data FROM formats WHERE item = ? ORDER BY position")?
         .query_map([n], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -839,6 +862,6 @@ fn to_top(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
 }

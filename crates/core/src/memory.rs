@@ -1,93 +1,41 @@
-//! A prototype: the search index in memory instead of in the file. It finds the same as the one in the file,
-//! which a test compares. See `Store::search_in_memory`.
+//! What a search needs of all items at once: their words, for typos and first letters, and where and when they
+//! were copied.
 //!
-//! The text of the items lies in chunks, in their order, and is simply looked through from the newest on. Of a
-//! long text only the start is there. What else it contains is known roughly, and then checked in the file.
+//! It can also have the text, instead of the search index in the file. That is a prototype, which finds the
+//! same, as a test compares. See `Store::search_in_memory`. The text lies in chunks, in the order of the items,
+//! and is simply looked through from the newest on. Of a long text only the start is there. What else it
+//! contains is known roughly, and then checked in the file.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::hint::black_box;
 use std::mem::take;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use memchr::memmem::Finder;
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Row};
+use vstack_kind::fold;
 
-use crate::excerpt::words;
-use crate::search::{MAX_WORD_CHARS, MIN_INDEXED_CHARS, Typed, letters, pairs};
+use crate::accents::plain;
+use crate::search::{MIN_INDEXED_CHARS, Typed, letters, pairs};
+use crate::words::{INITIALS, follow, searchable, steps, words};
 use crate::{Result, Tab};
 
 /// Of each item, and the same again if it has accents.
 const TEXT_BYTES: usize = 4096;
-/// Different ones, of each item. In what comes after that, typos are looked for in the file.
+/// Of each item, in their order. After that come as many others that are not among those. Only typos are looked
+/// for in them, and in what comes after that, they are looked for in the file.
 const MAX_WORDS: usize = 4096;
+/// Set in the number of a word that doesn't follow the one before it in the text.
+const APART: u32 = 1 << 31;
 const CHUNK_BYTES: usize = 1 << 16;
+/// More would make it slow to take one out.
+const CHUNK_ENTRIES: usize = 1024;
 /// Between texts. It is never a part of one.
 const END: u8 = 0xff;
 /// Of what is remembered about a long text.
 const MAX_GRAM_WORDS: usize = 1024;
-
-/// What the index in the file treats as the same letter, after `fold`.
-const PLAIN: [(char, &str); 36] = [
-    ('a', "àáâãäåāăąǎǟǻȁȃȧḁạảấầẩẫậắằẳẵặ"),
-    ('b', "ḃḅḇ"),
-    ('c', "çćĉċčḉ"),
-    ('d', "ďḋḍḏḑḓ"),
-    ('e', "èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ"),
-    ('f', "ḟ"),
-    ('g', "ĝğġģǧǵḡ"),
-    ('h', "ĥȟḣḥḧḩḫẖ"),
-    ('i', "ìíîïĩīĭįǐȉȋḭḯỉị"),
-    ('j', "ĵǰ"),
-    ('k', "ķǩḱḳḵ"),
-    ('l', "ĺļľḷḹḻḽ"),
-    ('m', "ḿṁṃ"),
-    ('n', "ñńņňǹṅṇṉṋ"),
-    ('o', "òóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ"),
-    ('p', "ṕṗ"),
-    ('r', "ŕŗřȑȓṙṛṝṟ"),
-    ('s', "śŝşšſșṡṣṥṧṩẛ"),
-    ('t', "ţťțṫṭṯṱẗ"),
-    ('u', "ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự"),
-    ('v', "ṽṿ"),
-    ('w', "ŵẁẃẅẇẉẘ"),
-    ('x', "ẋẍ"),
-    ('y', "ýÿŷȳẏẙỳỵỷỹ"),
-    ('z', "źżžẑẓẕ"),
-    ('β', "ϐ"),
-    ('ε', "ϵ"),
-    ('θ', "ϑ"),
-    ('ι', "\u{345}\u{1fbe}"),
-    ('κ', "ϰ"),
-    ('μ', "µ"),
-    ('π', "ϖ"),
-    ('ρ', "ϱ"),
-    ('σ', "ς"),
-    ('φ', "ϕ"),
-    // Accents that are characters of their own are left out.
-    (
-        '\0',
-        "\0\u{300}\u{301}\u{302}\u{303}\u{304}\u{306}\u{307}\u{308}\u{309}\u{30a}\u{30b}\u{30c}\u{30f}\u{311}\u{31b}\u{323}\u{324}\u{325}\u{326}\u{327}\u{328}\u{32d}\u{32e}\u{330}\u{331}",
-    ),
-];
-
-/// Those of them that it doesn't treat as the same in whole words: they have two accents.
-const DOUBLE: &str = "ǖǘǚǜǟǭǻȫȭȱḉḕḗḝḯḹṍṏṑṓṝṥṧṩṹṻấầẩẫậắằẳẵặếềểễệốồổỗộớờởỡợứừửữự";
-
-/// Everything in the table is below this, and most text has nothing of it but ASCII and Arabic.
-fn may_have_accent(c: char) -> bool {
-    matches!(c, '\0' | '\u{b5}'..='\u{3ff}' | '\u{1e00}'..='\u{1fff}')
-}
-
-/// A folded text without accents. None if it has none.
-fn plain(accents: &HashMap<char, char>, folded: &str) -> Option<String> {
-    let has_accent = |c: char| may_have_accent(c) && accents.contains_key(&c);
-    folded.chars().any(has_accent).then(|| {
-        let plain = |c: char| if may_have_accent(c) { *accents.get(&c).unwrap_or(&c) } else { c };
-        folded.chars().map(plain).filter(|&c| c != '\0').collect()
-    })
-}
 
 /// So that nothing of a deleted copy stays in memory that is free again.
 fn overwrite(bytes: &mut [u8]) {
@@ -95,13 +43,41 @@ fn overwrite(bytes: &mut [u8]) {
     black_box(bytes);
 }
 
-/// What the lists show of an item, and whether it is removed.
+/// What can change about an item.
 #[derive(Clone, Copy)]
 struct State {
     seq: i64,
+    used_at: i64,
+    /// Its place in `Index::apps`.
+    app: u32,
     /// One bit for each of `Tab::ALL`.
     tabs: u8,
-    hidden: bool,
+    is_removed: bool,
+    is_secret: bool,
+}
+
+/// Which items a search is about.
+#[derive(Clone, Default)]
+pub(crate) struct Only {
+    pub tab: Tab,
+    /// Without what is hidden as a password.
+    pub no_secrets: bool,
+    /// It has to be from one of each.
+    pub origins: Vec<Origins>,
+}
+
+/// The apps or days that a word of the query stands for.
+#[derive(Clone, Default)]
+pub(crate) struct Origins {
+    apps: Vec<u32>,
+    /// In seconds since 1970.
+    pub time: Range<i64>,
+}
+
+impl Origins {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.apps.is_empty() && self.time.is_empty()
+    }
 }
 
 struct Entry {
@@ -117,7 +93,6 @@ struct Entry {
 }
 
 /// What is known about a text that is too long.
-#[derive(Clone)]
 struct Rest {
     /// A bit for each one, two and three letters that follow each other anywhere in it, though several share
     /// one. If one of a term is missing, the text doesn't contain the term.
@@ -166,7 +141,7 @@ impl Chunk {
     }
 
     fn has_space(&self, bytes: usize) -> bool {
-        self.text.capacity() - self.text.len() >= bytes
+        self.text.capacity() - self.text.len() >= bytes && self.entries.len() < CHUNK_ENTRIES
     }
 
     fn push(&mut self, mut item: Loose) {
@@ -216,12 +191,23 @@ struct Words {
     all: Vec<Box<str>>,
     letters: Vec<u64>,
     pairs: Vec<u64>,
-    /// How many items have it.
+    /// How often it is in the items.
     uses: Vec<u32>,
     free: Vec<u32>,
 }
 
 impl Words {
+    fn find(&self, word: &str) -> Option<u32> {
+        let mut hash = self.hasher.hash_one(word);
+        loop {
+            let id = *self.ids.get(&hash)?;
+            if *self.all[id as usize] == *word {
+                return Some(id);
+            }
+            hash = hash.wrapping_add(1);
+        }
+    }
+
     fn add(&mut self, word: &str) -> u32 {
         let mut hash = self.hasher.hash_one(word);
         while let Some(&id) = self.ids.get(&hash) {
@@ -280,14 +266,14 @@ type Changed = Arc<Mutex<HashMap<i64, bool>>>;
 
 pub(crate) struct Index {
     changed: Changed,
-    accents: HashMap<char, char>,
-    /// Without `DOUBLE`.
-    simple: HashMap<char, char>,
+    pub(crate) has_text: bool,
     /// Oldest first, like the entries in each.
     chunks: Vec<Chunk>,
     /// The `seq` of each item.
     places: HashMap<i64, i64>,
     words: Words,
+    /// Folded names.
+    apps: Vec<String>,
 }
 
 /// A term of the query. Short ones are looked for with their accents, as in the file.
@@ -298,7 +284,7 @@ struct Term {
 }
 
 impl Index {
-    pub(crate) fn load(db: &mut Connection) -> Result<Self> {
+    pub(crate) fn load(db: &mut Connection, has_text: bool) -> Result<Self> {
         let changed = Changed::default();
         let told = changed.clone();
         db.update_hook(Some(move |action, _: &str, table: &str, n: i64| {
@@ -308,19 +294,19 @@ impl Index {
                 *told.lock().unwrap_or_else(PoisonError::into_inner).entry(n).or_default() |= other;
             }
         }))?;
-        let accents = PLAIN.iter().flat_map(|&(plain, all)| all.chars().map(move |c| (c, plain)));
-        let accents: HashMap<char, char> = accents.collect();
-        let mut simple = accents.clone();
-        simple.retain(|&c, _| !DOUBLE.contains(c));
-        let (chunks, places, words) = (Vec::new(), HashMap::new(), Words::default());
-        let mut index = Self { changed, accents, simple, chunks, places, words };
-        let mut items = db.prepare(
-            "SELECT n, seq, pinned, kind, n IN (SELECT n FROM removed), folded FROM items ORDER BY seq",
-        )?;
+        let mut index = Self {
+            changed,
+            has_text,
+            chunks: Vec::new(),
+            places: HashMap::new(),
+            words: Words::default(),
+            apps: Vec::new(),
+        };
+        let mut items = db.prepare(&format!("SELECT {STATE}, n, text, folded FROM items ORDER BY seq"))?;
         let mut rows = items.query([])?;
         while let Some(row) = rows.next()? {
-            let state = state(row.get(1)?, row.get(2)?, row.get_ref(3)?.as_str()?, row.get(4)?);
-            index.add(row.get(0)?, state, row.get_ref(5)?.as_str()?);
+            let state = index.state(row)?;
+            index.add(row.get("n")?, state, row.get_ref("text")?.as_str()?, row.get_ref("folded")?.as_str()?);
         }
         Ok(index)
     }
@@ -328,15 +314,10 @@ impl Index {
     /// Learn what changed. Until then, what was deleted is still here.
     pub(crate) fn refresh(&mut self, db: &Connection) -> Result<()> {
         let changed = take(&mut *self.changed.lock().unwrap_or_else(PoisonError::into_inner));
-        let mut query = db.prepare_cached(
-            "SELECT seq, pinned, kind, n IN (SELECT n FROM removed) FROM items WHERE n = ?",
-        )?;
+        let mut query = db.prepare_cached(&format!("SELECT {STATE} FROM items WHERE n = ?"))?;
         let mut found = Vec::new();
         for (n, other) in changed {
-            let state = query.query_row([n], |row| {
-                Ok(state(row.get(0)?, row.get(1)?, row.get_ref(2)?.as_str()?, row.get(3)?))
-            });
-            let state = state.optional()?;
+            let state = query.query_row([n], |row| self.state(row)).optional()?;
             if other || state.is_none() {
                 self.remove(n);
             }
@@ -344,11 +325,11 @@ impl Index {
         }
         // Most are the newest now, so that they are added at the end.
         found.sort_unstable_by_key(|(_, state)| state.seq);
-        let mut folded = db.prepare_cached("SELECT folded FROM items WHERE n = ?")?;
+        let mut texts = db.prepare_cached("SELECT text, folded FROM items WHERE n = ?")?;
         for (n, state) in found {
             match self.places.get(&n) {
-                None => folded.query_row([n], |row| {
-                    self.add(n, state, row.get_ref(0)?.as_str()?);
+                None => texts.query_row([n], |row| {
+                    self.add(n, state, row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
                     Ok(())
                 })?,
                 Some(&seq) if seq == state.seq => {
@@ -365,45 +346,87 @@ impl Index {
         Ok(())
     }
 
-    fn add(&mut self, n: i64, state: State, folded: &str) {
-        let plain = plain(&self.accents, folded);
-        let plain = plain.as_deref();
-        let is_long = folded.len() > TEXT_BYTES || plain.is_some_and(|plain| plain.len() > TEXT_BYTES);
-        let start = |text: &str| {
-            let end = text.len().min(TEXT_BYTES);
-            (0..=end).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0)
+    /// Of a row with the columns `STATE`.
+    fn state(&mut self, row: &Row) -> Result<State> {
+        let kind = row.get_ref("kind")?.as_str()?;
+        let pinned = row.get("pinned")?;
+        let shows = |tab: &Tab| match tab {
+            Tab::All => true,
+            Tab::Pinned => pinned,
+            tab => tab.kinds().contains(&kind),
         };
-        let mut text = Vec::with_capacity(2 * (TEXT_BYTES + 1));
-        text.extend_from_slice(&folded.as_bytes()[..start(folded)]);
-        text.push(END);
-        let length = text.len();
-        if let Some(plain) = plain {
-            text.extend_from_slice(&plain.as_bytes()[..start(plain)]);
-            text.push(END);
-        }
-        let mut more_words = false;
-        let mut ids = Vec::new();
-        let spoken = &*self.spoken(folded);
-        let mut seen = HashSet::new();
-        for (start, end) in words(spoken) {
-            let word = &spoken[start..end];
-            if word.chars().nth(MAX_WORD_CHARS).is_some() || !seen.insert(word) {
-                continue;
-            }
-            if ids.len() == MAX_WORDS {
-                more_words = true;
-                break;
-            }
-            ids.push(self.words.add(word));
-        }
-        let grams = || all_grams(folded, plain.unwrap_or(folded));
-        let rest = is_long.then(|| Box::new(Rest { grams: grams(), more_words }));
-        self.insert(Loose { n, state, text, folded: length, words: ids, rest });
+        let app = fold(row.get_ref("app")?.as_str()?.chars());
+        // There are only a few.
+        let place = self.apps.iter().position(|known| *known == app).unwrap_or_else(|| {
+            self.apps.push(app);
+            self.apps.len() - 1
+        });
+        Ok(State {
+            seq: row.get("seq")?,
+            used_at: row.get("used_at")?,
+            app: place as u32,
+            tabs: Tab::ALL.iter().rev().fold(0, |bits, tab| bits << 1 | u8::from(shows(tab))),
+            is_removed: row.get("is_removed")?,
+            is_secret: row.get("is_secret")?,
+        })
     }
 
-    /// A folded text as the words of it are compared.
-    fn spoken<'a>(&self, folded: &'a str) -> Cow<'a, str> {
-        plain(&self.simple, folded).map_or(folded.into(), Into::into)
+    fn add(&mut self, n: i64, state: State, text: &str, folded: &str) {
+        let (words, more_words) = self.add_words(text);
+        let mut item = Loose { n, state, text: Vec::new(), folded: 0, words, rest: None };
+        let mut grams = None;
+        if self.has_text {
+            let plain = plain(folded);
+            let plain = plain.as_deref();
+            let start = |text: &str| {
+                let end = text.len().min(TEXT_BYTES);
+                (0..=end).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0)
+            };
+            item.text.reserve_exact(2 * (TEXT_BYTES + 1));
+            item.text.extend_from_slice(&folded.as_bytes()[..start(folded)]);
+            item.text.push(END);
+            item.folded = item.text.len();
+            if let Some(plain) = plain {
+                item.text.extend_from_slice(&plain.as_bytes()[..start(plain)]);
+                item.text.push(END);
+            }
+            if folded.len() > TEXT_BYTES || plain.is_some_and(|plain| plain.len() > TEXT_BYTES) {
+                grams = Some(all_grams(folded, plain.unwrap_or(folded)));
+            }
+        }
+        if grams.is_some() || more_words {
+            item.rest = Some(Box::new(Rest { grams: grams.unwrap_or_default(), more_words }));
+        }
+        self.insert(item);
+    }
+
+    /// The numbers of the words of a text, and whether it has more.
+    fn add_words(&mut self, text: &str) -> (Vec<u32>, bool) {
+        let mut ids = Vec::new();
+        let mut known = HashSet::new();
+        let mut has_more = false;
+        words(searchable(text), |word, place| {
+            if ids.len() < MAX_WORDS {
+                let apart = if place.is_part { 0 } else { APART };
+                ids.push(self.words.add(word) | apart);
+                return;
+            }
+            if known.is_empty() {
+                known.extend(ids.iter().map(|id| id & !APART));
+            }
+            if has_more || self.words.find(word).is_some_and(|id| known.contains(&id)) {
+                return;
+            }
+            if ids.len() == 2 * MAX_WORDS {
+                has_more = true;
+                return;
+            }
+            let id = self.words.add(word);
+            known.insert(id);
+            ids.push(id | APART);
+        });
+        ids.shrink_to_fit();
+        (ids, has_more)
     }
 
     fn insert(&mut self, item: Loose) {
@@ -412,7 +435,8 @@ impl Index {
         let newest = self.chunks.last().and_then(|chunk| chunk.entries.last()).map(|last| last.state.seq);
         if newest.is_none_or(|newest| newest < item.state.seq) {
             if !self.chunks.last().is_some_and(|chunk| chunk.has_space(bytes)) {
-                self.chunks.push(Chunk::new(CHUNK_BYTES.max(bytes)));
+                let space = if self.has_text { CHUNK_BYTES.max(bytes) } else { 0 };
+                self.chunks.push(Chunk::new(space));
             }
             self.chunks.last_mut().unwrap().push(item);
             return;
@@ -458,19 +482,42 @@ impl Index {
     fn remove(&mut self, n: i64) {
         if let Some(&seq) = self.places.get(&n) {
             let item = self.take(seq);
-            item.words.iter().for_each(|&word| self.words.remove(word));
+            item.words.iter().for_each(|&word| self.words.remove(word & !APART));
         }
     }
 
-    /// The items with every term of a folded query, in the order to show them. `read` gets the whole folded
-    /// text of one.
+    /// Its place in the order of the items.
+    pub(crate) fn seq(&self, n: i64) -> i64 {
+        self.places.get(&n).copied().unwrap_or(0)
+    }
+
+    /// The apps with a name that has this folded word, or that begins like it.
+    pub(crate) fn origins(&self, term: &str) -> Origins {
+        // Two letters are the start of too many words.
+        let is_long = term.chars().count() >= MIN_INDEXED_CHARS;
+        let is_app = |app: &str| {
+            let mut words = app.split(|c: char| !c.is_alphanumeric()).chain([app]);
+            words.any(|word| if is_long { word.starts_with(term) } else { word == term })
+        };
+        let apps = (0..).zip(&self.apps).filter(|(_, app)| is_app(app)).map(|(place, _)| place);
+        Origins { apps: apps.collect(), time: 0..0 }
+    }
+
+    /// The newest first.
+    pub(crate) fn items(&self, only: &Only) -> impl Iterator<Item = i64> {
+        let entries = self.chunks.iter().rev().flat_map(|chunk| chunk.entries.iter().rev());
+        entries.filter(|entry| entry.state.is_in(only)).map(|entry| entry.n)
+    }
+
+    /// The items with every term of a folded query, in the order to show them, and whether each contains the
+    /// whole query. `read` gets the whole folded text of one. Only with the text.
     pub(crate) fn exact(
         &self,
         query: &str,
-        tab: Tab,
+        only: &Only,
         limit: usize,
         read: impl Fn(i64) -> Result<String>,
-    ) -> Result<Vec<i64>> {
+    ) -> Result<Vec<(i64, bool)>> {
         let mut terms: Vec<Term> = query.split_whitespace().map(|term| self.term(term)).collect();
         let phrase = (terms.len() > 1).then(|| self.phrase(query));
         // The longest is the rarest, more or less.
@@ -491,14 +538,14 @@ impl Index {
                     place = next(entry.start as usize);
                 }
                 let is_here = place < entry.plain as usize;
-                if (!is_here && entry.rest.is_none()) || !entry.state.is_in(tab) {
+                if (!is_here && entry.rest.is_none()) || !entry.state.is_in(only) {
                     continue;
                 }
-                let is_whole = contains(chunk, entry, &terms, phrase.as_ref(), &self.accents, &read)?;
+                let is_whole = contains(chunk, entry, &terms, phrase.as_ref(), &read)?;
                 found.extend(is_whole.map(|is_whole| (entry.n, is_whole)));
             }
             for (n, is_whole) in found.into_iter().rev() {
-                if is_whole { &mut whole } else { &mut apart }.push(n);
+                if is_whole { &mut whole } else { &mut apart }.push((n, is_whole));
             }
             if whole.len() >= limit || (phrase.is_none() && apart.len() >= limit) {
                 break;
@@ -511,21 +558,22 @@ impl Index {
 
     fn term(&self, folded: &str) -> Term {
         let is_short = folded.chars().count() < MIN_INDEXED_CHARS;
-        let plain = if is_short { None } else { plain(&self.accents, folded) };
+        let plain = if is_short { None } else { plain(folded) };
         let text = plain.as_deref().unwrap_or(folded);
         Term { finder: Finder::new(text).into_owned(), is_short, grams: grams(text, is_short).collect() }
     }
 
     /// The whole query, with its accents and spaces.
     fn phrase(&self, folded: &str) -> Term {
-        let plain = plain(&self.accents, folded);
+        let plain = plain(folded);
         let grams = grams(plain.as_deref().unwrap_or(folded), false).collect();
         Term { finder: Finder::new(folded).into_owned(), is_short: true, grams }
     }
 
-    /// Adds the words that are like this one, with the number of typos.
-    pub(crate) fn find_similar<'a>(&'a self, word: &Typed, found: &mut Vec<(usize, &'a str)>) {
+    /// The words that are like this one, with the number of typos.
+    pub(crate) fn find_similar(&self, word: &Typed) -> Vec<(usize, u32)> {
         const BLOCK: usize = 64;
+        let mut found = Vec::new();
         let Words { all, letters, pairs, .. } = &self.words;
         for (block, (letters, pairs)) in letters.chunks(BLOCK).zip(pairs.chunks(BLOCK)).enumerate() {
             // Most are ruled out here. In a loop of its own, that is several times faster.
@@ -536,73 +584,91 @@ impl Index {
             for index in (0..letters.len()).filter(|&index| !unlike[index]) {
                 // A number that is free has no letters, so it is never like anything.
                 if !word.lacks_too_many(letters[index]) {
-                    let term = &*all[block * BLOCK + index];
-                    found.extend(word.typos(term).map(|typos| (typos, term)));
+                    let id = block * BLOCK + index;
+                    found.extend(word.typos(&all[id]).map(|typos| (typos, id as u32)));
                 }
             }
         }
+        found
+    }
+
+    pub(crate) fn word(&self, id: u32) -> &str {
+        &self.words.all[id as usize]
     }
 
     /// The items with words that `find_similar` doesn't know. Their text has to be read.
-    pub(crate) fn has_more_words(&self) -> impl Iterator<Item = i64> {
-        let entries = self.chunks.iter().flat_map(|chunk| &chunk.entries);
-        entries.filter(|entry| entry.rest.as_ref().is_some_and(|rest| rest.more_words)).map(|entry| entry.n)
+    pub(crate) fn with_more_words(&self, only: &Only) -> impl Iterator<Item = i64> {
+        let entries = self.chunks.iter().filter(|chunk| chunk.long > 0).flat_map(|chunk| &chunk.entries);
+        let has_more = |entry: &&Entry| entry.rest.as_ref().is_some_and(|rest| rest.more_words);
+        entries.filter(has_more).filter(|entry| entry.state.is_in(only)).map(|entry| entry.n)
     }
 
-    /// The words of a folded text, as `find_similar` compares them.
-    pub(crate) fn words_of(&self, folded: &str) -> Vec<String> {
-        let text = &*self.spoken(folded);
-        let words = words(text).map(|(start, end)| &text[start..end]);
-        words.filter(|word| word.chars().nth(MAX_WORD_CHARS).is_none()).map(String::from).collect()
-    }
-
-    /// The newest items with one word of each group. `also` are items that have more words than are here, with
-    /// the groups that those are in.
+    /// The items with one word of each group, which have the typos that `find_similar` returned. The fewest
+    /// typos first, and the newest first within that.
     pub(crate) fn with_words(
         &self,
-        groups: &[Vec<&str>],
-        also: &HashMap<i64, Vec<usize>>,
-        tab: Tab,
+        groups: &[Vec<(usize, u32)>],
+        only: &Only,
         limit: usize,
-    ) -> Vec<i64> {
-        let id = |word: &str| {
-            let mut hash = self.words.hasher.hash_one(word);
-            loop {
-                let id = *self.words.ids.get(&hash)?;
-                if *self.words.all[id as usize] == *word {
-                    return Some(id);
-                }
-                hash = hash.wrapping_add(1);
-            }
-        };
-        let groups: Vec<Vec<u32>> =
-            groups.iter().map(|words| words.iter().filter_map(|word| id(word)).collect()).collect();
+    ) -> Vec<(usize, i64)> {
         // A bit for each word that is wanted, so that all others are skipped at once.
         let mut wanted = vec![0u64; self.words.all.len().div_ceil(64)];
-        for id in groups.iter().flatten() {
-            wanted[*id as usize / 64] |= 1 << (id % 64);
-        }
+        let ids = || groups.iter().flatten().map(|(_, id)| *id);
+        ids().for_each(|id| wanted[id as usize / 64] |= 1 << (id % 64));
         // Rare words often came together, so whole chunks can be skipped by their numbers.
-        let first = groups.iter().flatten().copied().min().unwrap_or(0);
-        let count = groups.iter().flatten().copied().max().unwrap_or(0) - first;
-        let mut found = Vec::new();
+        let first = ids().min().unwrap_or(0);
+        let count = ids().max().unwrap_or(0) - first;
+        let least: usize =
+            groups.iter().map(|group| group.iter().map(|(typos, _)| *typos).min().unwrap_or(0)).sum();
+        let (mut found, mut best) = (Vec::new(), 0);
         for chunk in self.chunks.iter().rev() {
-            let near = |sum: u32, id: &u32| sum + u32::from(id.wrapping_sub(first) <= count);
-            if chunk.long == 0 && chunk.words.iter().fold(0, near) == 0 {
+            let near = |sum: u32, id: &u32| sum + u32::from((id & !APART).wrapping_sub(first) <= count);
+            if chunk.words.iter().fold(0, near) == 0 {
                 continue;
             }
             for (index, entry) in chunk.entries.iter().enumerate().rev() {
-                let words = chunk.words(index).iter().copied();
+                let words = chunk.words(index).iter().map(|id| id & !APART);
                 let has: Vec<u32> =
                     words.filter(|id| wanted[*id as usize / 64] >> (id % 64) & 1 == 1).collect();
-                let more = if entry.rest.is_some() { also.get(&entry.n) } else { None };
-                if (has.is_empty() && more.is_none()) || !entry.state.is_in(tab) {
+                if has.is_empty() || !entry.state.is_in(only) {
                     continue;
                 }
-                let mut groups = groups.iter().enumerate();
-                if groups.all(|(group, words)| {
-                    words.iter().any(|id| has.contains(id)) || more.is_some_and(|more| more.contains(&group))
-                }) {
+                let fewest = |group: &Vec<(usize, u32)>| {
+                    group.iter().filter(|(_, id)| has.contains(id)).map(|(typos, _)| *typos).min()
+                };
+                if let Some(typos) = groups.iter().map(fewest).sum() {
+                    found.push((typos, entry.n));
+                    best += usize::from(typos == least);
+                    if best == limit {
+                        return found.into_iter().filter(|(typos, _)| *typos == least).collect();
+                    }
+                }
+            }
+        }
+        found.sort_by_key(|(typos, _)| *typos);
+        found.truncate(limit);
+        found
+    }
+
+    /// The newest items with words that follow each other and begin with these letters.
+    // shortcut: only among the first `MAX_WORDS` of an item, look in the file if someone misses one
+    pub(crate) fn with_initials(&self, query: &str, only: &Only, limit: usize) -> Vec<i64> {
+        const NONE: [u8; *INITIALS.end()] = [0; *INITIALS.end()];
+        let letters: Vec<char> = query.chars().collect();
+        let steps: Vec<_> = self.words.all.iter().map(|word| steps(&letters, word)).collect();
+        let mut found = Vec::new();
+        for chunk in self.chunks.iter().rev() {
+            for (index, entry) in chunk.entries.iter().enumerate().rev() {
+                let mut reached = 0;
+                let is_found = chunk.words(index).iter().filter(|id| *id & APART == 0).any(|id| {
+                    let steps = steps[*id as usize];
+                    if steps == NONE {
+                        reached = 0;
+                        return false;
+                    }
+                    follow(&mut reached, steps, letters.len())
+                });
+                if is_found && entry.state.is_in(only) {
                     found.push(entry.n);
                     if found.len() == limit {
                         return found;
@@ -628,7 +694,6 @@ fn contains(
     entry: &Entry,
     terms: &[Term],
     phrase: Option<&Term>,
-    accents: &HashMap<char, char>,
     read: impl Fn(i64) -> Result<String>,
 ) -> Result<Option<bool>> {
     let folded = &chunk.text[entry.start as usize..entry.end as usize];
@@ -650,25 +715,25 @@ fn contains(
         return Ok(is_all_here.then_some(false));
     }
     let folded = read(entry.n)?;
-    let plain = self::plain(accents, &folded);
+    let plain = self::plain(&folded);
     let (folded, plain) = (folded.as_bytes(), plain.as_deref().unwrap_or(&folded).as_bytes());
     let is_in = |term: &Term| is_in(term, folded, plain);
     Ok(terms.iter().all(is_in).then(|| phrase.is_none_or(is_in)))
 }
 
-fn state(seq: i64, pinned: bool, kind: &str, hidden: bool) -> State {
-    let shows = |tab: &Tab| match tab {
-        Tab::All => true,
-        Tab::Pinned => pinned,
-        tab => tab.kinds().contains(&kind),
-    };
-    let tabs = Tab::ALL.iter().rev().fold(0, |bits, tab| bits << 1 | u8::from(shows(tab)));
-    State { seq, tabs, hidden }
-}
+/// The columns of `Index::state`.
+const STATE: &str = "seq, used_at, pinned, kind, app, n IN (SELECT n FROM removed) AS is_removed,
+    expires NOT IN (0, -2) AS is_secret";
 
 impl State {
-    fn is_in(self, tab: Tab) -> bool {
-        !self.hidden && self.tabs >> (tab as u8) & 1 == 1
+    fn is_in(&self, only: &Only) -> bool {
+        !self.is_removed
+            && self.tabs >> (only.tab as u8) & 1 == 1
+            && !(only.no_secrets && self.is_secret)
+            && only
+                .origins
+                .iter()
+                .all(|origins| origins.time.contains(&self.used_at) || origins.apps.contains(&self.app))
     }
 }
 
@@ -721,6 +786,7 @@ fn all_grams(folded: &str, plain: &str) -> Vec<u64> {
 
 #[cfg(test)]
 mod tests {
+    use super::Only;
     use crate::{Item, Limits, Mark, Store, Tab};
 
     /// SplitMix64
@@ -766,6 +832,9 @@ mod tests {
     fn query(random: &mut Random, words: &[&str]) -> String {
         let count = 1 + random.below(3);
         let mut query = Vec::new();
+        if random.below(4) == 0 {
+            query.push(random.pick(&["firefox", "chrome", "today", "yesterday", "friday", "الاحد"]).into());
+        }
         for _ in 0..count {
             let mut letters: Vec<char> = random.pick(words).chars().collect();
             match random.below(6) {
@@ -791,65 +860,71 @@ mod tests {
 
     /// The same search with both.
     fn compare(store: &mut Store, query: &str, tab: Tab) -> usize {
-        let index = store.index.take();
+        store.is_in_memory = false;
         let expected = store.search_in(query, tab, 50).unwrap();
-        store.index = index;
+        store.is_in_memory = true;
         let found = store.search_in(query, tab, 50).unwrap();
         assert_eq!(found, expected, "{query:?} in {tab:?}");
         found.len()
     }
 
+    fn compare_many(seed: u64, words: &[&str]) -> usize {
+        let mut found = 0;
+        let random = &mut Random(seed);
+        let mut store = Store::open_in_memory().unwrap();
+        for step in 0..30 {
+            add(&mut store, random, words, step);
+        }
+        store.search_in_memory().unwrap();
+        let mut hidden = Vec::new();
+        for step in 30..400 {
+            let id = random.below(step).to_string();
+            match random.below(20) {
+                0..8 => add(&mut store, random, words, step),
+                8 => store.touch(&id).unwrap(),
+                9 => store.pasted(&id, step as i64).unwrap(),
+                10 | 11 => store.set_pinned(&id, random.below(2) == 0).unwrap(),
+                12 | 13 => {
+                    hidden.extend(store.remove(&id).unwrap());
+                }
+                14 => store.restore(&id).unwrap(),
+                15 => store.wipe(hidden.pop()).unwrap(),
+                16 if random.below(8) == 0 => {
+                    let cleared = store.clear().unwrap();
+                    if let Some(cleared) = cleared.filter(|_| random.below(2) == 0) {
+                        store.restore_batch(cleared).unwrap();
+                    }
+                }
+                17 => {
+                    store.mark(&id, Mark::Certain).unwrap();
+                    store.expire_secrets(i64::MAX / 2).unwrap();
+                }
+                18 if random.below(8) == 0 => {
+                    let limits = Limits { items: 5, seconds: i64::MAX / 4, bytes: i64::MAX };
+                    store.expire(&limits, 0).unwrap();
+                }
+                _ => {}
+            }
+            let tab = if random.below(3) == 0 { Tab::ALL[random.below(7)] } else { Tab::All };
+            let query = query(random, words);
+            // Too short for the index in the file once the accent is gone, so only the other one finds it.
+            let accents = |term: &str| term.chars().filter(|c| ('\u{300}'..'\u{370}').contains(c)).count();
+            let is_short = |term: &str| accents(term) > 0 && term.chars().count() - accents(term) < 3;
+            if !vstack_kind::fold(query.chars()).split_whitespace().any(is_short) {
+                found += compare(&mut store, &query, tab);
+            }
+        }
+        found
+    }
+
     #[test]
     fn finds_the_same_as_the_index_in_the_file() {
         let words: Vec<&str> = WORDS.split(' ').filter(|word| !word.is_empty()).collect();
-        let mut found = 0;
-        for seed in 0..3 {
-            let random = &mut Random(seed);
-            let mut store = Store::open_in_memory().unwrap();
-            for step in 0..30 {
-                add(&mut store, random, &words, step);
-            }
-            store.search_in_memory().unwrap();
-            let mut hidden = Vec::new();
-            for step in 30..400 {
-                let id = random.below(step).to_string();
-                match random.below(20) {
-                    0..8 => add(&mut store, random, &words, step),
-                    8 => store.touch(&id).unwrap(),
-                    9 => store.pasted(&id, step as i64).unwrap(),
-                    10 | 11 => store.set_pinned(&id, random.below(2) == 0).unwrap(),
-                    12 | 13 => {
-                        hidden.extend(store.remove(&id).unwrap());
-                    }
-                    14 => store.restore(&id).unwrap(),
-                    15 => store.wipe(hidden.pop()).unwrap(),
-                    16 if random.below(8) == 0 => {
-                        let cleared = store.clear().unwrap();
-                        if let Some(cleared) = cleared.filter(|_| random.below(2) == 0) {
-                            store.restore_batch(cleared).unwrap();
-                        }
-                    }
-                    17 => {
-                        store.mark(&id, Mark::Certain).unwrap();
-                        store.expire_secrets(i64::MAX / 2).unwrap();
-                    }
-                    18 if random.below(8) == 0 => {
-                        let limits = Limits { items: 5, seconds: i64::MAX / 4, bytes: i64::MAX };
-                        store.expire(&limits, 0).unwrap();
-                    }
-                    _ => {}
-                }
-                let tab = if random.below(3) == 0 { Tab::ALL[random.below(7)] } else { Tab::All };
-                let query = query(random, &words);
-                // Too short for the index in the file once the accent is gone, so only the other one finds it.
-                let accents =
-                    |term: &str| term.chars().filter(|c| ('\u{300}'..'\u{370}').contains(c)).count();
-                let is_short = |term: &str| accents(term) > 0 && term.chars().count() - accents(term) < 3;
-                if !crate::search::fold(query.chars()).split_whitespace().any(is_short) {
-                    found += compare(&mut store, &query, tab);
-                }
-            }
-        }
+        let found: usize = std::thread::scope(|scope| {
+            let seeds = [0, 1, 2].map(|seed| (seed, &words));
+            let tests = seeds.map(|(seed, words)| scope.spawn(move || compare_many(seed, words)));
+            tests.into_iter().map(|test| test.join().unwrap()).sum()
+        });
         assert!(found > 3000, "only {found} were found, so this doesn't test much");
     }
 
@@ -861,7 +936,14 @@ mod tests {
         };
         let formats = vec![("text/plain".into(), text.clone().into_bytes())];
         let pinned = random.below(10) == 0;
-        store.add(&Item { id: step.to_string(), text, pinned, formats, large: Vec::new() }).unwrap();
+        let id = step.to_string();
+        store.add(&Item { id: id.clone(), text, pinned, formats, large: Vec::new() }).unwrap();
+        store.set_app(&id, random.pick(&["", "Firefox", "Google Chrome", "Report"])).unwrap();
+        let days_ago = random.below(9);
+        store
+            .db
+            .execute("UPDATE items SET used_at = used_at - ? * 86400 WHERE id = ?", (days_ago as i64, id))
+            .unwrap();
     }
 
     #[test]
@@ -869,7 +951,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let mut texts = Vec::new();
         for c in ('\u{1}'..='\u{ffff}').filter(|c| !c.is_whitespace()) {
-            if super::may_have_accent(c)
+            if crate::accents::may_have_accent(c)
                 || (c as u32).is_multiple_of(50)
                 || c.to_lowercase().next() != Some(c)
             {
@@ -884,12 +966,16 @@ mod tests {
             store.add(&item).unwrap();
         }
         store.search_in_memory().unwrap();
-        for text in texts.iter().step_by(3) {
-            compare(&mut store, text, Tab::All);
-        }
-        for c in 'a'..='z' {
-            compare(&mut store, &format!("ab{c}cd"), Tab::All);
-        }
+        let mut compare = |text: &str| {
+            let (query, only) = (vstack_kind::fold(text.chars()), Only::default());
+            let [in_file, in_memory] = [false, true].map(|is_in_memory| {
+                store.is_in_memory = is_in_memory;
+                store.exact(store.index.as_ref().unwrap(), &query, &only, 50).unwrap()
+            });
+            assert_eq!(in_memory, in_file, "{query:?}");
+        };
+        texts.iter().step_by(3).for_each(|text| compare(text));
+        ('a'..='z').for_each(|c| compare(&format!("ab{c}cd")));
     }
 
     #[test]

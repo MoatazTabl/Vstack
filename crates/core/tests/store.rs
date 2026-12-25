@@ -274,12 +274,15 @@ fn search_finds_parts_of_words_and_every_term() {
 }
 
 #[test]
-fn search_forgives_typos_only_when_nothing_matches() {
-    let mut store = store(&["hello world", "quarterly report", "help wanted", "تقرير المبيعات النهائي"]);
+fn search_shows_similar_ones_below_a_few_matches() {
+    let mut store =
+        store(&["hallo there", "hello world", "quarterly report", "help wanted", "تقرير المبيعات النهائي"]);
     assert_eq!(found(&mut store, "hexlo wrld"), ["hello world"]);
     assert_eq!(found(&mut store, "quartrely"), ["quarterly report"]);
     assert_eq!(found(&mut store, "المبيغات"), ["تقرير المبيعات النهائي"]);
-    assert_eq!(found(&mut store, "hello"), ["hello world"], "exact match, so no similar ones");
+    // Until now, one exact match was enough to hide all similar ones. Then a clip with the typo in it, or the
+    // other of two spellings, could not be found. They come below, and only if there are fewer than ten.
+    assert_eq!(found(&mut store, "hello"), ["hello world", "hallo there"], "the exact one first");
     assert_eq!(found(&mut store, "hello zebra"), [""; 0], "every word has to match");
     assert_eq!(found(&mut store, "xyz"), [""; 0]);
     store.read_words().unwrap();
@@ -301,7 +304,7 @@ fn search_tries_the_other_keyboard_layout() {
     assert_eq!(found(&mut store, "سلام"), ["سﻻم عليكم"], "lam and alef as one character");
     assert_eq!(found(&mut store, "sbl"), ["سﻻم عليكم"]);
     store.add(&item("typed", "lvpfh")).unwrap();
-    assert_eq!(found(&mut store, "lvpfh"), ["typed"], "an exact match comes first");
+    assert_eq!(found(&mut store, "lvpfh"), ["typed", "مرحبا بالعالم"], "an exact match comes first");
     assert_eq!(found(&mut store, "wrold"), ["hello world"], "typos still work");
     for odd in ["َ", "ًٌ", "لالالالالالا", "؟", "ﻻ"] {
         store.search(odd, 50).unwrap();
@@ -733,8 +736,8 @@ CREATE TABLE large (
 CREATE INDEX large_item ON large(item);
 INSERT INTO items VALUES
     (1, 'link', 1, 1000, 0, 19, 'https://example.com', 'https://example.com', 'Firefox', 0),
-    (2, 'pin', 2, 2000, 1, 12, 'cargo build ', 'cargo build ', '', 0),
-    (3, 'gone', 3, 3000, 0, 7, 'removed', 'removed', '', 0),
+    (2, 'pin', 2, 2000, 1, 20, 'cargo build ٢٠٢٦', 'cargo build ٢٠٢٦', '', 0),
+    (3, 'gone', 3, 3000, 0, 16, 'removed ۷۱۹۳', 'removed ۷۱۹۳', '', 0),
     (4, 'secret', 4, 4000, 1, 7, 'hunter2', 'hunter2', 'KeePassXC', 4060),
     (5, 'image', 5, 5000, 0, 0, 'Image 1 × 1', 'image 1 × 1', '', 0),
     (6, 'files', 6, 6000, 0, 14, '/tmp/a.txt', '/tmp/a.txt', '', 0),
@@ -777,9 +780,12 @@ fn opens_a_history_of_version_5() {
         assert_eq!(store.removals().unwrap(), (vec![1], None));
     }
     let mut store = Store::resume(&path).unwrap();
-    assert!(found(&mut store, "removed").is_empty());
+    assert_eq!(found(&mut store, "2026"), ["pin"], "Arabic digits are indexed again");
+    assert_eq!(found(&mut store, "firefox"), ["link"]);
+    assert!(found(&mut store, "removed").is_empty() && found(&mut store, "7193").is_empty());
     store.restore("gone").unwrap();
     assert_eq!(found(&mut store, "removed"), ["gone"]);
+    assert_eq!(found(&mut store, "7193"), ["gone"]);
     assert_eq!(origin(&store, "gone").kind, "text");
     // It is known from now on, except for how often: that was never counted.
     store.pasted("link", 9000).unwrap();

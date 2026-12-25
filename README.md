@@ -135,7 +135,19 @@ Press Super+V inside that window.
 - **Kinds** (`crates/kind`): tells links, code, colors, images and files apart, for the history and the popup.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
-Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it tries the same keys in the other keyboard layout, US or Arabic: `lvpfh` finds "مرحبا". If there is still nothing, it looks for similar words, so small typos still find something. In a tab, it looks through everything that the tab shows, however old it is.
+### Search
+
+Search looks for each word you type, also inside longer words, in the full history. In a tab, it looks through everything that the tab shows, however old it is. It ignores case, Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel) and which digits you use (2026 or ٢٠٢٦). The best matches come first, and the newest first within each kind:
+
+1. **Exact:** copies with everything you typed, first those that have it in one piece.
+2. **The other keyboard layout,** US or Arabic: `lvpfh` finds "مرحبا".
+3. **Apps and days:** `firefox invoice` finds copies from Firefox with "invoice" in them, and `firefox yesterday` in the Images tab finds the images from then. The days are `today`, `yesterday`, `monday` to `sunday`, and اليوم, امبارح, أمس and الأحد to السبت. A weekday is the last one, never today.
+4. **Typos,** the fewest first: `userprofle` finds "getUserProfile". A word of three letters may only have two of them swapped: `gti` finds "git".
+5. **First letters** of words that follow each other, if you type three to five: `gco` finds "git checkout".
+
+The other layout, typos and first letters are only used if there are fewer than ten exact matches. They never find a copy that is hidden as a password.
+
+The day of a copy is when you last copied **or pasted** it, the same as in the headings of the list. Copies from before Vstack remembered the app are not found by it.
 
 ## Privacy
 

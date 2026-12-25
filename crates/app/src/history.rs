@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use vstack_ipc::{Item, Match};
+use vstack_logic::Rank;
 use vstack_logic::kind::Tab;
 use vstack_logic::list::{Found, MAX_ITEMS, Origin, Secrets};
 use vstack_logic::queue::{Change, Queue, RETRY_REFUSED};
@@ -50,7 +51,7 @@ pub trait History {
     fn pinned(&self, offset: u32, limit: u32) -> Result<Vec<Item>>;
     fn older(&self, id: &str, limit: u32) -> Result<Vec<Item>>;
     /// Only what this tab shows, and the name of the kind of each.
-    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>>;
+    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String, u8)>>;
     /// An item with all its contents.
     fn load(&self, id: &str) -> Result<Option<(Item, Files)>>;
     fn origins(&self, ids: &[&str]) -> Result<Vec<Origin>>;
@@ -307,16 +308,16 @@ impl<H: History> Sync<'_, H> {
             Err(error) => return eprintln!("vstack: only recent copies were searched: {error}"),
         };
         let mut rest = HashMap::new();
-        let found = found.into_iter().map(|(Match { id, preview, marks, pinned, mimes }, kind)| {
-            rest.insert(id.clone(), (marks, mimes, kind));
+        let found = found.into_iter().map(|(Match { id, preview, marks, pinned, mimes }, kind, rank)| {
+            rest.insert(id.clone(), (marks, mimes, kind, Rank::from_number(rank)));
             Item { id, text: preview, pinned, formats: Vec::new(), large: Vec::new() }
         });
         let found: Vec<Item> = found.collect();
         self.origins(&found);
         // Not the copies that only wait here.
         let found = self.queue.apply(found).into_iter().filter_map(|item| {
-            let (marks, mimes, kind) = rest.remove(&item.id)?;
-            Some(Found { item, marks, mimes, kind })
+            let (marks, mimes, kind, rank) = rest.remove(&item.id)?;
+            Some(Found { item, marks, mimes, kind, rank })
         });
         self.news.send(News::Found(number, found.collect()));
         let _ = self.check_damage();

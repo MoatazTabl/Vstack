@@ -1,6 +1,8 @@
 //! Clipboard history: storage, dedupe and search. No OS, UI or D-Bus code.
 
+mod accents;
 mod damage;
+mod days;
 mod excerpt;
 mod large;
 mod layout;
@@ -8,12 +10,13 @@ mod memory;
 mod search;
 mod secret;
 mod store;
+mod words;
 
 pub use damage::{is_damage, set_aside};
 pub use rusqlite::Error;
 pub use secret::{is_key, is_like_password, is_password_app};
 pub use store::{Added, Limits, Mark, Origin, SECRET_SECONDS, Store};
-pub use vstack_kind::{Kind, Tab};
+pub use vstack_kind::{Kind, Rank, Tab, fold};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -41,4 +44,5 @@ pub struct Match {
     pub mimes: Vec<String>,
     /// The name of its [`Kind`].
     pub kind: String,
+    pub rank: Rank,
 }

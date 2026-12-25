@@ -1,5 +1,9 @@
 //! What a copy is. Text, code, links and colours are guessed from the text. The history saves it, so that every
-//! link can be found, and the popup goes by the same rules.
+//! link can be found, and the popup goes by the same rules. Also how both compare text.
+
+mod text;
+
+pub use text::{Rank, fold, fold_char, is_arabic_digit, is_plain_arabic};
 
 pub const URI_LIST: &str = "text/uri-list";
 

@@ -40,7 +40,7 @@ Found by trying everyday cases after milestone 3.
 
 **Search typed in the wrong keyboard layout** (done)
 - `lvpfh` typed with the English layout finds "مرحبا", and `اثممخ` finds "hello".
-- Order: exact matches first. If there are none, the same keys in the other layout. If there are still none, similar words.
+- They come below the exact matches, and only if there are fewer than ten of those.
 - Covers the US and standard Arabic layouts.
 
 **Show where the match is** (done)
@@ -48,9 +48,20 @@ Found by trying everyday cases after milestone 3.
 - The matching words are highlighted.
 - Only the card changes. Pasting still gives the full, exact copy.
 
+**Typos, names in code and first letters** (done)
+- Similar matches come below a few exact ones, the fewest typos first. Also in the other keyboard layout.
+- Names such as `getUserProfile` and `user-profile` are split into their words. `gco` finds "git checkout".
+- The words of all copies are in memory for that, about 2 MB for 5,000 short copies.
+
+**Apps and days** (done)
+- "firefox invoice", "firefox yesterday" and الخميس. English and Arabic names.
+
+**Arabic digits** (done)
+- 2026 finds ٢٠٢٦, and the other way round. What was saved before is indexed again once.
+
 **Search index in memory** (a prototype, not used yet)
-- It finds the same as the index of SQLite, which a test compares. `cargo bench -p vstack-core --bench indexes` measures both.
-- To decide: whether it replaces the index of SQLite. The history file would be up to half as large.
+- It finds the same exact matches as the index of SQLite, which a test compares. `cargo bench -p vstack-core --bench indexes` measures both.
+- To decide: whether it replaces the index of SQLite. The history file would be up to half as large. The table of whole words in there isn't used anymore, and would go too.
 
 **Undo delete** (done)
 - Ctrl+Z brings back the last delete or "Clear all" for 10 seconds, with pins and order.

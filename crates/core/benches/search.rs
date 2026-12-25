@@ -26,9 +26,14 @@ fn main() {
         let mut text: Vec<String> = (0..8).map(|_| words[next(words.len())].to_string()).collect();
         text.push(format!("{:x}", next(usize::MAX >> 34)));
         text.push(format!("item{i}"));
+        if i % 50 == 0 {
+            text.push(["getUserProfile", "user_profile", "git checkout"][i / 50 % 3].into());
+        }
         let text = text.join(" ");
         let formats = vec![("text/plain;charset=utf-8".to_string(), text.clone().into_bytes())];
-        store.add(&Item { id: i.to_string(), text, pinned: false, formats, large: Vec::new() }).unwrap();
+        let id = i.to_string();
+        store.add(&Item { id: id.clone(), text, pinned: false, formats, large: Vec::new() }).unwrap();
+        store.set_app(&id, ["Firefox", "Konsole", "Google Chrome", "", "Kate"][next(5)]).unwrap();
     }
     println!("add: {:.3} ms each", start.elapsed().as_secs_f64() * 1000.0 / ITEMS as f64);
 
@@ -45,6 +50,17 @@ fn main() {
         ("two typos", "databsae custmer"),
         ("no match", "zzzzzzzz"),
         ("other layout", "thj,vm"),
+        ("typo in that", "thjj,vm"),
+        ("typo within a name", "userprofle"),
+        ("swapped letters", "gti"),
+        ("first letters", "gco"),
+        ("app", "firefox"),
+        ("app and word", "firefox invoice"),
+        ("app and short word", "firefox in"),
+        ("app and rare word", "chrome item3777"),
+        ("day", "today"),
+        ("app, day and word", "firefox today invoice"),
+        ("day without any", "yesterday"),
     ] {
         // A new copy changes the word list. The daemon reads it again right after that.
         let formats = vec![("text/plain".to_string(), query.into())];
@@ -68,6 +84,8 @@ fn main() {
             "{name:22} first {first:6.2} ms, median {:6.2} ms, max {:6.2} ms, {found} found",
             times[100], times[199]
         );
+        // The aim is 3 ms. Computers that run tests for others can be much slower.
+        assert!(times[100] < 30.0, "searching is too slow");
     }
 
     println!("reading the words: at most {words_time:.2} ms");

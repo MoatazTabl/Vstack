@@ -100,7 +100,7 @@ impl History for Here {
         self.0.ask(|service| service.older(id, limit))
     }
 
-    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>> {
+    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String, u8)>> {
         self.0.ask(|service| service.find(query, tab, limit))
     }
 

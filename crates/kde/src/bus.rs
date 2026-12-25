@@ -58,7 +58,7 @@ trait Daemon {
     fn set_limits(&self, items: u32, days: u32, megabytes: u32) -> zbus::Result<()>;
     fn usage(&self) -> zbus::Result<(u32, u64)>;
     fn search(&self, query: &str, limit: u32) -> zbus::Result<Vec<Match>>;
-    fn find(&self, query: &str, tab: &str, limit: u32) -> zbus::Result<Vec<(Match, String)>>;
+    fn find(&self, query: &str, tab: &str, limit: u32) -> zbus::Result<Vec<(Match, String, u8)>>;
     fn secrets(&self) -> zbus::Result<Secrets>;
     #[zbus(property(emits_changed_signal = "false"))]
     fn hide_secrets(&self) -> zbus::Result<bool>;
@@ -237,13 +237,13 @@ impl History for Daemon<'_> {
         ask(self.proxy.older(id, limit))
     }
 
-    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>> {
+    fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String, u8)>> {
         ask(async {
             match self.proxy.find(query, tab.name(), limit).await {
                 // It is from before that.
                 Err(error) if is_unknown(&error) => {
                     let found = self.proxy.search(query, limit).await?;
-                    Ok(found.into_iter().map(|found| (found, String::new())).collect())
+                    Ok(found.into_iter().map(|found| (found, String::new(), u8::MAX)).collect())
                 }
                 found => found,
             }

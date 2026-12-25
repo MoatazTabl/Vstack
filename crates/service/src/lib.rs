@@ -120,7 +120,7 @@ impl Service {
         self.run(|store| store.wipe(None))
     }
 
-    /// So that the first search with a typo isn't slower than the others.
+    /// So that the first search isn't slower than the others.
     fn prepare_search(&self) {
         let _ = self.run(Store::read_words); // it is logged, and tried again
     }
@@ -405,16 +405,17 @@ impl Service {
     }
 
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<Match>> {
-        Ok(self.find(query, Tab::All, limit)?.into_iter().map(|(found, _)| found).collect())
+        Ok(self.find(query, Tab::All, limit)?.into_iter().map(|(found, ..)| found).collect())
     }
 
-    /// The same, but only for what this tab shows, and with the name of the kind of each.
-    pub fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String)>> {
+    /// The same, but only for what this tab shows, and with the name of the kind of each and the number of its
+    /// rank.
+    pub fn find(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<(Match, String, u8)>> {
         let found = self.run(|store| store.search_in(query, tab, limit))?;
         let to_ipc = |m: vstack_core::Match| {
             let found =
                 Match { id: m.id, preview: m.preview, marks: m.marks, pinned: m.pinned, mimes: m.mimes };
-            (found, m.kind)
+            (found, m.kind, m.rank.number())
         };
         Ok(found.into_iter().map(to_ipc).collect())
     }

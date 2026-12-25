@@ -1,51 +1,64 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use rusqlite::{Row, Statement, ToSql, params_from_iter};
+use rusqlite::{ToSql, params_from_iter};
+use vstack_kind::{Rank, fold};
 
+use crate::accents::plain;
+use crate::days::day;
 use crate::excerpt::{Wanted, excerpt, excerpt_at_start};
 use crate::layout::other_layout;
+use crate::memory::{Index, Only, Origins};
+use crate::store::now;
+use crate::words::{INITIALS, MAX_WORD_CHARS, searchable, words};
 use crate::{Match, Result, Store, Tab};
 
 /// The trigram index can't find anything shorter.
 pub(crate) const MIN_INDEXED_CHARS: usize = 3;
-/// Of a match. The second is `EXCERPT_CHARS` of the text.
-const COLUMNS: &str = "id, substr(text, 1, 400), pinned, n, kind";
-const MAX_SPELLINGS: usize = 50;
-/// Longer "words" are encoded data. Nobody mistypes those.
-pub(crate) const MAX_WORD_CHARS: usize = 40;
+/// With this many items that contain the query, nobody needs similar ones.
+const ENOUGH: usize = 10;
+const MAX_SPELLINGS: usize = 200;
+/// Words of a query that can stand for an app or a day. Each more doubles the ways to look for them.
+const MAX_ORIGINS: usize = 4;
 
-/// Lower case, and Arabic without the marks and letter variants people leave out when typing.
-pub(crate) fn fold(text: impl Iterator<Item = char>) -> String {
-    let mut folded = String::with_capacity(text.size_hint().0);
-    for c in text {
-        // By far the most, and much quicker.
-        if c.is_ascii() {
-            folded.push(c.to_ascii_lowercase());
-        } else if is_plain_arabic(c) {
-            folded.push(c);
-        } else {
-            folded.extend(fold_char(c));
+/// Something that was found, and what to show of it.
+struct Hit {
+    n: i64,
+    rank: Rank,
+    shown: Rc<Shown>,
+}
+
+struct Shown {
+    /// The whole query.
+    phrase: String,
+    wanted: Wanted,
+}
+
+impl Shown {
+    /// The words of a query, wherever they are.
+    fn parts(phrase: &str) -> Rc<Self> {
+        let parts = phrase.split_whitespace().map(String::from).collect();
+        Rc::new(Self { phrase: phrase.into(), wanted: Wanted::Parts(parts) })
+    }
+}
+
+/// Each item only once, the best first.
+struct Hits {
+    all: Vec<Hit>,
+    known: HashSet<i64>,
+    limit: usize,
+}
+
+impl Hits {
+    fn is_full(&self) -> bool {
+        self.all.len() >= self.limit
+    }
+
+    fn add(&mut self, n: i64, rank: Rank, shown: &Rc<Shown>) {
+        if !self.is_full() && self.known.insert(n) {
+            self.all.push(Hit { n, rank, shown: shown.clone() });
         }
     }
-    folded
-}
-
-/// The usual Arabic letters that `fold` leaves as they are.
-pub(crate) fn is_plain_arabic(c: char) -> bool {
-    matches!(c, 'ا' | 'ب' | 'ت'..='غ' | 'ف'..='و' | 'ي')
-}
-
-pub(crate) fn fold_char(c: char) -> impl Iterator<Item = char> {
-    let (first, second) = match c {
-        '\u{640}' | '\u{64b}'..='\u{65f}' | '\u{670}' => (None, None),
-        'أ' | 'إ' | 'آ' | 'ٱ' => (Some('ا'), None),
-        'ى' => (Some('ي'), None),
-        'ة' => (Some('ه'), None),
-        // Lam and alef as one character, which is what the B key types with some layouts.
-        '\u{fef5}'..='\u{fefc}' => (Some('ل'), Some('ا')),
-        _ => (Some(c), None),
-    };
-    first.into_iter().chain(second).flat_map(char::to_lowercase)
 }
 
 /// A GLOB pattern for "contains this". GLOB is several times faster than instr() on Arabic.
@@ -81,9 +94,12 @@ fn quote(term: &str) -> String {
 }
 
 impl Store {
-    /// Items that contain every term of the query, whole phrase first, then newest first.
-    /// If there are none, the same for what these keys type in the other layout, US or Arabic.
-    /// If there are still none, items with similar words, so typos find something.
+    /// Items that contain every term of the query, whole phrase first, then newest first. Below them come, in
+    /// this order and the newest first within each:
+    /// - what these keys type in the other layout, US or Arabic, if there are only a few exact ones
+    /// - items from an app or a day that is in the query, with its other terms
+    /// - items with similar words, the fewest typos first, if there are only a few exact ones
+    /// - items with words that begin with these letters, in the same case
     pub fn search(&mut self, query: &str, limit: u32) -> Result<Vec<Match>> {
         self.search_in(query, Tab::All, limit)
     }
@@ -93,217 +109,295 @@ impl Store {
         // SQLite would take that for the end.
         let query = query.replace('\0', "");
         let typed = query.trim();
-        if let Some(index) = &mut self.index {
-            index.refresh(&self.db)?;
-        }
-        for query in std::iter::once(typed.to_string()).chain(other_layout(typed)) {
-            let query = fold(query.chars());
-            // What is left of vowel marks alone is nothing.
-            if query.trim().is_empty() {
-                continue;
+        let folded = fold(typed.chars());
+        // What is left of vowel marks alone is nothing.
+        let mut readings: Vec<String> = [folded.clone()]
+            .into_iter()
+            .chain(other_layout(typed).iter().map(|reading| fold(reading.chars())))
+            .filter(|reading| !reading.trim().is_empty())
+            .collect();
+        readings.dedup();
+        self.read_words()?;
+        let Some(index) = &self.index else { return Ok(Vec::new()) };
+
+        let limit = limit as usize;
+        let mut hits = Hits { all: Vec::new(), known: HashSet::new(), limit };
+        let mut only = Only { tab, ..Only::default() };
+        if !folded.trim().is_empty() {
+            let shown = Shown::parts(&folded);
+            for (n, is_whole) in self.exact(index, &folded, &only, limit)? {
+                hits.add(n, if is_whole { Rank::Whole } else { Rank::Words }, &shown);
             }
-            let found = self.search_exact(&query, tab, limit)?;
-            if !found.is_empty() {
-                return Ok(found);
+        }
+        // Everything that isn't what was typed must not lead to passwords.
+        only.no_secrets = true;
+        let is_enough = hits.all.len() >= ENOUGH;
+        if !is_enough {
+            let mut found = Vec::new();
+            for reading in readings.iter().filter(|reading| **reading != folded) {
+                let shown = Shown::parts(reading);
+                let exact = self.exact(index, reading, &only, limit)?;
+                found.extend(exact.into_iter().map(|(n, _)| (n, shown.clone())));
+            }
+            found.sort_by_key(|(n, _)| std::cmp::Reverse(index.seq(*n)));
+            found.iter().for_each(|(n, shown)| hits.add(*n, Rank::Layout, shown));
+        }
+        self.add_origins(index, &folded, tab, &mut hits)?;
+        if !is_enough && !hits.is_full() {
+            self.add_similar(index, &readings, &only, &mut hits)?;
+            if INITIALS.contains(&folded.chars().count()) && folded.chars().all(char::is_alphanumeric) {
+                let query = plain(&folded).unwrap_or(folded);
+                let found = index.with_initials(&query, &only, limit);
+                let shown = Rc::new(Shown { phrase: String::new(), wanted: Wanted::Initials(query) });
+                found.into_iter().for_each(|n| hits.add(n, Rank::Initials, &shown));
             }
         }
-        self.search_similar(&fold(typed.chars()), tab, limit)
+        self.describe(&hits.all)
     }
 
-    fn search_exact(&self, query: &str, tab: Tab, limit: u32) -> Result<Vec<Match>> {
-        let (long, short): (Vec<_>, Vec<_>) =
-            query.split_whitespace().partition(|term| term.chars().count() >= MIN_INDEXED_CHARS);
-        let wanted = Wanted::Parts(query.split_whitespace().map(String::from).collect());
-        if let Some(index) = &self.index {
-            let found = index.exact(query, tab, limit as usize, |n| self.folded(n))?;
-            return self.describe(&found, query, &wanted);
+    /// The items with every term of a folded query, in the order to show them, and whether each contains the
+    /// whole query.
+    pub(crate) fn exact(
+        &self,
+        index: &Index,
+        query: &str,
+        only: &Only,
+        limit: usize,
+    ) -> Result<Vec<(i64, bool)>> {
+        if self.is_in_memory {
+            return index.exact(query, only, limit, |n| self.column(n, "folded"));
         }
-        let mut filters = only(tab);
+        let (long, short) = terms(query);
         let mut values: Vec<String> = Vec::new();
+        let mut filters = only_in(only.tab);
+        if only.no_secrets {
+            // The first part is what its index knows.
+            filters += " AND n NOT IN (SELECT n FROM items WHERE expires != 0 AND expires != -2)";
+        }
+        let mut whole = "true";
+        if long.len() + short.len() > 1 {
+            whole = "folded GLOB ?";
+            values.push(contains(query));
+        }
         if !long.is_empty() {
             filters += " AND n IN (SELECT rowid FROM substrings WHERE substrings MATCH ?)";
-            values.push(long.iter().map(|term| quote(term)).collect::<Vec<_>>().join(" AND "));
+            values.push(all_of(&long));
         }
         for term in &short {
             filters += " AND folded GLOB ?";
             values.push(contains(term));
         }
-        let mut order = "";
-        if long.len() + short.len() > 1 {
-            order = "folded GLOB ? DESC,";
-            values.push(contains(query));
-        }
-        self.matches(&filters, order, &values, limit, query, &wanted)
+        let sql = format!(
+            "SELECT n, {whole} AS whole FROM kept WHERE true{filters} ORDER BY whole DESC, seq DESC LIMIT ?"
+        );
+        let limit = limit as i64;
+        let values = values.iter().map(|value| value as &dyn ToSql).chain([&limit as &dyn ToSql]);
+        let mut query = self.db.prepare_cached(&sql)?;
+        query.query_map(params_from_iter(values), |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
     }
 
-    fn search_similar(&mut self, query: &str, tab: Tab, limit: u32) -> Result<Vec<Match>> {
-        let words = query.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
-        let words: Vec<Typed> = words.map(Typed::new).collect();
-        // Words too short for typos: the exact search already covered them.
-        if words.iter().all(|word| word.allowed() == 0) {
-            return Ok(Vec::new());
-        }
-
-        self.read_words()?;
-        // Of the few items that have more words than the index in memory, if that is used.
-        let mut more: HashMap<String, Vec<i64>> = HashMap::new();
-        if let Some(index) = &self.index {
-            for n in index.has_more_words() {
-                for word in index.words_of(&self.folded(n)?) {
-                    more.entry(word).or_default().push(n);
-                }
+    /// Items from an app or a day that the query names, if they contain its other terms.
+    fn add_origins(&self, index: &Index, query: &str, tab: Tab, hits: &mut Hits) -> Result<()> {
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let mut named: Vec<(usize, Origins)> = Vec::new();
+        for (place, term) in terms.iter().enumerate() {
+            let mut origins = index.origins(term);
+            origins.time = day(&self.db, term, now())?.unwrap_or(0..0);
+            if !origins.is_empty() && named.len() < MAX_ORIGINS {
+                named.push((place, origins));
             }
         }
-        let mut spellings = vec![Vec::new(); words.len()];
-        let read = self.vocabulary.as_deref().filter(|_| self.index.is_none()).unwrap_or_default();
-        for term in read.lines().chain(more.keys().map(String::as_str)) {
-            let letters = letters(term.chars());
-            for (word, found) in words.iter().zip(&mut spellings) {
-                if !word.lacks_too_many(letters) {
-                    found.extend(word.typos(term).map(|typos| (typos, term)));
-                }
-            }
+        // Each of them can also be a word of the text. Those with more of the text show more.
+        let mut ways: Vec<u32> = (1..1 << named.len()).collect();
+        ways.sort_by_key(|way| way.count_ones());
+        let mut found = Vec::new();
+        for way in ways {
+            let names: Vec<&(usize, Origins)> =
+                (0..).zip(&named).filter(|(bit, _)| way >> bit & 1 == 1).map(|(_, name)| name).collect();
+            let is_name = |place: &usize| names.iter().any(|(name, _)| name == place);
+            let text = (0..).zip(&terms).filter(|(place, _)| !is_name(place)).map(|(_, term)| *term);
+            let text = text.collect::<Vec<_>>().join(" ");
+            let origins = names.iter().map(|(_, origins)| origins.clone()).collect();
+            let shown = Shown::parts(&text);
+            let only = Only { tab, no_secrets: false, origins };
+            found.extend(self.from(index, &text, &only, hits)?.into_iter().map(|n| (n, shown.clone())));
         }
-        if let Some(index) = &self.index {
-            for (word, found) in words.iter().zip(&mut spellings) {
-                index.find_similar(word, found);
-            }
-        }
-        spellings.iter_mut().for_each(keep_best);
-        if spellings.iter().any(Vec::is_empty) {
-            return Ok(Vec::new());
-        }
-        let terms = |found: &Vec<(usize, &str)>| found.iter().map(|(_, term)| term.to_string()).collect();
-        let wanted = Wanted::Words(spellings.iter().map(terms).collect());
-        if let Some(index) = &self.index {
-            let mut also: HashMap<i64, Vec<usize>> = HashMap::new();
-            for (group, found) in spellings.iter().enumerate() {
-                for n in found.iter().filter_map(|(_, word)| more.get(*word)).flatten() {
-                    also.entry(*n).or_default().push(group);
-                }
-            }
-            let groups: Vec<Vec<&str>> =
-                spellings.iter().map(|found| found.iter().map(|(_, word)| *word).collect()).collect();
-            return self.describe(&index.with_words(&groups, &also, tab, limit as usize), query, &wanted);
-        }
-        let either = |found: &Vec<(usize, &str)>| {
-            let terms: Vec<_> = found.iter().map(|(_, term)| quote(term)).collect();
-            format!("({})", terms.join(" OR "))
-        };
-        let groups: Vec<String> = spellings.iter().map(either).collect();
-        let filters = only(tab) + " AND n IN (SELECT rowid FROM words WHERE words MATCH ?)";
-        self.matches(&filters, "", &[groups.join(" AND ")], limit, query, &wanted)
-    }
-
-    /// The first search with a typo after a change needs every word there is. Do this ahead of it.
-    pub fn read_words(&mut self) -> Result<()> {
-        if let Some(index) = &mut self.index {
-            return index.refresh(&self.db);
-        }
-        if self.vocabulary.is_some() {
-            return Ok(());
-        }
-        let mut all = String::new();
-        let mut query = self.db.prepare_cached("SELECT term FROM vocabulary")?;
-        let mut rows = query.query([])?;
-        while let Some(row) = rows.next()? {
-            let term = row.get_ref(0)?.as_str()?;
-            if term.chars().nth(MAX_WORD_CHARS).is_none() {
-                all += term;
-                all.push('\n');
-            }
-        }
-        self.vocabulary = Some(all);
+        found.sort_by_key(|(n, _)| std::cmp::Reverse(index.seq(*n)));
+        found.iter().for_each(|(n, shown)| hits.add(*n, Rank::Origin, shown));
         Ok(())
     }
 
-    /// `filters` and `order` are fixed SQL. Everything the user typed goes through `values`.
-    /// `phrase` and `wanted` are what to show of each item.
-    fn matches(
-        &self,
-        filters: &str,
-        order: &str,
-        values: &[String],
-        limit: u32,
-        phrase: &str,
-        wanted: &Wanted,
-    ) -> Result<Vec<Match>> {
-        let sql = format!(
-            "SELECT {COLUMNS} FROM kept
-             WHERE true{filters} ORDER BY {order} seq DESC LIMIT ?"
-        );
-        let values = values.iter().map(|value| value as &dyn ToSql).chain([&limit as &dyn ToSql]);
-        let mut query = self.db.prepare_cached(&sql)?;
-        self.show(&mut query, params_from_iter(values), phrase, wanted)
-    }
-
-    /// What `matches` returns, for these items in this order. None of them may be a removed one.
-    fn describe(&self, items: &[i64], phrase: &str, wanted: &Wanted) -> Result<Vec<Match>> {
-        let one = format!("SELECT {COLUMNS} FROM items WHERE n = ?");
-        let mut query = self.db.prepare_cached(&one)?;
+    /// The newest items from some place with these terms in their text, but none that is known.
+    fn from(&self, index: &Index, text: &str, only: &Only, hits: &Hits) -> Result<Vec<i64>> {
+        let is_new = |n: &i64| !hits.known.contains(n);
+        if text.is_empty() {
+            return Ok(index.items(only).filter(is_new).take(hits.limit).collect());
+        }
+        if self.is_in_memory {
+            let found = self.exact(index, text, only, hits.limit + hits.known.len())?;
+            return Ok(found.into_iter().map(|(n, _)| n).filter(is_new).collect());
+        }
+        let (long, short) = terms(text);
+        let mut query = self.db.prepare_cached("SELECT rowid FROM substrings WHERE substrings MATCH ?")?;
+        let with_long: Option<HashSet<i64>> = match long.as_slice() {
+            [] => None,
+            long => Some(query.query_map([all_of(long)], |row| row.get(0))?.collect::<Result<_>>()?),
+        };
+        let mut has = self.db.prepare_cached("SELECT folded GLOB ? FROM items WHERE n = ?")?;
+        let short: Vec<String> = short.iter().map(|term| contains(term)).collect();
         let mut found = Vec::new();
-        for n in items {
-            found.extend(self.show(&mut query, [n], phrase, wanted)?);
+        for n in index.items(only).filter(is_new) {
+            if with_long.as_ref().is_some_and(|with_long| !with_long.contains(&n)) {
+                continue;
+            }
+            let mut has_all = true;
+            for term in &short {
+                has_all = has_all && has.query_row((term, n), |row| row.get(0))?;
+            }
+            if has_all {
+                found.push(n);
+                if found.len() == hits.limit {
+                    break;
+                }
+            }
         }
         Ok(found)
     }
 
-    /// The whole folded text of an item.
-    fn folded(&self, n: i64) -> Result<String> {
-        self.db.prepare_cached("SELECT folded FROM items WHERE n = ?")?.query_row([n], |row| row.get(0))
+    /// Items with words like those of one of these folded queries.
+    fn add_similar(&self, index: &Index, readings: &[String], only: &Only, hits: &mut Hits) -> Result<()> {
+        let mut found = Vec::new();
+        for reading in readings {
+            let reading = plain(reading).unwrap_or_else(|| reading.clone());
+            let typed = reading.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+            let typed: Vec<Typed> = typed.map(Typed::new).collect();
+            // Words too short for typos: the exact search already covered them.
+            if typed.iter().all(|word| word.allowed == 0) {
+                continue;
+            }
+            let mut spellings: Vec<Vec<(usize, u32)>> =
+                typed.iter().map(|word| index.find_similar(word)).collect();
+            spellings.iter_mut().for_each(keep_best);
+            let mut sets: Vec<HashSet<String>> = spellings
+                .iter()
+                .map(|found| found.iter().map(|(_, id)| index.word(*id).into()).collect())
+                .collect();
+            let mut here = Vec::new();
+            if spellings.iter().all(|found| !found.is_empty()) {
+                here = index.with_words(&spellings, only, hits.limit + hits.known.len());
+            }
+            // The few that have more words than the index have to be read.
+            for n in index.with_more_words(only) {
+                if let Some((typos, words)) = similar_in(&self.column(n, "text")?, &typed) {
+                    here.retain(|(_, other)| *other != n);
+                    here.push((typos, n));
+                    sets.iter_mut().zip(words).for_each(|(set, words)| set.extend(words));
+                }
+            }
+            let shown = Rc::new(Shown { phrase: String::new(), wanted: Wanted::Words(sets) });
+            found.extend(here.into_iter().map(|(typos, n)| (typos, n, shown.clone())));
+        }
+        found.sort_by_key(|(typos, n, _)| (*typos, std::cmp::Reverse(index.seq(*n))));
+        found.iter().for_each(|(_, n, shown)| hits.add(*n, Rank::Typos, shown));
+        Ok(())
     }
 
-    /// `query` returns the columns of `matches`.
-    fn show(
-        &self,
-        query: &mut Statement,
-        values: impl rusqlite::Params,
-        phrase: &str,
-        wanted: &Wanted,
-    ) -> Result<Vec<Match>> {
+    /// The first search needs every word there is, and later ones what changed. Do this ahead of it.
+    pub fn read_words(&mut self) -> Result<()> {
+        match &mut self.index {
+            Some(index) => index.refresh(&self.db),
+            None => {
+                self.index = Some(Index::load(&mut self.db, self.is_in_memory)?);
+                Ok(())
+            }
+        }
+    }
+
+    /// The whole text of an item. `name` is one of ours.
+    fn column(&self, n: i64, name: &str) -> Result<String> {
+        let sql = format!("SELECT {name} FROM items WHERE n = ?");
+        self.db.prepare_cached(&sql)?.query_row([n], |row| row.get(0))
+    }
+
+    /// None of them may be a removed one.
+    fn describe(&self, hits: &[Hit]) -> Result<Vec<Match>> {
+        // The second is `EXCERPT_CHARS` of the text.
+        let mut item = self.db.prepare_cached(
+            "SELECT id, substr(text, 1, 400), pinned, kind, expires NOT IN (0, -2) FROM items WHERE n = ?",
+        )?;
+        let mut whole = self.db.prepare_cached("SELECT text, folded FROM items WHERE n = ?")?;
         let mut mimes =
             self.db.prepare_cached("SELECT mime FROM formats WHERE item = ? ORDER BY position")?;
         let mut large = self.db.prepare_cached("SELECT mime FROM large WHERE item = ? ORDER BY file")?;
-        let mut whole = self.db.prepare_cached("SELECT text, folded FROM items WHERE n = ?")?;
-        let to_match = |row: &Row| {
-            let n: i64 = row.get(3)?;
-            let (preview, marks) = match excerpt_at_start(row.get_ref(1)?.as_str()?, phrase, wanted) {
-                Some(excerpt) => excerpt,
-                None => whole.query_row([n], |row| {
-                    Ok(excerpt(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?, phrase, wanted))
-                })?,
-            };
+        let mut matches = Vec::with_capacity(hits.len());
+        for &Hit { n, rank, ref shown } in hits {
+            let Shown { phrase, wanted } = &**shown;
             let mut types: Vec<String> = mimes.query_map([n], |row| row.get(0))?.collect::<Result<_>>()?;
             for mime in large.query_map([n], |row| row.get(0))? {
                 types.push(mime?);
             }
-            Ok(Match {
-                id: row.get(0)?,
-                preview,
-                marks,
-                pinned: row.get(2)?,
-                mimes: types,
-                kind: row.get(4)?,
-            })
-        };
-        query.query_map(values, to_match)?.collect()
+            matches.push(item.query_row([n], |row| {
+                let (preview, marks) = match excerpt_at_start(row.get_ref(1)?.as_str()?, phrase, wanted) {
+                    // Not even which part of it was found.
+                    _ if row.get(4)? => Default::default(),
+                    Some(excerpt) => excerpt,
+                    None => whole.query_row([n], |row| {
+                        Ok(excerpt(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?, phrase, wanted))
+                    })?,
+                };
+                Ok(Match {
+                    id: row.get(0)?,
+                    preview,
+                    marks,
+                    pinned: row.get(2)?,
+                    mimes: types,
+                    kind: row.get(3)?,
+                    rank,
+                })
+            })?);
+        }
+        Ok(matches)
     }
+}
+
+/// The terms of a query that the index in the file knows, and those that are too short for it.
+fn terms(query: &str) -> (Vec<&str>, Vec<&str>) {
+    query.split_whitespace().partition(|term| term.chars().count() >= MIN_INDEXED_CHARS)
+}
+
+/// What to ask that index for.
+fn all_of(terms: &[&str]) -> String {
+    terms.iter().map(|term| quote(term)).collect::<Vec<_>>().join(" AND ")
+}
+
+/// Whether a text has words like all of these: with how many typos, and the words like each.
+fn similar_in(text: &str, typed: &[Typed]) -> Option<(usize, Vec<HashSet<String>>)> {
+    let mut found: Vec<HashMap<String, usize>> = vec![HashMap::new(); typed.len()];
+    words(searchable(text), |word, _| {
+        let letters = letters(word.chars());
+        for (typed, found) in typed.iter().zip(&mut found) {
+            if !typed.lacks_too_many(letters)
+                && !found.contains_key(word)
+                && let Some(typos) = typed.typos(word)
+            {
+                found.insert(word.into(), typos);
+            }
+        }
+    });
+    let typos = found.iter().map(|words| words.values().min()).sum::<Option<usize>>()?;
+    Some((typos, found.into_iter().map(|words| words.into_keys().collect()).collect()))
 }
 
 /// Those with the fewest typos.
-fn keep_best(found: &mut Vec<(usize, &str)>) {
-    // There may be very many, and each up to twice.
-    if found.len() > 2 * MAX_SPELLINGS {
-        found.select_nth_unstable(2 * MAX_SPELLINGS);
-        found.truncate(2 * MAX_SPELLINGS);
+fn keep_best(found: &mut Vec<(usize, u32)>) {
+    if found.len() > MAX_SPELLINGS {
+        found.select_nth_unstable(MAX_SPELLINGS);
+        found.truncate(MAX_SPELLINGS);
     }
-    found.sort_unstable();
-    found.dedup();
-    found.truncate(MAX_SPELLINGS);
 }
 
 /// SQL for what a tab shows.
-fn only(tab: Tab) -> String {
+fn only_in(tab: Tab) -> String {
     match tab.kinds() {
         _ if tab == Tab::Pinned => " AND pinned".into(),
         [] => String::new(),
@@ -312,10 +406,14 @@ fn only(tab: Tab) -> String {
     }
 }
 
+/// Letters of a word in which only a swap is a typo.
+const SWAPPED_ONLY: usize = 3;
+
 fn allowed_typos(word_chars: usize) -> usize {
     match word_chars {
-        0..=3 => 0,
-        4..=7 => 1,
+        0..=2 => 0,
+        // Only two that are swapped, see `Typed::typos`. Most other words are one letter away.
+        3..=7 => 1,
         _ => 2,
     }
 }
@@ -323,6 +421,9 @@ fn allowed_typos(word_chars: usize) -> usize {
 /// A word of the query, ready to be compared with many others.
 pub(crate) struct Typed {
     chars: usize,
+    allowed: usize,
+    /// How many of its letters a term may lack.
+    missing: usize,
     letters: u64,
     /// How often each of the letters in `letters` is in it, by the number of its bit.
     counts: [u8; 64],
@@ -336,10 +437,20 @@ impl Typed {
     fn new(word: &str) -> Self {
         let word: String = word.chars().take(MAX_WORD_CHARS).collect();
         let pairs = pairs(&word);
-        let mut typed =
-            Self { chars: 0, letters: 0, counts: [0; 64], pairs, ascii: [0; 128], others: Vec::new() };
+        let chars = word.chars().count();
+        let allowed = allowed_typos(chars);
+        let missing = if chars == SWAPPED_ONLY { 0 } else { allowed };
+        let mut typed = Self {
+            chars,
+            allowed,
+            missing,
+            letters: 0,
+            counts: [0; 64],
+            pairs,
+            ascii: [0; 128],
+            others: Vec::new(),
+        };
         for (index, c) in word.chars().enumerate() {
-            typed.chars += 1;
             typed.letters |= letters([c].into_iter());
             typed.counts[c as usize % 64] += 1;
             if c.is_ascii() {
@@ -353,17 +464,13 @@ impl Typed {
         typed
     }
 
-    fn allowed(&self) -> usize {
-        allowed_typos(self.chars)
-    }
-
     /// Whether so many letters are missing in a term, which has these, that it can be skipped.
     pub(crate) fn lacks_too_many(&self, term_letters: u64) -> bool {
         let mut missing = self.letters & !term_letters;
         let mut count = 0;
         while missing != 0 {
             count += usize::from(self.counts[missing.trailing_zeros() as usize]);
-            if count > self.allowed() {
+            if count > self.missing {
                 return true;
             }
             missing &= missing - 1;
@@ -374,9 +481,8 @@ impl Typed {
     /// Whether a term with these letters and pairs can surely be skipped. Not as exact as `lacks_too_many`, but
     /// without a branch, so that many are checked at once.
     pub(crate) fn is_unlike(&self, letters: u64, pairs: u64) -> bool {
-        let allowed = self.allowed() as u32;
-        ((self.letters & !letters).count_ones() > allowed)
-            | ((self.pairs & !pairs).count_ones() > 3 * allowed)
+        ((self.letters & !letters).count_ones() > self.missing as u32)
+            | ((self.pairs & !pairs).count_ones() > 3 * self.allowed as u32)
     }
 
     fn places(&self, c: char) -> u64 {
@@ -392,13 +498,15 @@ impl Typed {
     /// This is the usual table with a column for each letter of the term, but a whole column at once: each
     /// number differs from its neighbours by one at most, so two bits for each are enough. See Hyyro, "A
     /// Bit-Vector Algorithm for Computing Levenshtein and Damerau Edit Distances", 2003.
+    ///
+    /// With only three letters, only swapped ones count, and only if there are no others in the term.
     pub(crate) fn typos(&self, term: &str) -> Option<usize> {
         let last = 1u64 << (self.chars - 1);
         let (mut more, mut less) = (u64::MAX, 0u64); // than the number above
         let (mut same, mut places_before) = (0u64, 0u64);
         let mut typos = self.chars;
         let mut best = typos;
-        for c in term.chars().take(self.chars + self.allowed()) {
+        for c in term.chars().take(self.chars + self.allowed) {
             let places = self.places(c);
             let swapped = ((!same & places) << 1) & places_before;
             same = ((places & more).wrapping_add(more) ^ more) | places | less | swapped;
@@ -411,7 +519,16 @@ impl Typed {
             less = right_more & same;
             places_before = places;
         }
-        Some(best).filter(|&best| best <= self.allowed())
+        if self.chars == SWAPPED_ONLY && best > 0 {
+            // The places in this word that the letters of the term must have.
+            let is_like = |order: [u64; SWAPPED_ONLY]| {
+                let mut term = term.chars();
+                order.iter().all(|place| term.next().is_some_and(|c| self.places(c) & place != 0))
+                    && term.next().is_none()
+            };
+            return (is_like([2, 1, 4]) || is_like([1, 4, 2])).then_some(1);
+        }
+        Some(best).filter(|&best| best <= self.allowed)
     }
 }
 
@@ -432,6 +549,15 @@ mod tests {
         assert_eq!(check("progrm", "programming", 1), Some(1), "still typing");
         assert_eq!(check("hello", "help", 1), None);
         assert_eq!(check("hello", "he", 1), None);
+        assert_eq!(check("gti", "git", 1), Some(1));
+        assert_eq!(check("gti", "tgi", 1), Some(1));
+        assert_eq!(check("git", "gitlab", 1), Some(0), "still typing");
+        for other in ["gitlab", "tig", "gut", "gt", "gtti", "tti", "gii", "ggt"] {
+            assert_eq!(check("gti", other, 1), None, "{other}");
+        }
+        assert_eq!(check("aab", "aba", 1), Some(1));
+        assert_eq!(check("aab", "abb", 1), None);
+        assert_eq!(check("gi", "ig", 0), None);
         let long: String = "a".repeat(MAX_WORD_CHARS);
         assert_eq!(check(&long, &long, 2), Some(0));
     }
@@ -507,15 +633,5 @@ mod tests {
             }
         }
         assert!(similar > 10_000, "only {similar}");
-    }
-
-    #[test]
-    fn folds_case_and_arabic() {
-        for c in ('\0'..='\u{ffff}').filter(|&c| c.is_ascii() || is_plain_arabic(c)) {
-            assert!(fold([c].into_iter()).chars().eq(fold_char(c)), "{c}");
-            assert!(c.is_ascii() || c.is_alphanumeric(), "{c}");
-        }
-        assert_eq!(fold("ÉCOLE Straße".chars()), "école straße");
-        assert_eq!(fold("مُحَمَّد إلى الـقاهرة".chars()), "محمد الي القاهره");
     }
 }

@@ -103,6 +103,10 @@ check() { # name, expected text
 vstack() { # method, signature and values
     busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 "$@"
 }
+count() { # copies with exactly this text in them, because a search also finds similar ones
+    # After the id comes the text, and then a number.
+    vstack Search su "$1" 50 | grep -oP -- "\" \"[^\"]*\\Q${1//$'\n'/\\n}\\E[^\"]*\" \\d" | wc -l
+}
 expect() { # name, pattern, text
     if [[ "$3" == $2 ]]; then echo "PASS $1"; else echo "FAIL $1: got '$3'"; failed=1; fi
 }
@@ -122,7 +126,7 @@ if [ "${SCREENS:-1}" = 2 ]; then
 fi
 for text in one two three; do printf $text | wl-copy; sleep 0.4; done
 if [ "${PART:-}" = order ]; then
-    found() { vstack Search su "$1" 9 | cut -d' ' -f2; }
+    found() { count "$1"; }
     paste='key 29+47 wait 600'
     press move 640,360 click wait 300 $open wait 500 key 111 wait 500
     expect 'a deleted copy is gone' 0 "$(found three)"
@@ -162,7 +166,6 @@ if [ "${PART:-}" = order ]; then
 fi
 if [ "${PART:-}" = edit ]; then
     clean='key 29+30 key 28 wait 200' # empty the editor
-    count() { vstack Search su "$1" 9 | cut -d' ' -f2; }
     # The list is: three two one filler205 ... The keys 45 and 21 are x and y.
     press move 640,360 click wait 300 $open wait 500 key 29+18 wait 700 key 45 wait 100 key 28 wait 600
     check 'Ctrl+E changes a copy before it is pasted' xthree
@@ -179,6 +182,14 @@ if [ "${PART:-}" = edit ]; then
     # l v p f h, with the Arabic layout in mind
     press $clean $open wait 400 key 38 key 47 key 25 key 33 key 35 wait 600 key 28 wait 700
     check 'a search in the wrong keyboard layout finds it' مرحبا
+    # The same with one letter too many.
+    press $clean $open wait 400 key 38 key 47 key 25 key 33 key 35 key 35 wait 600 key 28 wait 700
+    check 'also with a typo' مرحبا
+    printf 'git checkout main' | wl-copy; sleep 0.5; printf getUserProfile | wl-copy; sleep 0.5
+    press $clean $open wait 400 key 34 key 46 key 24 wait 600 key 28 wait 700 # g c o
+    check 'the first letters of words find a copy' 'git checkout main'
+    press $clean $open wait 400 key 25 key 19 key 24 key 33 key 38 key 23 key 18 wait 600 key 28 wait 700 # p r o f l i e
+    check 'and a part of a name in code, with a typo' getUserProfile
     press $clean $open wait 400 key 28 wait 600 key 29+30 wait 100
 
     # How many are deleted soon, and how many are only hidden
@@ -285,7 +296,6 @@ if [ "${PART:-}" = images ]; then
 fi
 if [ "${PART:-}" = slow ]; then
     slow=$(dirname "$press")/slow
-    count() { vstack Search su "$1" 9 | cut -d' ' -f2; }
     # An app that needs 1.2 seconds, while something else is copied.
     "$slow" 6 200 firstslow & sleep 0.4
     printf secondfast | wl-copy; sleep 0.3
@@ -459,7 +469,6 @@ if [ "${PART:-}" = start ]; then
     press $open wait 500 move 863,311 wait 100 click wait 900 key 1 wait 400
     expect 'with a button too' $((before + 2)) "$(shown Settings)"
 
-    count() { vstack Search su "$1" 9 | cut -d' ' -f2; }
     copy="$clean key 25 key 24 key 24 key 23" # p o o i
     settings
     press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..5}) key 57 wait 900 # "Add app" on the last page

@@ -34,6 +34,14 @@ Item {
     property string keptId
     property int keptIndex: 0
     readonly property var current: panel.current
+    // It stays where it is when more matches arrive.
+    readonly property string currentId: current?.id ?? ""
+    onCurrentIdChanged: {
+        if (panel.query)
+            tell("select", {
+                id: currentId
+            });
+    }
 
     // The shortcut closes an open popup, but moves it if the mouse went further away than this.
     readonly property int moved: 24

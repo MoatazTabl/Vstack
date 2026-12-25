@@ -423,7 +423,7 @@ export class Popup {
                 return terms.every(term => text.includes(term));
             });
             // The daemon knows where the matches are, in recent items too.
-            this._excerpts = new Map(this._found.map(item => [item.id, item]));
+            this._excerpts = new Map(this._found.filter(({text}) => text).map(item => [item.id, item]));
             const known = new Map(this._items.map(item => [item.id, item]));
             const more = this._found.map(item => known.get(item.id) ?? item).filter(item => !matches.includes(item));
             this._items = [...matches, ...more];

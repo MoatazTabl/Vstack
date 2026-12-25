@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use crate::search::{fold, fold_char, is_plain_arabic};
+use vstack_kind::{fold, fold_char, is_plain_arabic};
+
+use crate::words::{initials, places};
 
 pub(crate) const EXCERPT_CHARS: usize = 400;
 /// A list shows about this much of the first line. A match in there doesn't need an excerpt.
@@ -10,42 +12,61 @@ const VISIBLE_CHARS: usize = 30;
 /// What is left of the line before the match, at most.
 const CHARS_BEFORE: usize = 16;
 
-/// What matched, one entry per word of the query, as folded text.
+/// What matched, as folded text.
 pub(crate) enum Wanted {
-    /// Anywhere, also inside words.
+    /// Each word of the query, anywhere, also inside words.
     Parts(Vec<String>),
-    /// Whole words, one of each set.
+    /// Whole words, one of each set for each word of the query.
     Words(Vec<HashSet<String>>),
+    /// The first letters of words that follow each other.
+    Initials(String),
 }
 
 impl Wanted {
-    /// Where each word of the query is, in bytes: only the first place, or all of them.
-    fn places(&self, folded: &str, all: bool) -> Vec<(usize, usize)> {
-        let limit = if all { usize::MAX } else { 1 };
+    /// Where to look at a text first, in bytes. None if something isn't in it. `phrase` is the whole query,
+    /// which is a better place than any of its words.
+    fn place(&self, text: &str, folded: &str, phrase: &str) -> Option<usize> {
         match self {
-            Self::Parts(parts) => parts
-                .iter()
-                .flat_map(|part| folded.match_indices(part.as_str()).take(limit))
-                .map(|(start, part)| (start, start + part.len()))
-                .collect(),
+            Self::Parts(_) => folded.find(phrase).map(|place| unfolded(text, place)),
             Self::Words(sets) => {
-                let words: Vec<(usize, usize)> = words(folded).collect();
-                let places = |set: &HashSet<String>| {
-                    let wanted = |&&(start, end): &&(usize, usize)| set.contains(&folded[start..end]);
-                    words.iter().filter(wanted).take(limit).copied().collect::<Vec<_>>()
-                };
-                sets.iter().flat_map(places).collect()
+                let places = places(text, sets, false);
+                places.iter().map(|&(start, _)| start).max().filter(|_| places.len() == sets.len())
             }
+            Self::Initials(query) => initials(text, query).first().map(|&(start, _)| start),
         }
     }
-}
 
-pub(crate) fn words(text: &str) -> impl Iterator<Item = (usize, usize)> {
-    let start = |word: &str| word.as_ptr() as usize - text.as_ptr() as usize;
-    // The first is only quicker.
-    text.split(|c: char| !(is_plain_arabic(c) || c.is_alphanumeric()))
-        .filter(|word| !word.is_empty())
-        .map(move |word| (start(word), start(word) + word.len()))
+    /// The first and the last character of each match, in order.
+    fn characters(&self, text: &str, folded: &str) -> Vec<(u32, u32)> {
+        let (mut places, folds) = match self {
+            Self::Parts(parts) => {
+                let mut places = Vec::new();
+                for part in parts {
+                    let found = folded.match_indices(part.as_str());
+                    places.extend(found.map(|(start, part)| (start, start + part.len())));
+                }
+                (places, true)
+            }
+            Self::Words(sets) => (places(text, sets, true), false),
+            Self::Initials(query) => (initials(text, query), false),
+        };
+        if places.is_empty() {
+            return Vec::new();
+        }
+        places.sort_unstable();
+        // Which character each byte came from.
+        let mut sources: Vec<u32> = Vec::with_capacity(folded.len());
+        for (c, index) in text.chars().zip(0..) {
+            let bytes = match c {
+                '\0'..='\x7f' => 1,
+                _ if !folds => c.len_utf8(),
+                _ if is_plain_arabic(c) => 2,
+                _ => fold_char(c).map(char::len_utf8).sum(),
+            };
+            sources.extend(std::iter::repeat_n(index, bytes));
+        }
+        places.into_iter().map(|(start, end)| (sources[start], sources[end - 1])).collect()
+    }
 }
 
 /// A part of a text with the places of all matches in it, as the first character and the one after the
@@ -55,25 +76,23 @@ pub(crate) type Excerpt = (String, Vec<(u32, u32)>);
 /// The start of a text, if a match is visible there. `start` is as much of it as an excerpt has.
 pub(crate) fn excerpt_at_start(start: &str, phrase: &str, wanted: &Wanted) -> Option<Excerpt> {
     let folded = fold(start.chars());
-    let place = match wanted {
-        Wanted::Parts(_) => folded.find(phrase)?,
-        Wanted::Words(sets) => {
-            let places = wanted.places(&folded, false);
-            places.iter().map(|&(place, _)| place).max().filter(|_| places.len() == sets.len())?
-        }
-    };
-    (start_of_excerpt(start, unfolded(start, place)) == 0)
-        .then(|| (start.into(), marks(start, &folded, wanted)))
+    let place = wanted.place(start, &folded, phrase)?;
+    (start_of_excerpt(start, place) == 0).then(|| (start.into(), marks(start, &folded, wanted)))
 }
 
 /// The start of the text, or the lines from the match on if it wouldn't be visible there.
-/// `phrase` is the whole query, which is a better place than any of its words.
 // shortcut: "ecole" finds "école" but isn't marked in it, fold accents too if someone minds
 pub(crate) fn excerpt(text: &str, folded: &str, phrase: &str, wanted: &Wanted) -> Excerpt {
-    // Without the whole phrase: the word that takes longest to show up is the one to look for.
-    let phrase = if matches!(wanted, Wanted::Parts(_)) { folded.find(phrase) } else { None };
-    let place = phrase.or_else(|| wanted.places(folded, false).into_iter().map(|(start, _)| start).max());
-    let start = place.map_or(0, |place| start_of_excerpt(text, unfolded(text, place)));
+    let place = wanted.place(text, folded, phrase).or_else(|| match wanted {
+        // Without the whole phrase: the word that takes longest to show up is the one to look for.
+        Wanted::Parts(parts) => {
+            let last = parts.iter().filter_map(|part| folded.find(part.as_str())).max();
+            last.map(|place| unfolded(text, place))
+        }
+        Wanted::Words(sets) => places(text, sets, false).into_iter().map(|(start, _)| start).max(),
+        Wanted::Initials(_) => None,
+    });
+    let start = place.map_or(0, |place| start_of_excerpt(text, place));
     let mut excerpt: String = if start > 0 { "…".into() } else { String::new() };
     excerpt.extend(text[start..].chars().take(EXCERPT_CHARS));
     let marks = marks(&excerpt, &fold(excerpt.chars()), wanted);
@@ -122,27 +141,11 @@ fn start_of_excerpt(text: &str, place: usize) -> usize {
 
 /// In characters, in order and without overlaps.
 fn marks(text: &str, folded: &str, wanted: &Wanted) -> Vec<(u32, u32)> {
-    let mut places = wanted.places(folded, true);
-    if places.is_empty() {
-        return Vec::new();
-    }
-    places.sort_unstable();
-    // Which character each byte of the folded text came from.
-    let mut sources: Vec<u32> = Vec::with_capacity(folded.len());
-    for (c, index) in text.chars().zip(0..) {
-        let bytes = match c {
-            '\0'..='\x7f' => 1,
-            _ if is_plain_arabic(c) => 2,
-            _ => fold_char(c).map(char::len_utf8).sum(),
-        };
-        sources.extend(std::iter::repeat_n(index, bytes));
-    }
     let mut marks: Vec<(u32, u32)> = Vec::new();
-    for (start, end) in places {
-        let (start, end) = (sources[start], sources[end - 1] + 1);
+    for (start, last) in wanted.characters(text, folded) {
         match marks.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => marks.push((start, end)),
+            Some(mark) if start <= mark.1 => mark.1 = mark.1.max(last + 1),
+            _ => marks.push((start, last + 1)),
         }
     }
     marks

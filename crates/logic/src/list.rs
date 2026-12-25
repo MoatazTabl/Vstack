@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vstack_ipc::{Item, UNDO};
+use vstack_kind::{Rank, fold};
 
 use crate::face::Secret;
 use crate::kind::{self, Kind, Tab};
@@ -24,6 +25,8 @@ pub struct Found {
     pub mimes: Vec<String>,
     /// The name of its kind, or empty if the history is too old to tell.
     pub kind: String,
+    /// None if the history is too old to tell.
+    pub rank: Option<Rank>,
 }
 
 /// The ids of what is a password or key and deleted soon, and of what only looks like one.
@@ -46,11 +49,15 @@ pub struct List {
     found: Vec<Item>,
     /// Where the daemon found the query, in recent items too.
     excerpts: HashMap<String, Excerpt>,
+    /// The ranks of what the daemon found, and their order.
+    ranks: HashMap<String, (Option<Rank>, usize)>,
+    /// The rows up to the selected one when that arrived. They stay where they are.
+    fixed: Vec<String>,
     query: String,
-    /// Whether `found` and `excerpts` are still those of the last query, like the rows.
+    /// Whether `found`, `excerpts` and `ranks` are still those of the last query, like the rows.
     outdated: bool,
-    /// Whether each item matches it, as far as somebody looked.
-    matching: HashMap<String, bool>,
+    /// How well each item matches it, as far as somebody looked.
+    matching: Matching,
     tab: Tab,
     rows: Vec<Row>,
     /// What each item is, once it was asked for.
@@ -69,6 +76,9 @@ pub struct List {
 
 /// The part of a text with a match, and what matched: the first character and the one after the last.
 pub type Excerpt = (String, Vec<(u32, u32)>);
+
+/// None for items that don't match.
+pub type Matching = HashMap<String, Option<Rank>>;
 
 struct Removal {
     /// The ids of all items before it, in order.
@@ -116,6 +126,7 @@ impl List {
 
     pub fn show_tab(&mut self, tab: Tab) {
         self.tab = tab;
+        self.fixed.clear();
         self.filter();
     }
 
@@ -207,23 +218,37 @@ impl List {
     pub fn start_search(&mut self, query: String) -> Texts {
         self.query = query;
         self.matching.clear();
+        self.fixed.clear();
         self.outdated = true;
-        let terms = terms(&self.query);
-        let texts = self.items.iter().filter(|_| !terms.is_empty());
+        let texts = self.items.iter().filter(|_| self.is_searching());
         let texts = texts.map(|item| (item.id.clone(), start(&item.text).to_string())).collect();
-        Texts { terms, texts }
+        Texts { query: fold(self.query.chars()), texts }
     }
 
-    pub fn finish_search(&mut self, matching: HashMap<String, bool>) {
+    pub fn finish_search(&mut self, matching: Matching) {
         self.matching.extend(matching);
         self.filter();
     }
 
-    /// Matches from the full history.
-    pub fn found(&mut self, found: Vec<Found>) {
-        self.outdated = false;
+    fn is_searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    /// Matches from the full history, the best first. The rows up to the one with the id `selected`, or else the
+    /// first one, stay where they are, because somebody may be about to paste it.
+    pub fn found(&mut self, found: Vec<Found>, selected: &str) {
+        self.fixed.clear();
+        if !std::mem::take(&mut self.outdated) {
+            let last = self.position(selected).unwrap_or(0);
+            let ids = (0..=last).filter_map(|index| Some(self.get(index)?.id.clone()));
+            self.fixed = ids.collect();
+        }
+        let ranks = found.iter().zip(0..).map(|(found, place)| (found.item.id.clone(), (found.rank, place)));
+        self.ranks = ranks.collect();
         self.excerpts = found
             .iter()
+            // Of a password it tells nothing.
+            .filter(|found| !found.item.text.is_empty())
             .map(|found| (found.item.id.clone(), (found.item.text.clone(), found.marks.clone())))
             .collect();
         for Found { item, mimes, kind, .. } in &found {
@@ -481,27 +506,9 @@ impl List {
         if std::mem::take(&mut self.outdated) {
             self.found.clear();
             self.excerpts.clear();
+            self.ranks.clear();
         }
-        let terms = terms(&self.query);
-        let known = &mut self.matching;
-        let mut matches = |item: &Item| {
-            terms.is_empty()
-                || known.get(&item.id).copied().unwrap_or_else(|| {
-                    let matches = contains(&item.text, &terms);
-                    known.insert(item.id.clone(), matches);
-                    matches
-                })
-        };
-        let recent: Vec<usize> = (0..self.items.len()).filter(|&index| matches(&self.items[index])).collect();
-        // The daemon also finds other spellings and typos, among the recent items too.
-        let more = self.found.iter().enumerate().filter_map(|(index, found)| {
-            match self.items.iter().position(|item| item.id == found.id) {
-                Some(known) => (!recent.contains(&known)).then_some(Row::Recent(known)),
-                None => Some(Row::Found(index)),
-            }
-        });
-        let more: Vec<Row> = if terms.is_empty() { Vec::new() } else { more.collect() };
-        let rows = recent.into_iter().map(Row::Recent).chain(more);
+        let rows = self.ranked();
         for item in self.items.iter().chain(&self.found) {
             if !self.kinds.contains_key(&item.id) {
                 self.kinds.insert(item.id.clone(), kind::of_item(item));
@@ -514,6 +521,7 @@ impl List {
             self.origins.retain(|id, _| ids.contains(id));
         }
         self.rows = rows
+            .into_iter()
             .filter(|row| {
                 let item = match *row {
                     Row::Recent(index) => &self.items[index],
@@ -523,11 +531,51 @@ impl List {
             })
             .collect();
     }
+    /// What matches the query, or everything without one, in the order to show it.
+    fn ranked(&mut self) -> Vec<Row> {
+        if !self.is_searching() {
+            return (0..self.items.len()).map(Row::Recent).collect();
+        }
+        let query = fold(self.query.chars());
+        // By the rank, and then the newest first. The daemon knows best how good its matches are, but it only
+        // returns some, and what was just copied may not be there yet.
+        let mut rows = Vec::new();
+        for (index, item) in self.items.iter().enumerate() {
+            let here = *self.matching.entry(item.id.clone()).or_insert_with(|| rank(&item.text, &query));
+            let known = self.ranks.get(&item.id);
+            let Some(rank) = known.map_or(here, |(rank, _)| rank.or(here).or(Some(Rank::Typos))) else {
+                continue;
+            };
+            let place = match known {
+                _ if rank <= Rank::Words && !self.apart.contains(&item.id) => (0, index),
+                Some((_, place)) => (1, *place),
+                None => (2, index),
+            };
+            rows.push((rank, place, Row::Recent(index)));
+        }
+        let recent: HashSet<&String> = self.items.iter().map(|item| &item.id).collect();
+        for (index, item) in self.found.iter().enumerate().filter(|(_, item)| !recent.contains(&item.id)) {
+            let (rank, place) = self.ranks.get(&item.id).copied().unwrap_or((None, index));
+            rows.push((rank.unwrap_or(Rank::Typos), (1, place), Row::Found(index)));
+        }
+        rows.sort_by_key(|&(rank, place, _)| (rank, place));
+        let mut rows: Vec<Row> = rows.into_iter().map(|(.., row)| row).collect();
+        if !self.fixed.is_empty() {
+            let places: HashMap<&String, usize> = self.fixed.iter().zip(0..).collect();
+            let id = |row: &Row| match *row {
+                Row::Recent(index) => &self.items[index].id,
+                Row::Found(index) => &self.found[index].id,
+            };
+            rows.sort_by_key(|row| places.get(id(row)).copied().unwrap_or(usize::MAX));
+        }
+        rows
+    }
 }
 
 /// The start of the texts of the recent items, to look for the words of a query.
 pub struct Texts {
-    terms: Vec<String>,
+    /// Folded.
+    query: String,
     texts: Vec<(String, String)>,
 }
 
@@ -536,20 +584,20 @@ impl Texts {
         self.texts.is_empty()
     }
 
-    /// Which items match.
-    pub fn look(self) -> HashMap<String, bool> {
-        let Self { terms, texts } = self;
-        texts.into_iter().map(|(id, text)| (id, contains(&text, &terms))).collect()
+    /// How well the items match.
+    pub fn look(self) -> Matching {
+        let Self { query, texts } = self;
+        texts.into_iter().map(|(id, text)| (id, rank(&text, &query))).collect()
     }
 }
 
-fn terms(query: &str) -> Vec<String> {
-    query.to_lowercase().split_whitespace().map(String::from).collect()
-}
-
-fn contains(text: &str, terms: &[String]) -> bool {
-    let text = text.chars().take(SEARCH_CHARS).collect::<String>().to_lowercase();
-    terms.iter().all(|term| text.contains(term))
+/// The same as in the history, except for accents.
+fn rank(text: &str, query: &str) -> Option<Rank> {
+    // Nothing is left of vowel marks alone.
+    if query.trim().is_empty() {
+        return None;
+    }
+    Rank::of(&fold(text.chars().take(SEARCH_CHARS)), query)
 }
 
 /// At least `SEARCH_CHARS` of a text, found without looking at each character.
@@ -590,7 +638,12 @@ mod tests {
             marks: vec![(0, 4)],
             mimes: vec!["t".into()],
             kind: String::new(),
+            rank: None,
         }
+    }
+
+    fn ranked(id: &str, rank: Rank) -> Found {
+        Found { rank: Some(rank), ..match_of(id, id) }
     }
 
     /// All of them are the latest ones.
@@ -642,8 +695,8 @@ mod tests {
         list.search("APP red".into());
         assert_eq!(shown(&list), "a");
         list.search("احمد".into());
-        assert_eq!(shown(&list), "");
-        list.found(vec![match_of("b", "أحمد"), match_of("z", "احمد علي")]);
+        assert_eq!(shown(&list), "b", "folded like in the history");
+        list.found(vec![match_of("b", "أحمد"), match_of("z", "احمد علي")], "");
         assert_eq!(list.excerpt("b").unwrap().1, [(0, 4)]);
         assert_eq!(shown(&list), "b z");
         assert!(!list.get(0).unwrap().formats.is_empty() && list.get(1).unwrap().formats.is_empty());
@@ -680,13 +733,13 @@ mod tests {
         load(&mut list, vec![item("a", "text"), Item { formats: files, ..item("b", "/tmp/a") }, image("c")]);
         list.toggle_pin(2);
         list.add(image("new"), Files::new());
-        list.found(vec![Found { mimes: vec!["image/png".into()], ..match_of("old", "Image") }]);
+        list.found(vec![Found { mimes: vec!["image/png".into()], ..match_of("old", "Image") }], "");
         assert_eq!((shown(&list), list.paths()), ("new a b c".into(), vec!["/tmp/a".to_string()]));
         list.replace("new", "c");
         assert_eq!(shown(&list), "new a b");
         assert!(list.get(0).unwrap().pinned);
         list.search("ima".into());
-        list.found(vec![Found { mimes: vec!["image/png".into()], ..match_of("old", "Image") }]);
+        list.found(vec![Found { mimes: vec!["image/png".into()], ..match_of("old", "Image") }], "");
         list.show_tab(Tab::Images);
         assert_eq!(shown(&list), "new old");
         list.search(String::new());
@@ -845,7 +898,7 @@ mod tests {
         list.finish_search(HashMap::new());
         // What the history found stays until then, too.
         list.search("old".into());
-        list.found(vec![match_of("old", "an old one")]);
+        list.found(vec![match_of("old", "an old one")], "");
         list.start_search("older".into());
         assert_eq!(ids(&list), ["old"]);
         list.finish_search(HashMap::new());
@@ -858,7 +911,7 @@ mod tests {
         list.show_tab(Tab::Code);
         list.search("total".into());
         // The part with the match doesn't look like code.
-        list.found(vec![Found { kind: "code".into(), ..match_of("old", "the total") }]);
+        list.found(vec![Found { kind: "code".into(), ..match_of("old", "the total") }], "");
         assert_eq!(list.len(), 1);
         list.show_tab(Tab::Text);
         assert!(list.is_empty());
@@ -873,5 +926,65 @@ mod tests {
         let change = list.pasted(old);
         assert!(matches!(change, Change::Paste { id, at } if id == "a" && at > 0));
         assert_eq!(list.latest().unwrap().id, "a");
+    }
+    #[test]
+    fn matches_from_the_history_keep_the_order_right() {
+        let mut list = List::default();
+        load(&mut list, vec![item("1", "push the git"), item("2", "git push"), item("3", "got pusj")]);
+        list.search("git push".into());
+        assert_eq!(shown(&list), "2 1", "the whole query first");
+        list.found(
+            vec![
+                ranked("old whole", Rank::Whole),
+                ranked("old words", Rank::Words),
+                ranked("app", Rank::Origin),
+                ranked("3", Rank::Typos),
+                ranked("typo", Rank::Typos),
+                ranked("letters", Rank::Initials),
+            ],
+            "",
+        );
+        assert_eq!(shown(&list), "2 old whole 1 old words app 3 typo letters");
+    }
+
+    #[test]
+    fn the_selected_match_stays_where_it_is() {
+        let mut list = List::default();
+        load(&mut list, vec![item("1", "push the git"), item("2", "git push"), item("3", "a git push")]);
+        list.search("git push".into());
+        assert_eq!(shown(&list), "2 3 1");
+        let found =
+            || vec![ranked("3", Rank::Whole), ranked("old", Rank::Whole), ranked("typo", Rank::Typos)];
+        list.found(found(), "1");
+        assert_eq!(shown(&list), "2 3 1 old typo", "nothing comes before the selected one");
+        list.found(found(), "3");
+        assert_eq!(shown(&list), "2 3 old 1 typo");
+        // The next search starts at the top again.
+        list.search("git".into());
+        list.found(found(), "1");
+        assert_eq!(shown(&list), "1 2 3 old typo");
+        list.show_tab(Tab::Code);
+        list.show_tab(Tab::All);
+        assert_eq!(shown(&list), "1 2 3 old typo");
+    }
+
+    #[test]
+    fn finds_spelling_variants_like_the_history() {
+        let mut list = List::default();
+        load(&mut list, vec![item("1", "سنة ٢٠٢٦"), item("2", "ÉCOLE"), item("3", "أحمد")]);
+        for (query, expected) in [("2026", "1"), ("سنه", "1"), ("école", "2"), ("احمد", "3"), ("\u{64e}", "")]
+        {
+            list.search(query.into());
+            assert_eq!(shown(&list), expected, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_match_without_its_text_does_not_hide_a_recent_one() {
+        let mut list = List::default();
+        load(&mut list, vec![item("1", "secret")]);
+        list.search("secret".into());
+        list.found(vec![Found { rank: Some(Rank::Whole), ..match_of("1", "") }], "");
+        assert!(list.excerpt("1").is_none(), "so it can be shown once it is no password");
     }
 }

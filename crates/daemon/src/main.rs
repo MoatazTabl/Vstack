@@ -174,8 +174,10 @@ impl History {
     }
 
     /// The same, but only for what this tab shows: `all`, `text`, `code`, `links`, `images`, `files` or `pinned`.
-    /// Also returns what each match is: `text`, `code`, `link`, `color`, `image` or `files`.
-    fn find(&self, query: &str, tab: &str, limit: u32) -> fdo::Result<Vec<(Match, String)>> {
+    /// Also returns what each match is: `text`, `code`, `link`, `color`, `image` or `files`, and how well it
+    /// matches: 0 for the whole query, 1 for all of its words, 2 for the other keyboard layout, 3 for an app or
+    /// a day, 4 for similar words and 5 for first letters.
+    fn find(&self, query: &str, tab: &str, limit: u32) -> fdo::Result<Vec<(Match, String, u8)>> {
         let tab = Tab::named(tab).ok_or_else(|| fdo::Error::InvalidArgs("there is no such tab".into()))?;
         self.0.find(query, tab, limit).map_err(to_fdo)
     }
