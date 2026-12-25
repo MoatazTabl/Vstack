@@ -128,6 +128,12 @@ One interface for every system, made with Qt, in `ui/`. The history, search and 
 
 Qt was the only one of the toolkits tried on KDE that opened in under 50 ms on every screen setup and got every step of typing Arabic right. The others were iced, GPUI, Slint, GTK, a web view and Electron.
 
+What every system shares has no window system, Qt or D-Bus in it, and is tested on Linux, Windows and macOS:
+
+- `crates/core`: the history file and its search.
+- `crates/service`: limits, passwords that expire, and removals that can be undone.
+- `crates/logic`: the list, tabs, links, paste order, QR codes, and changes that wait for the service.
+
 **KDE Plasma:** an early version in `crates/kde` works on Wayland. Next, in this order:
 
 - Try input methods such as Chinese in the search field.

@@ -6,4 +6,9 @@ rust-version.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-zbus = { version = "6.8", default-features = false, features = ["service", "default-rt"] }
+zbus = { version = "6.8", default-features = false, features = ["service", "default-rt"], optional = true }
+
+[features]
+default = ["dbus"]
+# The types can be sent over D-Bus.
+dbus = ["dep:zbus"]

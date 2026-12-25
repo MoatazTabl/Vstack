@@ -132,10 +132,69 @@ fn clearing_can_be_undone_separately() {
     store.add(&item("new", "b")).unwrap();
     assert_eq!(order(&store), ["new", "d"], "a new copy doesn't bring back the old one");
     store.restore_batch(cleared).unwrap();
-    assert_eq!(order(&store), ["new", "d", "c", "b"], "not the one that was removed before");
+    // "new" is the same as "b". They used to be both listed.
+    assert_eq!(order(&store), ["b", "d", "c"], "not the one that was removed before");
     store.wipe(None).unwrap();
     store.restore("a").unwrap();
-    assert_eq!(order(&store), ["new", "d", "c", "b"]);
+    assert_eq!(order(&store), ["b", "d", "c"]);
+}
+
+#[test]
+fn undoing_a_removal_merges_it_with_a_later_copy_of_the_same() {
+    let mut store = store(&["a", "b"]);
+    store.set_pinned("a", true).unwrap();
+    store.remove("a").unwrap();
+    store.add(&item("again", "a")).unwrap();
+    store.add(&item("c", "c")).unwrap();
+    assert_eq!(order(&store), ["c", "again", "b"]);
+    store.restore("a").unwrap();
+    assert_eq!(order(&store), ["c", "a", "b"], "one of them, where the later one was");
+    assert!(store.get("a").unwrap().unwrap().pinned);
+
+    store.set_pinned("a", false).unwrap();
+    let cleared = store.clear().unwrap().unwrap();
+    store.add(&item("new", "b")).unwrap();
+    store.set_pinned("new", true).unwrap();
+    store.restore_batch(cleared).unwrap();
+    assert_eq!(order(&store), ["b", "c", "a"]);
+    assert!(store.get("b").unwrap().unwrap().pinned);
+}
+
+#[test]
+fn each_clear_is_undone_by_its_own_number() {
+    let mut store = store(&["a"]);
+    store.clear_as(700).unwrap();
+    store.add(&item("b", "b")).unwrap();
+    store.clear_as(800).unwrap();
+    store.clear_as(900).unwrap(); // there is nothing left
+    store.restore_batch(-900).unwrap();
+    assert!(order(&store).is_empty());
+    store.restore_batch(-800).unwrap();
+    store.restore_batch(-800).unwrap(); // sent again, because the reply got lost
+    assert_eq!(order(&store), ["b"]);
+    store.restore_batch(-700).unwrap();
+    assert_eq!(order(&store), ["b", "a"]);
+}
+
+#[test]
+fn removals_can_be_undone_after_a_restart() {
+    let path = std::env::temp_dir().join(format!("vstack-resume-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut store = Store::open(&path).unwrap();
+    ["a", "b", "c"].iter().for_each(|text| assert!(!store.add(&item(text, text)).unwrap()));
+    store.remove("a").unwrap();
+    store.clear().unwrap();
+    drop(store);
+    let mut store = Store::resume(&path).unwrap();
+    let (all, cleared) = store.removals().unwrap();
+    assert_eq!((all.len(), cleared), (2, Some(all[1])));
+    store.restore_batch(cleared.unwrap()).unwrap();
+    assert_eq!(order(&store), ["c", "b"]);
+    store.wipe(Some(all[0])).unwrap();
+    store.restore("a").unwrap();
+    assert_eq!(order(&store), ["c", "b"], "too late");
+    drop(store); // Windows deletes no open files
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]

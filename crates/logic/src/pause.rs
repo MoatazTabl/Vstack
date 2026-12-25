@@ -64,7 +64,7 @@ impl Pause {
         self.end = end;
         let text = end.map_or_else(String::new, |end| end.to_string());
         if let Some(Err(error)) = self.file.as_ref().map(|file| state::write(file, &text)) {
-            eprintln!("vstack-kde: the pause can't be stored: {error}");
+            eprintln!("vstack: the pause can't be stored: {error}");
         }
     }
 }

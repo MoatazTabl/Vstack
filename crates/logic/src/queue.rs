@@ -2,6 +2,7 @@
 //! on disk, or removed copies would come back after a logout. Same rules and the same file as in
 //! `extension/queue.js` and `extension/daemon.js`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, io};
@@ -54,9 +55,16 @@ pub enum Lasting {
         id: String,
         secret: bool,
     },
-    Clear,
-    /// Undo the last clear.
-    Unclear,
+    Clear {
+        /// Tells it apart from others. 0 in files of older versions.
+        #[serde(default)]
+        number: i64,
+    },
+    /// Undo the clear with this number.
+    Unclear {
+        #[serde(default)]
+        number: i64,
+    },
 }
 
 impl Change {
@@ -72,8 +80,13 @@ impl Change {
         Self::Lasting(Lasting::Secret { id, secret })
     }
 
-    pub const CLEAR: Self = Self::Lasting(Lasting::Clear);
-    pub const UNCLEAR: Self = Self::Lasting(Lasting::Unclear);
+    pub fn clear(number: i64) -> Self {
+        Self::Lasting(Lasting::Clear { number })
+    }
+
+    pub fn unclear(number: i64) -> Self {
+        Self::Lasting(Lasting::Unclear { number })
+    }
 
     pub fn restore(id: String) -> Self {
         Self::Lasting(Lasting::Restore { id })
@@ -90,16 +103,29 @@ impl Change {
                 | Lasting::Pin { id, .. }
                 | Lasting::Secret { id, .. },
             ) => Some(id),
-            Self::Lasting(Lasting::Clear | Lasting::Unclear) => None,
+            Self::Lasting(Lasting::Clear { .. } | Lasting::Unclear { .. }) => None,
         }
     }
 
-    pub fn is_clear(&self) -> bool {
-        matches!(self, Self::Lasting(Lasting::Clear))
+    fn is_clear(&self) -> bool {
+        matches!(self, Self::Lasting(Lasting::Clear { .. }))
+    }
+
+    /// Whether the list has to be loaded again after it: older pinned items move up, or the popup may never
+    /// have had what comes back.
+    pub fn reloads(&self) -> bool {
+        matches!(self, Self::Lasting(Lasting::Clear { .. } | Lasting::Unclear { .. }))
     }
 
     fn is_pin(&self) -> bool {
         matches!(self, Self::Lasting(Lasting::Pin { .. }))
+    }
+
+    fn new_pin(&self) -> Option<(String, bool)> {
+        match self {
+            Self::Lasting(Lasting::Pin { id, pinned }) => Some((id.clone(), *pinned)),
+            _ => None,
+        }
     }
 
     fn is_restore(&self) -> bool {
@@ -112,7 +138,10 @@ impl Change {
             (Self::Lasting(Lasting::Restore { id }), Self::Lasting(Lasting::Remove { id: removed })) => {
                 id == removed
             }
-            (Self::Lasting(Lasting::Unclear), other) => other.is_clear(),
+            (
+                Self::Lasting(Lasting::Unclear { number }),
+                Self::Lasting(Lasting::Clear { number: cleared }),
+            ) => number == cleared,
             _ => false,
         }
     }
@@ -155,12 +184,12 @@ impl Queue {
             Some(Ok(saved)) => {
                 match serde_json::from_str::<Vec<Lasting>>(&saved) {
                     Ok(changes) => changes.into_iter().for_each(|change| queue.push(Change::Lasting(change))),
-                    Err(error) => eprintln!("vstack-kde: the waiting changes can't be read: {error}"),
+                    Err(error) => eprintln!("vstack: the waiting changes can't be read: {error}"),
                 }
                 queue.saved = saved;
             }
             Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => {
-                eprintln!("vstack-kde: the waiting changes can't be read: {error}");
+                eprintln!("vstack: the waiting changes can't be read: {error}");
             }
             _ => {}
         }
@@ -175,13 +204,18 @@ impl Queue {
         self.removals.retain(|removal| removal.time.elapsed() <= UNDO);
         let undone = self.removals.iter().rposition(|removal| change.undoes(&removal.change));
         let again = undone.map(|index| self.removals.remove(index).dropped);
-        let pointless = |old: &mut Waiting| match &change {
-            Change::Lasting(Lasting::Remove { id }) => old.change.id() == Some(id),
-            Change::Lasting(Lasting::Clear) => matches!(&old.change, Change::Add(item, _) if !item.pinned),
+        let pins: HashMap<String, bool> =
+            self.waiting.iter().filter_map(|old| old.change.new_pin()).collect();
+        let pointless = |old: &mut Waiting| match (&change, &old.change) {
+            (Change::Lasting(Lasting::Remove { id }), old) => old.id() == Some(id),
+            // It may have been pinned after it was copied.
+            (Change::Lasting(Lasting::Clear { .. }), Change::Add(item, _)) => {
+                !pins.get(&item.id).copied().unwrap_or(item.pinned)
+            }
             _ => false,
         };
         let dropped = self.waiting.extract_if(.., pointless).collect();
-        if matches!(change, Change::Lasting(Lasting::Remove { .. } | Lasting::Clear)) {
+        if matches!(change, Change::Lasting(Lasting::Remove { .. } | Lasting::Clear { .. })) {
             self.removals.push(Removal { change: change.clone(), time: Instant::now(), dropped });
         }
         self.waiting.push(Waiting { change, refused: None });
@@ -237,7 +271,7 @@ impl Queue {
             }
             let known = items.iter().position(|item| Some(item.id.as_str()) == change.id());
             match change {
-                Change::Lasting(Lasting::Clear) => items.retain(|item| item.pinned),
+                Change::Lasting(Lasting::Clear { .. }) => items.retain(|item| item.pinned),
                 Change::Lasting(Lasting::Pin { pinned, .. }) => {
                     if let Some(index) = known {
                         items[index].pinned = *pinned;
@@ -251,7 +285,9 @@ impl Queue {
                     items.insert(0, item.clone());
                 }
                 Change::App { .. }
-                | Change::Lasting(Lasting::Restore { .. } | Lasting::Unclear | Lasting::Secret { .. }) => {}
+                | Change::Lasting(
+                    Lasting::Restore { .. } | Lasting::Unclear { .. } | Lasting::Secret { .. },
+                ) => {}
                 Change::Touch(_) => {
                     if let Some(index) = known {
                         items[..=index].rotate_right(1);
@@ -280,7 +316,7 @@ impl Queue {
         let Some(file) = &self.file else { return };
         match state::write(file, &text) {
             Ok(()) => self.saved = text,
-            Err(error) => eprintln!("vstack-kde: the waiting changes can't be saved: {error}"),
+            Err(error) => eprintln!("vstack: the waiting changes can't be saved: {error}"),
         }
     }
 }
@@ -309,9 +345,9 @@ mod tests {
             Change::Lasting(Lasting::Remove { .. }) => "remove",
             Change::Lasting(Lasting::Pin { .. }) => "pin",
             Change::Lasting(Lasting::Secret { .. }) => "secret",
-            Change::Lasting(Lasting::Clear) => "clear",
+            Change::Lasting(Lasting::Clear { .. }) => "clear",
             Change::Lasting(Lasting::Restore { .. }) => "restore",
-            Change::Lasting(Lasting::Unclear) => "unclear",
+            Change::Lasting(Lasting::Unclear { .. }) => "unclear",
         };
         format!("{kind} {}", change.id().unwrap_or_default()).trim().into()
     }
@@ -359,7 +395,7 @@ mod tests {
             Change::remove("a".into()),
         ]);
         assert_eq!(waiting(&queue), "add b,remove a");
-        [add("c"), Change::CLEAR, add("d")].into_iter().for_each(|change| queue.push(change));
+        [add("c"), Change::clear(1), add("d")].into_iter().for_each(|change| queue.push(change));
         assert_eq!(flush(&mut queue, Instant::now(), ""), "add b,remove a,clear,add d");
         assert!(queue.is_empty());
     }
@@ -373,14 +409,14 @@ mod tests {
             "remove u,restore u,add u,touch u",
             "an unsaved copy is saved after all"
         );
-        unsaved.push(Change::CLEAR);
+        unsaved.push(Change::clear(1));
         assert_eq!(waiting(&unsaved), "remove u,restore u,touch u,clear");
-        unsaved.push(Change::UNCLEAR);
+        unsaved.push(Change::unclear(1));
         assert_eq!(waiting(&unsaved), "remove u,restore u,touch u,clear,unclear,add u");
-        unsaved.push(Change::UNCLEAR);
+        unsaved.push(Change::unclear(1));
         assert!(waiting(&unsaved).ends_with("add u,unclear"), "only once");
 
-        let mut refused = queue([undo("e"), Change::CLEAR]);
+        let mut refused = queue([undo("e"), Change::clear(1)]);
         assert_eq!(flush(&mut refused, Instant::now(), "restore e"), "", "the item would survive the clear");
     }
 
@@ -400,11 +436,11 @@ mod tests {
         assert_eq!(flush(&mut queue, now, ""), "", "not again at once");
         assert_eq!(flush(&mut queue, now + RETRY_REFUSED, ""), "add a,touch a");
 
-        [Change::CLEAR, add("d")].into_iter().for_each(|change| queue.push(change));
+        [Change::clear(1), add("d")].into_iter().for_each(|change| queue.push(change));
         assert_eq!(flush(&mut queue, now, "clear"), "", "the clear would delete a newer copy");
         assert_eq!(flush(&mut queue, now + RETRY_REFUSED, ""), "clear,add d");
 
-        [Change::pin("e".into(), true), Change::CLEAR].into_iter().for_each(|change| queue.push(change));
+        [Change::pin("e".into(), true), Change::clear(1)].into_iter().for_each(|change| queue.push(change));
         assert_eq!(flush(&mut queue, now, "pin e"), "", "the clear would delete a pinned copy");
     }
 
@@ -417,10 +453,10 @@ mod tests {
         };
         assert_eq!(shown(vec![]), "p,q,r*");
         assert_eq!(shown(vec![add("n"), Change::remove("p".into())]), "n,q,r*");
-        assert_eq!(shown(vec![Change::pin("q".into(), true), Change::CLEAR, add("n")]), "n,q*,r*");
+        assert_eq!(shown(vec![Change::pin("q".into(), true), Change::clear(1), add("n")]), "n,q*,r*");
         assert_eq!(shown(vec![touch("r"), touch("gone")]), "r*,p,q");
         assert_eq!(shown(vec![Change::remove("q".into()), Change::restore("q".into())]), "p,q,r*");
-        assert_eq!(shown(vec![Change::CLEAR, add("n"), Change::UNCLEAR]), "n,p,q,r*");
+        assert_eq!(shown(vec![Change::clear(1), add("n"), Change::unclear(1)]), "n,p,q,r*");
     }
 
     #[test]
@@ -430,19 +466,32 @@ mod tests {
         let mut queue = Queue::open(Some(file.clone()));
         queue.save();
         assert!(!file.exists());
-        [add("secret"), Change::remove("a".into()), Change::pin("b".into(), true), Change::CLEAR]
+        [add("secret"), Change::remove("a".into()), Change::pin("b".into(), true), Change::clear(7)]
             .into_iter()
             .for_each(|change| queue.push(change));
         queue.save();
-        // What the GNOME version writes and reads.
+        // What the GNOME version writes and reads, except for the number, which it skips.
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
-            r#"[{"type":"remove","id":"a"},{"type":"pin","id":"b","pinned":true},{"type":"clear"}]"#
+            r#"[{"type":"remove","id":"a"},{"type":"pin","id":"b","pinned":true},{"type":"clear","number":7}]"#
         );
         let mut queue = Queue::open(Some(file.clone()));
         assert_eq!(flush(&mut queue, Instant::now(), ""), "remove a,pin b,clear");
         queue.save();
         assert!(!file.exists());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_clear_keeps_what_was_pinned_after_it_was_copied() {
+        let pin = |pinned| Change::pin("a".into(), pinned);
+        assert_eq!(waiting(&queue([add("a"), add("b"), pin(true), Change::clear(1)])), "add a,pin a,clear");
+        assert_eq!(waiting(&queue([add("a"), pin(true), pin(false), Change::clear(1)])), "pin a,pin a,clear");
+    }
+
+    #[test]
+    fn clears_of_an_older_version_can_be_read() {
+        let saved = r#"[{"type":"clear"},{"type":"unclear"},{"type":"pin","id":"a","pinned":true}]"#;
+        assert_eq!(serde_json::from_str::<Vec<Lasting>>(saved).unwrap().len(), 3);
     }
 }

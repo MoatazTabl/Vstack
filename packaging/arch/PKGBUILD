@@ -27,7 +27,7 @@ build() {
 
 check() {
     cd "$_root"
-    cargo test --frozen --release --target-dir "$srcdir/target" -p vstack-core -p vstack-daemon
+    cargo test --frozen --release --target-dir "$srcdir/target" -p vstack-core -p vstack-logic -p vstack-service -p vstack-daemon
 }
 
 package() {

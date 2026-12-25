@@ -5,7 +5,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vstack_ipc::{Item, UNDO};
 
-use crate::bus::{Found, MAX_ITEMS, Origin, Secrets};
 use crate::face::Secret;
 use crate::kind::{Kind, Tab};
 use crate::large::Files;
@@ -13,6 +12,23 @@ use crate::queue::Change;
 
 /// Of each recent item. The daemon searches the rest.
 const SEARCH_CHARS: usize = 10_000;
+
+/// Kept in memory, for the popup.
+pub const MAX_ITEMS: usize = 200;
+
+/// A match. The text of the item is only the part to show, and `marks` is what matched in it: the
+/// first character and the one after the last.
+pub struct Found {
+    pub item: Item,
+    pub marks: Vec<(u32, u32)>,
+    pub mimes: Vec<String>,
+}
+
+/// The ids of what is a password or key and deleted soon, and of what only looks like one.
+pub type Secrets = (HashSet<String>, HashSet<String>);
+
+/// The id, the name of the app, and seconds since 1970.
+pub type Origin = (String, String, i64);
 
 #[derive(Default)]
 pub struct List {
@@ -41,6 +57,8 @@ pub struct List {
     removed: HashSet<String>,
     /// The latest removals, which can still be undone.
     removals: Vec<Removal>,
+    /// The number of the last `clear`.
+    cleared: i64,
 }
 
 /// The part of a text with a match, and what matched: the first character and the one after the last.
@@ -65,6 +83,10 @@ enum Row {
 impl List {
     pub fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
 
     pub fn get(&self, index: usize) -> Option<&Item> {
@@ -339,16 +361,31 @@ impl List {
         Some((last.ids.len(), left))
     }
 
-    /// Bring back what was removed last, if that was only seconds ago.
-    pub fn undo(&mut self) -> Option<Change> {
+    /// Bring back what was removed last, if that was only seconds ago. Returns nothing if it wasn't.
+    pub fn undo(&mut self) -> Vec<Change> {
         self.removals.retain(|removal| removal.time.elapsed() <= UNDO);
-        let Removal { before, gone, ids, undo, .. } = self.removals.pop()?;
+        let Some(Removal { before, gone, ids, undo, .. }) = self.removals.pop() else { return Vec::new() };
+        let mut changes = vec![undo];
         self.removed.retain(|id| !ids.contains(id));
+        let (twice, gone): (Vec<Item>, _) =
+            gone.into_iter().partition(|item| self.items.iter().any(|other| same(other, item)));
         self.items.extend(gone);
         // What came since then stays at the top.
         self.items.sort_by_key(|item| before.iter().position(|id| *id == item.id).map(|place| place + 1));
+        // If the same was copied again meanwhile, they become one. The daemon does the same.
+        for old in twice {
+            if let Some(item) = self.items.iter_mut().find(|item| same(item, &old)) {
+                let again = std::mem::replace(&mut item.id, old.id);
+                item.pinned |= old.pinned;
+                // It may still wait, and would stay in the history if the old one is removed again.
+                changes.push(Change::remove(again));
+                if item.pinned {
+                    changes.push(Change::pin(item.id.clone(), true));
+                }
+            }
+        }
         self.filter();
-        Some(undo)
+        changes
     }
 
     /// The daemon removed these. One that is pinned by now is kept here, and can still be pasted.
@@ -377,8 +414,11 @@ impl List {
 
     /// Remove everything that isn't pinned.
     pub fn clear(&mut self) -> Change {
-        self.take_out(|item| !item.pinned, Change::UNCLEAR);
-        Change::CLEAR
+        // The time, so that it is new after a restart too.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_micros() as i64);
+        self.cleared = now.max(self.cleared + 1);
+        self.take_out(|item| !item.pinned, Change::unclear(self.cleared));
+        Change::clear(self.cleared)
     }
 
     /// Everything again, oldest first, for a new and empty history file. Except for what isn't here: large
@@ -632,20 +672,20 @@ mod tests {
         list.add(item("new", "new"), Files::new());
         assert_eq!(shown(&list), "new a d");
         assert_eq!(list.undoable().unwrap().0, 1);
-        assert!(matches!(list.undo(), Some(Change::Lasting(Lasting::Restore { id })) if id == "c"));
+        assert!(matches!(&list.undo()[..], [Change::Lasting(Lasting::Restore { id })] if id == "c"));
         assert_eq!(shown(&list), "new a c d");
         list.undo();
         assert_eq!(shown(&list), "new a b c d");
-        assert!(list.get(2).unwrap().pinned && list.undo().is_none());
+        assert!(list.get(2).unwrap().pinned && list.undo().is_empty());
         list.clear();
         assert_eq!(shown(&list), "b");
-        assert!(matches!(list.undo(), Some(Change::Lasting(Lasting::Unclear))));
+        assert!(matches!(&list.undo()[..], [Change::Lasting(Lasting::Unclear { .. })]));
         assert_eq!(shown(&list), "new a b c d");
         load(&mut list, vec![item("e", "older")]);
         assert_eq!(shown(&list), "new a b c d e");
         list.remove(5);
         list.removals[0].time -= UNDO * 2;
-        assert!(list.undoable().is_none() && list.undo().is_none(), "too late");
+        assert!(list.undoable().is_none() && list.undo().is_empty(), "too late");
     }
 
     #[test]
@@ -690,5 +730,19 @@ mod tests {
         // The one that was dropped can be loaded again.
         list.load_older(vec![item("199", "199"), item("o0", "o0")]);
         assert_eq!(list.position("o3"), Some(MAX_ITEMS + 2));
+    }
+
+    #[test]
+    fn an_undone_removal_becomes_one_with_a_later_copy_of_the_same() {
+        let mut list = List::default();
+        ["a", "b"].iter().for_each(|text| drop(list.add(item(text, text), Files::new())));
+        list.toggle_pin(1);
+        list.remove(1);
+        list.add(item("again", "a"), Files::new());
+        list.add(item("c", "c"), Files::new());
+        list.undo();
+        let ids: Vec<_> = (0..list.len()).map(|index| list.get(index).unwrap().id.clone()).collect();
+        assert_eq!(ids, ["c", "a", "b"]);
+        assert!(list.get(1).unwrap().pinned);
     }
 }

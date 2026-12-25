@@ -17,11 +17,10 @@ use zbus::{Fd, OwnedFd, OwnedObjectPath};
 use crate::clipboard::Copied;
 use crate::files::Known;
 use crate::large::{self, Files};
+use crate::list::{Found, MAX_ITEMS, Origin, Secrets};
 use crate::queue::{Change, Lasting, Queue, RETRY_REFUSED};
 use crate::{Mailbox, apps, shortcut, state, tray};
 
-/// Kept in memory, for the popup.
-pub const MAX_ITEMS: usize = 200;
 /// How many older ones to load at once.
 const OLDER: u32 = 200;
 const SEARCH_LIMIT: u32 = 50;
@@ -114,20 +113,6 @@ pub enum News {
     KlipperGone,
 }
 
-/// A match. The text of the item is only the part to show, and `marks` is what matched in it: the
-/// first character and the one after the last.
-pub struct Found {
-    pub item: Item,
-    pub marks: Vec<(u32, u32)>,
-    pub mimes: Vec<String>,
-}
-
-/// The ids of what is a password or key and deleted soon, and of what only looks like one.
-pub type Secrets = (HashSet<String>, HashSet<String>);
-
-/// The id, the name of the app, and seconds since 1970.
-pub type Origin = (String, String, i64);
-
 #[proxy(interface = "io.github.MoatazTabl.Vstack1")]
 trait History {
     fn add(&self, id: &str, text: &str, pinned: bool, formats: &[(String, Vec<u8>)]) -> zbus::Result<bool>;
@@ -149,6 +134,8 @@ trait History {
     fn origins(&self, ids: &[&str]) -> zbus::Result<Vec<Origin>>;
     fn clear(&self) -> zbus::Result<()>;
     fn restore_cleared(&self) -> zbus::Result<()>;
+    fn clear_as(&self, number: i64) -> zbus::Result<()>;
+    fn restore_clear(&self, number: i64) -> zbus::Result<()>;
     fn recent(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn pinned(&self, offset: u32, limit: u32) -> zbus::Result<Vec<Item>>;
     fn get(&self, id: &str) -> zbus::Result<Vec<Item>>;
@@ -406,7 +393,7 @@ impl Daemon<'_> {
             sent = true;
             match apply(&self.history, change).await {
                 Ok((pinned, before)) => {
-                    self.stale |= change.is_clear(); // older pinned items move up
+                    self.stale |= change.reloads();
                     let change = change.clone();
                     self.queue.done(index);
                     if let Change::Add(item, _) = change {
@@ -633,9 +620,15 @@ async fn apply(history: &HistoryProxy<'_>, change: &Change) -> zbus::Result<(boo
         Change::Lasting(Lasting::Secret { id, secret }) => history.set_secret(id, *secret).await?,
         Change::Lasting(Lasting::Remove { id }) => history.remove(id).await?,
         Change::Lasting(Lasting::Pin { id, pinned }) => history.set_pinned(id, *pinned).await?,
-        Change::Lasting(Lasting::Clear) => history.clear().await?,
+        Change::Lasting(Lasting::Clear { number }) => match history.clear_as(*number).await {
+            Err(error) if is_unknown(&error) => history.clear().await?, // it, or the file, is from before that
+            result => result?,
+        },
         Change::Lasting(Lasting::Restore { id }) => history.restore(id).await?,
-        Change::Lasting(Lasting::Unclear) => history.restore_cleared().await?,
+        Change::Lasting(Lasting::Unclear { number }) => match history.restore_clear(*number).await {
+            Err(error) if is_unknown(&error) => history.restore_cleared().await?,
+            result => result?,
+        },
     }
     Ok((false, String::new()))
 }

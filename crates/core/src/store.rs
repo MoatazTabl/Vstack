@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params};
 
 use crate::search::fold;
 use crate::{Error, Item, Result, is_damage, large};
@@ -157,7 +157,16 @@ pub struct Store {
 }
 
 impl Store {
+    /// Wipes what was removed before the last stop.
     pub fn open(path: &Path) -> Result<Self> {
+        let mut store = Self::resume(path)?;
+        store.wipe(None)?;
+        Ok(store)
+    }
+
+    /// Goes on where the last one stopped: what it removed can still be brought back, and has to be wiped
+    /// later. See [`Store::removals`].
+    pub fn resume(path: &Path) -> Result<Self> {
         Self::new(Connection::open(path)?, large::folder(path))
     }
 
@@ -200,9 +209,9 @@ impl Store {
             tx.execute_batch(ADD_SECRETS)?;
             tx.commit()?;
         }
-        let mut store = Self { db, vocabulary: None, last_batch: 0, folder };
-        // Nobody can undo what was removed before the last stop.
-        store.wipe(None)?;
+        let last_batch =
+            db.query_row("SELECT coalesce(max(abs(batch)), 0) FROM removed", [], |row| row.get(0))?;
+        let store = Self { db, vocabulary: None, last_batch, folder };
         let _ = store.sweep(); // what a crash left behind. It is tried again
         Ok(store)
     }
@@ -230,8 +239,11 @@ impl Store {
         let added = match find_identical(&tx, item, size, files, &self.folder)? {
             Some((n, id, pinned)) => {
                 replaced = tx.execute("DELETE FROM items WHERE id = ? AND n != ?", params![item.id, n])?;
-                tx.execute("UPDATE items SET id = ? WHERE n = ?", params![item.id, n])?;
-                Added { pinned, before: Some(id).filter(|id| *id != item.id) }
+                tx.execute(
+                    "UPDATE items SET id = ?1, pinned = pinned OR ?2 WHERE n = ?3",
+                    params![item.id, item.pinned, n],
+                )?;
+                Added { pinned: pinned || item.pinned, before: Some(id).filter(|id| *id != item.id) }
             }
             None => {
                 replaced = tx.execute("DELETE FROM items WHERE id = ?", [&item.id])?;
@@ -301,33 +313,67 @@ impl Store {
     /// Take an item out of the history. Its contents stay in the file until [`Store::wipe`] is called
     /// with the number that this returns. None if there is no such item.
     pub fn remove(&mut self, id: &str) -> Result<Option<i64>> {
-        self.hide("id = ?2", id)
+        self.hide(self.last_batch + 1, "id = ?2", id)
     }
 
     /// The same for everything that isn't pinned.
     pub fn clear(&mut self) -> Result<Option<i64>> {
-        self.hide("NOT pinned AND ?2 = ''", "")
+        self.clear_as(self.last_batch + 1)
     }
 
-    fn hide(&mut self, which: &str, value: &str) -> Result<Option<i64>> {
-        let batch = self.last_batch + 1;
+    /// The same with a number of the caller's, above 0, so that repeating it is harmless.
+    pub fn clear_as(&mut self, number: i64) -> Result<Option<i64>> {
+        // Below 0, so it can be told apart later.
+        self.hide(-number, "NOT pinned AND ?2 = ''", "")
+    }
+
+    /// The numbers of everything that isn't wiped yet, and the one of the last `clear` among them.
+    pub fn removals(&self) -> Result<(Vec<i64>, Option<i64>)> {
+        let mut query = self.db.prepare("SELECT DISTINCT batch FROM removed ORDER BY abs(batch)")?;
+        let all: Vec<i64> = query.query_map([], |row| row.get(0))?.collect::<Result<_>>()?;
+        let cleared = all.iter().rfind(|number| **number < 0).copied();
+        Ok((all, cleared))
+    }
+
+    fn hide(&mut self, batch: i64, which: &str, value: &str) -> Result<Option<i64>> {
         let sql = format!("INSERT INTO removed SELECT n, ?1 FROM kept WHERE {which}");
         let removed = self.db.execute(&sql, params![batch, value])?;
-        self.last_batch = batch;
+        self.last_batch = self.last_batch.max(batch.abs());
         Ok((removed > 0).then_some(batch))
     }
 
-    /// Bring a removed item back to its old place, if it wasn't wiped yet.
-    // shortcut: if the same was copied again meanwhile, both are listed. Merge them if someone minds
+    /// Bring a removed item back to its old place, if it wasn't wiped yet. If the same was copied again
+    /// meanwhile, it takes that one's place, and is pinned if either was.
     pub fn restore(&mut self, id: &str) -> Result<()> {
-        self.db.execute("DELETE FROM removed WHERE n = (SELECT n FROM items WHERE id = ?)", [id])?;
-        Ok(())
+        self.bring_back("removed.n = (SELECT n FROM items WHERE id = ?1)", id)
     }
 
     /// The same for everything that was removed together.
     pub fn restore_batch(&mut self, batch: i64) -> Result<()> {
-        self.db.execute("DELETE FROM removed WHERE batch = ?", [batch])?;
-        Ok(())
+        self.bring_back("removed.batch = ?1", batch)
+    }
+
+    fn bring_back(&mut self, which: &str, value: impl ToSql) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let twice = format!(
+            "SELECT old.n, new.n FROM removed JOIN items old USING (n)
+             JOIN kept new ON new.size = old.size AND new.text = old.text WHERE {which}"
+        );
+        let twice: Vec<(i64, i64)> = tx
+            .prepare(&twice)?
+            .query_map([&value], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_>>()?;
+        for (old, new) in twice {
+            // Clients can't compare large contents, so they wouldn't know. Then both are listed.
+            if large_formats(&tx, old)?.is_empty()
+                && large_formats(&tx, new)?.is_empty()
+                && formats(&tx, old)? == formats(&tx, new)?
+            {
+                merge(&tx, old, new)?;
+            }
+        }
+        tx.execute(&format!("DELETE FROM removed WHERE {which}"), [&value])?;
+        tx.commit()
     }
 
     /// Overwrite what was removed, together or altogether, unless it was brought back.
@@ -659,6 +705,25 @@ fn same_files(db: &Connection, n: i64, files: &[&File], folder: &Path) -> Result
         }
     }
     Ok(true)
+}
+
+/// Two items with the same contents become one: the old one, at the place of the new one.
+fn merge(tx: &Transaction, old: i64, new: i64) -> Result<()> {
+    type Row = (i64, i64, bool, String, i64);
+    let (seq, used_at, pinned, app, expires): Row =
+        tx.query_row("SELECT seq, used_at, pinned, app, expires FROM items WHERE n = ?", [new], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+        })?;
+    tx.execute("DELETE FROM items WHERE n = ?", [new])?;
+    // What the user said about the old one still counts. Otherwise, the new one was looked at last.
+    tx.execute(
+        "UPDATE items SET seq = ?2, used_at = ?3, pinned = pinned OR ?4, app = iif(?5 = '', app, ?5),
+             expires = CASE WHEN expires = ?7 THEN expires WHEN ?6 != 0 THEN ?6
+                            WHEN expires > 0 THEN ?8 ELSE expires END
+         WHERE n = ?1",
+        params![old, seq, used_at, pinned, app, expires, REFUSED, now() + SECRET_SECONDS],
+    )?;
+    Ok(())
 }
 
 fn file_error(error: io::Error) -> Error {

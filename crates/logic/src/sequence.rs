@@ -19,6 +19,10 @@ impl Sequence {
         self.left.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.left.is_empty()
+    }
+
     pub fn is_running(&self) -> bool {
         self.offer.is_some()
     }

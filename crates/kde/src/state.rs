@@ -1,9 +1,9 @@
 //! Small files that must survive a logout, and the settings of KDE.
 
-use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::PathBuf;
+
+pub use vstack_logic::state::write;
 
 /// The path of a file in Vstack's state folder.
 pub fn file(name: &str) -> Option<PathBuf> {
@@ -66,24 +66,6 @@ fn brightness(color: &str) -> Option<f32> {
     };
     let [red, green, blue] = parts[..] else { return None };
     Some((0.299 * f32::from(red) + 0.587 * f32::from(green) + 0.114 * f32::from(blue)) / 255.0)
-}
-
-/// Replace the file in one step, so it is never half written. Delete it if there is no text.
-pub fn write(file: &Path, text: &str) -> io::Result<()> {
-    if text.is_empty() {
-        return match fs::remove_file(file) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    }
-    if let Some(folder) = file.parent() {
-        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-    }
-    let new = file.with_extension("new");
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true).mode(0o600);
-    options.open(&new)?.write_all(text.as_bytes())?;
-    fs::rename(new, file)
 }
 
 #[cfg(test)]

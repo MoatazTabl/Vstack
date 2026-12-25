@@ -622,8 +622,8 @@ dependencies = [
 name = "vstack-daemon"
 version = "0.1.0"
 dependencies = [
- "vstack-core",
  "vstack-ipc",
+ "vstack-service",
  "zbus",
 ]
 
@@ -641,14 +641,34 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "futures-util",
- "qrcodegen",
  "rustix",
  "serde",
  "serde_json",
  "smithay-client-toolkit",
  "vstack-ipc",
+ "vstack-logic",
  "wayland-protocols-plasma",
  "zbus",
+]
+
+[[package]]
+name = "vstack-logic"
+version = "0.1.0"
+dependencies = [
+ "qrcodegen",
+ "serde",
+ "serde_json",
+ "vstack-core",
+ "vstack-ipc",
+]
+
+[[package]]
+name = "vstack-service"
+version = "0.1.0"
+dependencies = [
+ "vstack-core",
+ "vstack-ipc",
+ "vstack-logic",
 ]
 
 [[package]]

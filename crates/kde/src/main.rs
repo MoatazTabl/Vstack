@@ -2,24 +2,14 @@
 //! when the shortcut is pressed. The interface is in `ui/`.
 
 mod apps;
-mod arrivals;
 mod bus;
 mod clipboard;
 mod desktop;
 mod export;
-mod face;
-mod files;
 mod graphics;
-mod kind;
 mod large;
-mod links;
-mod list;
 mod paste;
-mod pause;
 mod pointer;
-mod qr;
-mod queue;
-mod sequence;
 mod settings;
 mod shortcut;
 mod state;
@@ -50,6 +40,7 @@ use serde_json::{Value, json};
 use settings::{Settings, Theme};
 use smithay_client_toolkit::reexports::calloop::channel;
 use vstack_ipc::{Item, MAX_BYTES};
+use vstack_logic::{arrivals, face, files, kind, links, list, pause, queue, sequence};
 
 /// Brings news from other threads to the one of the interface.
 #[derive(Clone)]
@@ -568,9 +559,9 @@ impl App {
             }
             Call::Clear => self.clear(),
             Call::Undo => {
-                let change = self.list.undo();
-                let undone = change.is_some();
-                self.change(change);
+                let changes = self.list.undo();
+                let undone = !changes.is_empty();
+                changes.into_iter().for_each(|change| self.change(Some(change)));
                 if undone {
                     self.search_all();
                     self.show(false);

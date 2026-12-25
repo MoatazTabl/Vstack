@@ -1,4 +1,5 @@
-//! Copied files. The history keeps where they are, not what is in them.
+//! Copied files. The history keeps where they are, not what is in them. Paths have `/` on every system,
+//! which Windows and Qt understand too.
 
 use std::collections::HashMap;
 use std::fs;
@@ -42,11 +43,21 @@ pub fn path(uri: &str) -> String {
         bytes.push(code.unwrap_or(byte));
         rest = if code.is_some() { &after[2..] } else { after };
     }
-    String::from_utf8(bytes).unwrap_or_else(|_| uri.into())
+    match String::from_utf8(bytes) {
+        Ok(path) if has_drive(&path[1.min(path.len())..]) => path[1..].into(), // file:///C:/a
+        Ok(path) => path,
+        Err(_) => uri.into(),
+    }
+}
+
+/// Whether it starts with something like `C:/`. Elsewhere, that is a usual name.
+fn has_drive(path: &str) -> bool {
+    cfg!(windows) && matches!(path.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
 }
 
 fn home() -> Option<String> {
     let home = std::env::home_dir()?.into_os_string().into_string().ok()?;
+    let home = if cfg!(windows) { home.replace('\\', "/") } else { home };
     (home.len() > 1).then_some(home)
 }
 
@@ -60,7 +71,7 @@ pub fn shorten(path: &str) -> String {
 pub fn expand(short: &str) -> Option<String> {
     match short.strip_prefix("~/") {
         Some(rest) => home().map(|home| format!("{home}/{rest}")),
-        None => short.starts_with('/').then(|| short.into()),
+        None => (short.starts_with('/') || has_drive(short)).then(|| short.into()),
     }
 }
 
@@ -121,6 +132,15 @@ mod tests {
         assert_eq!(shorten(&format!("{home}x/b")), format!("{home}x/b"));
         assert_eq!((split("~/a/b.png"), split("/b/")), (("b.png", "~/a"), ("b", "/")));
         assert_eq!((expand("/etc"), expand("smb://nas/x")), (Some("/etc".into()), None));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn drives_are_understood() {
+        assert_eq!(path("file:///C:/a%20b.png"), "C:/a b.png");
+        assert_eq!(expand("C:/a"), Some("C:/a".into()));
+        assert_eq!(split("C:/a/b"), ("b", "C:/a"));
+        assert!(!home().unwrap().contains('\\'));
     }
 
     #[test]

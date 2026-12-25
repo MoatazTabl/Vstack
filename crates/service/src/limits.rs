@@ -1,7 +1,6 @@
 //! How much history is kept: what the user picked, in a small file beside the database.
 
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::{fs, ops::RangeInclusive};
 
@@ -49,7 +48,9 @@ fn parse(text: &str) -> Option<Picked> {
 pub fn write(file: &Path, (items, days, megabytes): Picked) -> io::Result<()> {
     let new = file.with_extension("new");
     let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true).mode(0o600);
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(&new)?.write_all(format!("{items} {days} {megabytes}\n").as_bytes())?;
     fs::rename(new, file)
 }

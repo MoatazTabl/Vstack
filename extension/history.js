@@ -93,8 +93,25 @@ export class History {
             return false;
         const {before, gone, op} = removal;
         const added = this.items.filter(item => !before.includes(item));
-        this.items = [...added, ...before.filter(item => gone.has(item) || this.items.includes(item))];
+        // If the same was copied again meanwhile, they become one, at the later place. The daemon does the same.
+        const twice = new Map();
+        for (const old of gone) {
+            const again = this.items.find(item => identical(item, old));
+            if (again) {
+                old.pinned ||= again.pinned;
+                twice.set(again, old);
+            }
+        }
+        const merged = new Set(twice.values());
+        this.items = [...added, ...before.filter(item => this.items.includes(item) || (gone.has(item) && !merged.has(item)))]
+            .map(item => twice.get(item) ?? item);
         this._onChange(op);
+        for (const [again, old] of twice) {
+            // It may still wait, and would stay in the history if the old one is removed again.
+            this._onChange({type: 'remove', id: again.id});
+            if (old.pinned)
+                this._onChange({type: 'pin', id: old.id, pinned: true});
+        }
         return true;
     }
 

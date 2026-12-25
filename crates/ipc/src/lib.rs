@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "dbus")]
 use zbus::Type;
 
 /// Also the D-Bus name.
@@ -25,7 +26,8 @@ pub const LARGE: usize = 64 * 1024;
 pub const MAX_BYTES: u64 = 50_000_000;
 
 /// `(ssba(say)a(st))`
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "dbus", derive(Type))]
 pub struct Item {
     pub id: String,
     pub text: String,
@@ -37,7 +39,8 @@ pub struct Item {
 }
 
 /// `(ssa(uu)bas)`
-#[derive(Debug, Deserialize, Serialize, Type)]
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "dbus", derive(Type))]
 pub struct Match {
     pub id: String,
     /// The start of the text, or the lines from the match on if that is further down.

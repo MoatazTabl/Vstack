@@ -1,0 +1,12 @@
+[package]
+name = "vstack-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vstack-core = { path = "../core" }
+vstack-ipc = { path = "../ipc", default-features = false }
+
+[dev-dependencies]
+vstack-logic = { path = "../logic" }

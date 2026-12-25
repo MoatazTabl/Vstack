@@ -5,6 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-vstack-core = { path = "../core" }
 vstack-ipc = { path = "../ipc" }
+vstack-service = { path = "../service" }
 zbus = { version = "6.8", default-features = false, features = ["service", "default-rt"] }
