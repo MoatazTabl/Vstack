@@ -10,6 +10,7 @@ use crate::kind::{Kind, Part, color_values, parts};
 use crate::large::is_image;
 use crate::links;
 use crate::list::Excerpt;
+use crate::qr;
 
 /// Of a title.
 const TITLE: usize = 200;
@@ -170,6 +171,24 @@ pub fn covered(item: &Item, secret: Secret, around: Around) -> Value {
             Secret::Guessed => "Hidden, because it looks like a password.\nThat is only a guess, so it is kept.",
         },
         "details": details(item.pinned, around.app, around.used_at),
+    })
+}
+
+/// In the window beside the list, for a phone to scan. `text` if all of it is here.
+pub fn qr(item: &Item, kind: Kind, text: Option<&str>, partial: bool) -> Value {
+    let code = text.filter(|_| !partial).and_then(|text| qr::code(text, kind));
+    json!({
+        "id": item.id,
+        "kind": "qr",
+        "title": "QR code",
+        "details": match (&code, partial) {
+            (_, true) => "Loading the rest",
+            (Some(_), _) if kind == Kind::Link => "Scan it with a phone to open the link",
+            (Some(_), _) => "Scan it with a phone to get the text",
+            (None, _) => "",
+        },
+        "text": if code.is_none() && !partial { "This copy is too long for a QR code." } else { "" },
+        "code": code,
     })
 }
 
@@ -392,6 +411,17 @@ mod tests {
             preview(&image, Kind::Image, around("Kate", &known), false)["details"],
             "2 × 3, PNG, 2 KB, Kate"
         );
+    }
+
+    #[test]
+    fn a_qr_code_has_the_whole_text_or_nothing() {
+        let link = item("https://example.com", false);
+        let shown = |text, partial| qr(&link, Kind::Link, text, partial);
+        assert!(shown(Some("https://example.com"), false)["code"]["size"].is_number());
+        for missing in [shown(Some("https://exam"), true), shown(None, false)] {
+            assert!(missing["code"].is_null());
+        }
+        assert_eq!(shown(None, false)["text"], "This copy is too long for a QR code.");
     }
 
     #[test]

@@ -323,7 +323,7 @@ Item {
                         }
                     }
                 }
-                // A password or key
+                // A password or key, or what is too long for a QR code
                 Label {
                     anchors.centerIn: parent
                     color: Theme.second
@@ -331,8 +331,8 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     lineHeight: 1.3
                     size: 12
-                    text: box.kind === "secret" ? preview.shown.text : ""
-                    visible: box.kind === "secret"
+                    text: visible ? preview.shown.text : ""
+                    visible: box.kind === "secret" || box.kind === "qr"
                     width: 300
                 }
                 ListView {
@@ -406,6 +406,39 @@ Item {
                     }
                     header: Item {
                         height: 10
+                    }
+                }
+                // Dark on white with a wide edge, because some phones can't read anything else.
+                Canvas {
+                    id: qr
+
+                    readonly property var pattern: preview.shown?.code ?? null
+
+                    Accessible.name: "QR code"
+                    Accessible.role: Accessible.Graphic
+                    anchors.centerIn: parent
+                    height: width
+                    visible: box.kind === "qr" && !!pattern
+                    width: Math.min(box.width, box.height) - 28
+
+                    onPatternChanged: requestPaint()
+                    onPaint: {
+                        const context = getContext("2d");
+                        context.reset();
+                        if (!pattern)
+                            return;
+                        context.fillStyle = "#ffffff";
+                        context.beginPath();
+                        context.roundedRect(0, 0, width, height, 12, 12);
+                        context.fill();
+                        // Whole pixels of the screen, so the squares are sharp.
+                        const scaling = Screen.devicePixelRatio;
+                        const side = Math.max(1, Math.floor(width * scaling / (pattern.size + 8))) / scaling;
+                        const start = Math.round((width - side * pattern.size) / 2 * scaling) / scaling;
+                        context.fillStyle = "#000000";
+                        for (let index = 0; index < pattern.squares.length; index++)
+                            if (pattern.squares[index] === "1")
+                                context.fillRect(start + side * (index % pattern.size), start + side * Math.floor(index / pattern.size), side, side);
                     }
                 }
                 // An image, as large as fits or in its real size
@@ -504,7 +537,7 @@ Item {
                     color: Theme.white(0.45)
                     height: Math.max(30, box.height * box.height / (box.height + extent))
                     radius: 2
-                    visible: box.kind !== "color" && box.kind !== "secret" && !gallery.visible && extent > 1
+                    visible: !["color", "secret", "qr"].includes(box.kind) && !gallery.visible && extent > 1
                     width: 4
                     x: box.width - 9
                     y: 6 + (box.height - 12 - height) * (view.contentY - view.originY) / extent

@@ -25,7 +25,7 @@ if [ -z "${VSTACK_TEST_HOME:-}" ]; then
     fi
     env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
         VSTACK_TEST_HOME="$VSTACK_TEST_HOME" HOME="$VSTACK_TEST_HOME" XDG_RUNTIME_DIR="$VSTACK_TEST_HOME/run" \
-        XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LANG=C.UTF-8 \
+        XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LANG=C.UTF-8 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
         timeout 200 dbus-run-session -- bash "$(realpath "$0")" "$press"
     exit $?
 fi
@@ -295,6 +295,15 @@ if [ "${PART:-}" = days ]; then
     check 'the list goes back to the oldest copy' zebra
     press $clean $open wait 400 key 29+15 key 29+15 key 29+15 wait 600 key 15 wait 300 key 108 wait 100 key 28 wait 700
     check 'a tab finds older copies, and a link loses its tracking code' 'https://example.com/?id=1'
+    if command -v zbarimg spectacle > /dev/null; then
+        press $open wait 400 key 15 wait 200 key 16 wait 900 # "Show QR code"
+        spectacle -b -n -f -o ~/qr.png > /dev/null 2>&1
+        expect 'a phone can read the QR code of a link' 'https://example.com/?utm_source=a&id=1' \
+            "$(zbarimg -q --raw ~/qr.png)"
+        press key 1 wait 200 key 1 wait 300
+    else
+        echo 'SKIP the QR code: needs zbarimg and spectacle'
+    fi
     press $open wait 400 key 29+24 wait 900 key 45 wait 200 # Ctrl+O
     expect 'Ctrl+O asks for the browser' "*a link can't be opened*" "$(cat ~/vstack.log)" # there is none here
     check 'and closes the popup' 'https://example.com/?id=1x'

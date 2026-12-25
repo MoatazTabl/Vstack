@@ -114,7 +114,7 @@ Item {
         // Everything is ready for the next time.
         preview.reset();
         panel.acting = panel.held = false;
-        revealed = wanted = "";
+        revealed = coded = wanted = "";
         panel.clear();
         tell("reset", {
             restore: !interrupted
@@ -167,6 +167,8 @@ Item {
 
     // The password or key that is shown, because the user wants that.
     property string revealed
+    // The clip that the preview shows as a QR code.
+    property string coded
     // The clip to edit once it is loaded.
     property string wanted
 
@@ -195,8 +197,10 @@ Item {
     }
 
     function showPreview(show: bool): void {
-        if (!show)
+        if (!show) {
             stopEditing();
+            coded = "";
+        }
         if (!placed || preview.open === show || !current)
             return;
         if (show && preview.progress === 0) {
@@ -217,7 +221,11 @@ Item {
             return;
         const isNew = preview.shown?.id !== current.id;
         preview.copy = current;
-        preview.shown = tell("preview", {
+        if (coded !== current.id)
+            coded = "";
+        preview.shown = coded ? tell("qr", {
+            id: coded
+        }) : tell("preview", {
             id: current.id,
             show: revealed === current.id
         });
@@ -308,6 +316,10 @@ Item {
             openLink();
         } else if (action === "edit") {
             edit();
+        } else if (action === "qr") {
+            panel.acting = false;
+            coded = current.id;
+            showPreview(true);
         } else {
             const id = current.id;
             panel.acting = false;
@@ -522,6 +534,7 @@ Item {
         readonly property int physicalE: 26
         readonly property int physicalO: 32
         readonly property int physicalP: 33
+        readonly property int physicalQ: 24
         readonly property int physicalS: 39
         readonly property int physicalComma: 59
         readonly property int physicalZ: 52
@@ -667,6 +680,8 @@ Item {
                 root.pick("pin");
             else if (event.nativeScanCode === physicalS && !event.isAutoRepeat && panel.actions.includes("save"))
                 root.pick("save");
+            else if (event.nativeScanCode === physicalQ && !event.isAutoRepeat && panel.actions.includes("qr"))
+                root.pick("qr");
             else
                 switch (event.key) {
                 case Qt.Key_Escape:

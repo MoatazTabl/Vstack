@@ -7,7 +7,7 @@ Item {
     required property var copy
     property int current: 0
     readonly property color accent: Theme.solid(copy)
-    readonly property var names: copy?.kind === "image" ? ["path", "save", "pin", "delete"] : [...(copy?.kind === "link" ? ["open"] : []), ...(copy?.tracked ? ["clean"] : []), ...(copy?.secret ? [] : ["special"]), "plain", ...(copy?.kind === "file" ? [] : ["edit"]), ...(copy?.secret ? ["show"] : ["text", "code"].includes(copy?.kind) ? ["hide"] : []), "pin", "delete"]
+    readonly property var names: copy?.kind === "image" ? ["path", "save", "pin", "delete"] : [...(copy?.kind === "link" ? ["open"] : []), ...(copy?.tracked ? ["clean"] : []), ...(copy?.secret ? [] : ["special"]), "plain", ...(copy?.kind === "file" ? [] : ["edit"]), ...(copy?.kind === "file" || copy?.secret ? [] : ["qr"]), ...(copy?.secret ? ["show"] : ["text", "code"].includes(copy?.kind) ? ["hide"] : []), "pin", "delete"]
     readonly property var labels: ({
             open: "Open in the browser",
             clean: "Paste without tracking",
@@ -22,6 +22,7 @@ Item {
             save: "Save as file",
             plain: copy?.kind === "file" ? "Paste the path" : "Paste as plain text",
             edit: "Edit before pasting",
+            qr: "Show QR code",
             show: "Not a password",
             hide: "It's a password",
             pin: copy?.pinned ? "Unpin" : "Pin",
@@ -146,6 +147,7 @@ Item {
                             save: "S",
                             plain: "Shift+Enter",
                             edit: "Ctrl+E",
+                            qr: "Q",
                             pin: "P",
                             "delete": "Del"
                         })[action.modelData] ?? ""

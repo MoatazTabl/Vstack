@@ -16,6 +16,7 @@ mod list;
 mod paste;
 mod pause;
 mod pointer;
+mod qr;
 mod queue;
 mod sequence;
 mod settings;
@@ -146,6 +147,10 @@ enum Call {
     Preview {
         id: String,
         show: bool,
+    },
+    /// Returns the item as a QR code. A password or key stays hidden.
+    Qr {
+        id: String,
     },
     /// Returns the text to edit, or null if there is none. `loading` if it has to be asked for again
     /// once the item is loaded.
@@ -509,7 +514,8 @@ impl App {
                 self.list.show_tab(Tab::ALL.get(tab).copied().unwrap_or_default());
                 self.show(true);
             }
-            Call::Preview { id, show } => return self.preview(&id, show),
+            Call::Preview { id, show } => return self.preview(&id, show, false),
+            Call::Qr { id } => return self.preview(&id, false, true),
             Call::Edit { id } => return self.edit(&id),
             Call::Choose { id, how } => self.choose(&id, how),
             Call::Link { id, token } => {
@@ -762,7 +768,7 @@ impl App {
     }
 
     /// If only the start of the item is known, ask for the rest.
-    fn preview(&mut self, id: &str, show: bool) -> Value {
+    fn preview(&mut self, id: &str, show: bool, as_qr: bool) -> Value {
         let Some(item) = self.item(id) else { return Value::Null };
         if let Some(secret) = self.list.secret(id).filter(|_| !show) {
             return face::covered(item, secret, self.around(id));
@@ -772,6 +778,11 @@ impl App {
         let partial = full.is_none() && item.formats.is_empty() && item.large.is_empty();
         if partial {
             let _ = self.requests.send(Request::Get(id.to_string()));
+        }
+        if as_qr {
+            let whole = full.unwrap_or(item);
+            let text = whole.large.is_empty().then_some(whole.text.as_str());
+            return face::qr(item, self.list.kind(item), text, partial);
         }
         let Item { text, large, .. } = full.unwrap_or(item).clone();
         let shown = Item { id: id.into(), text, pinned: item.pinned, formats: Vec::new(), large };
