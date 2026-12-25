@@ -58,7 +58,7 @@ KDE's own clipboard history keeps working next to it, in the system tray, and ke
 
 ## Windows and macOS (early versions)
 
-Both show the same popup, list, search and settings as on KDE. GitHub builds them: open the latest run under "Actions", and download `Vstack-windows` or `Vstack-mac` at the bottom of the page.
+Both show the same popup, list, search and settings as on KDE. GitHub builds them when you ask: under "Actions", choose "CI", then "Run workflow". When it is done, download `Vstack-windows` or `Vstack-mac` at the bottom of the page.
 
 - **Windows 10 or 11:** unpack the folder, and start `Vstack.exe`. Then press Win+V. That key opened the clipboard history of Windows before; Vstack takes it over, and you can pick other keys in its settings.
 - **macOS 13 or newer:** move Vstack to your Applications, and open it. Then press Control+Command+V. macOS asks once whether Vstack may control the computer (Accessibility), which it needs to paste for you. Without it, the copy waits on the clipboard for Command+V.
