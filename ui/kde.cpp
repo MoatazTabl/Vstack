@@ -5,19 +5,37 @@
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
 #include <QIcon>
-#include <QKeyEvent>
 #include <QPointer>
 #include <QSettings>
 #include <QStandardPaths>
 
 using Layer = LayerShellQt::Window;
 
-void prepareSystem() {
-    qputenv("QT_QPA_PLATFORM", "wayland");
-    qputenv("QT_QPA_PLATFORMTHEME", "generic"); // that of KDE only costs memory: nothing here follows it
+const char *const systemName = "KDE";
+
+const char *modifierName(Qt::KeyboardModifier modifier) {
+    switch (modifier) {
+    case Qt::MetaModifier:
+        return "Meta";
+    case Qt::ControlModifier:
+        return "Ctrl";
+    case Qt::AltModifier:
+        return "Alt";
+    default:
+        return "Shift";
+    }
 }
 
-void startSystem() {
+int keyPlace(const QKeyEvent &event) { return event.nativeScanCode(); }
+
+std::optional<QPoint> mousePlace() { return {}; }
+
+QGuiApplication *startSystem(int &argc, char **argv) {
+    qputenv("QT_QPA_PLATFORM", "wayland");
+    qputenv("QT_QPA_PLATFORMTHEME", "generic"); // that of KDE only costs memory: nothing here follows it
+    qputenv("QT_ASSUME_STDERR_HAS_CONSOLE", "1"); // or it writes to the journal by itself
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.MoatazTabl.Vstack"));
+    auto *app = new QGuiApplication(argc, argv);
     canBlur(); // KDE needs a moment to answer, so ask before it matters
     // The second file has what the global theme wants, the first what the user picked instead.
     QString icons = QStringLiteral("breeze");
@@ -31,6 +49,7 @@ void startSystem() {
     }
     QIcon::setThemeName(icons);
     QIcon::setFallbackThemeName(QStringLiteral("breeze")); // for what that theme leaves out
+    return app;
 }
 
 void coverScreen(QWindow *window, bool keys) {
@@ -125,6 +144,10 @@ void stopRecording() {
     if (s_recording)
         s_recording->finish(0);
 }
+
+QIcon systemIcon(const QString &path) { return path.startsWith(u'/') ? QIcon(path) : QIcon(); }
+
+void comeToFront(QWindow *window) { window->requestActivate(); }
 
 bool canBlur() { return KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind); }
 

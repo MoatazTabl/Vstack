@@ -3,16 +3,14 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::{large, state};
+use crate::{large, system};
 
 /// Save an image in the folder for pictures. `time` becomes a part of its name. Returns where it is.
 pub fn save(image: &File, mime: &str, time: &str) -> io::Result<PathBuf> {
-    let home = std::env::home_dir().ok_or(io::ErrorKind::NotFound)?;
-    let known = state::config().and_then(|folder| fs::read_to_string(folder.join("user-dirs.dirs")).ok());
-    save_in(&pictures(&home, &known.unwrap_or_default()), image, mime, time)
+    let folder = system().folders().pictures.as_ref().ok_or(io::ErrorKind::NotFound)?;
+    save_in(folder, image, mime, time)
 }
 
 /// Write an image where only this user can read it, until the end of the session. Returns where it is.
@@ -27,21 +25,9 @@ pub fn take_back(ids: Option<&[String]>) {
     }
 }
 
-/// In memory, and emptied by the system at logout. Nothing else is in there: see `take_back`.
+/// Emptied after each session. Nothing else is in there: see `take_back`.
 fn lent() -> Option<PathBuf> {
-    let folder = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
-    folder.is_absolute().then(|| folder.join("vstack/images"))
-}
-
-/// The folder that the user chose, from the text of `user-dirs.dirs`.
-fn pictures(home: &Path, known: &str) -> PathBuf {
-    let chosen = known.lines().find_map(|line| line.trim().strip_prefix("XDG_PICTURES_DIR="));
-    let chosen =
-        chosen.map(|path| path.trim().trim_matches('"')).and_then(|path| match path.strip_prefix("$HOME") {
-            Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
-            None => Some(PathBuf::from(path)).filter(|path| path.is_absolute()),
-        });
-    chosen.unwrap_or_else(|| home.join("Pictures"))
+    system().folders().session.as_ref().map(|folder| folder.join("images"))
 }
 
 fn save_in(folder: &Path, image: &File, mime: &str, time: &str) -> io::Result<PathBuf> {
@@ -59,11 +45,16 @@ fn save_in(folder: &Path, image: &File, mime: &str, time: &str) -> io::Result<Pa
 }
 
 fn lend_in(folder: &Path, id: &str, image: &File, mime: &str) -> io::Result<PathBuf> {
-    DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    let (mut builder, mut options) = (DirBuilder::new(), OpenOptions::new());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    builder.recursive(true).create(folder)?;
     let path = folder.join(format!("{}.{}", name(id), ending(mime)));
     let new = path.with_extension("new");
-    let mut options = OpenOptions::new();
-    let file = options.write(true).create(true).truncate(true).mode(0o600).open(&new)?;
+    let file = options.write(true).create(true).truncate(true).open(&new)?;
     // In one step, because a program may still be reading the one from before.
     fs::rename(fill(file, image, new)?, &path)?;
     Ok(path)
@@ -77,14 +68,15 @@ fn take_back_in(folder: &Path, ids: Option<&[String]>) {
         if names.as_ref().is_none_or(|names| names.iter().any(|name| *name == stem))
             && let Err(error) = fs::remove_file(&path)
         {
-            eprintln!("vstack-kde: the file of an image can't be deleted: {error}");
+            eprintln!("vstack: the file of an image can't be deleted: {error}");
         }
     }
 }
 
 /// Copy the image into the file. Nothing stays behind if that fails, such as on a full disk.
 fn fill(mut file: File, image: &File, path: PathBuf) -> io::Result<PathBuf> {
-    if let Err(error) = large::reopen(image).and_then(|mut image| io::copy(&mut image, &mut file)) {
+    if let Err(error) = io::copy(&mut large::Reader::new(image), &mut file) {
+        drop(file); // Windows deletes no open files
         let _ = fs::remove_file(&path);
         return Err(error);
     }
@@ -110,7 +102,6 @@ fn ending(mime: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
@@ -155,24 +146,16 @@ mod tests {
         assert_eq!(lend("a-1"), a);
         assert_eq!((&a, &c), (&folder.0.join("a-1.jpg"), &folder.0.join("c.jpg")));
         assert_eq!(fs::read(&a).unwrap(), b"image");
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&folder.0), mode(&a)), (0o700, 0o600));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!((mode(&folder.0), mode(&a)), (0o700, 0o600));
+        }
         take_back_in(&folder.0, Some(&["a-1".into()]));
         assert_eq!((a.exists(), b.exists(), c.exists()), (false, true, true));
         take_back_in(&folder.0, None);
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn the_folder_for_pictures_is_the_one_of_the_user() {
-        let folder = |known: &str| pictures(Path::new("/home/a"), known);
-        assert_eq!(folder(""), Path::new("/home/a/Pictures"));
-        assert_eq!(
-            folder("#XDG_PICTURES_DIR=\"/no\"\nXDG_PICTURES_DIR=\"$HOME/صور\"\n"),
-            Path::new("/home/a/صور")
-        );
-        assert_eq!(folder("XDG_PICTURES_DIR=\"/data/Pictures\""), Path::new("/data/Pictures"));
-        assert_eq!(folder("XDG_PICTURES_DIR=\"broken\""), Path::new("/home/a/Pictures"));
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Small files that must survive a logout, and the settings of KDE.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-pub use vstack_logic::state::write;
+use vstack_app::Folders;
+pub use vstack_app::state::write;
 
 /// The path of a file in Vstack's state folder.
 pub fn file(name: &str) -> Option<PathBuf> {
@@ -16,6 +17,30 @@ pub fn file(name: &str) -> Option<PathBuf> {
 pub fn config() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
     config.or_else(|| Some(std::env::home_dir()?.join(".config")))
+}
+
+/// Where everything goes. The last one is in memory, and emptied by the system at logout.
+pub fn folders() -> Folders {
+    let session =
+        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|folder| folder.is_absolute());
+    let chosen = config().and_then(|folder| fs::read_to_string(folder.join("user-dirs.dirs")).ok());
+    Folders {
+        state: file(""),
+        settings: config().map(|folder| folder.join("vstack/settings.json")),
+        pictures: std::env::home_dir().map(|home| pictures(&home, &chosen.unwrap_or_default())),
+        session: session.map(|folder| folder.join("vstack")),
+    }
+}
+
+/// The folder that the user chose, from the text of `user-dirs.dirs`.
+fn pictures(home: &Path, known: &str) -> PathBuf {
+    let chosen = known.lines().find_map(|line| line.trim().strip_prefix("XDG_PICTURES_DIR="));
+    let chosen =
+        chosen.map(|path| path.trim().trim_matches('"')).and_then(|path| match path.strip_prefix("$HOME") {
+            Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
+            None => Some(PathBuf::from(path)).filter(|path| path.is_absolute()),
+        });
+    chosen.unwrap_or_else(|| home.join("Pictures"))
 }
 
 /// Whether the user turned animations off in System Settings.
@@ -84,5 +109,17 @@ mod tests {
             [true, false, true, false].map(Some)
         );
         assert_eq!(["", "1,2", "#", "a,b,c"].map(light), [None; 4]);
+    }
+
+    #[test]
+    fn the_folder_for_pictures_is_the_one_of_the_user() {
+        let folder = |known: &str| pictures(Path::new("/home/a"), known);
+        assert_eq!(folder(""), Path::new("/home/a/Pictures"));
+        assert_eq!(
+            folder("#XDG_PICTURES_DIR=\"/no\"\nXDG_PICTURES_DIR=\"$HOME/صور\"\n"),
+            Path::new("/home/a/صور")
+        );
+        assert_eq!(folder("XDG_PICTURES_DIR=\"/data/Pictures\""), Path::new("/data/Pictures"));
+        assert_eq!(folder("XDG_PICTURES_DIR=\"broken\""), Path::new("/home/a/Pictures"));
     }
 }

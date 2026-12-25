@@ -7,8 +7,9 @@ use std::{env, path::PathBuf};
 
 use zbus::{Connection, interface, proxy};
 
-use crate::bus::News;
-use crate::{Mailbox, state};
+use vstack_app::{Mailbox, News};
+
+use crate::state;
 
 const PATH: &str = "/io/github/MoatazTabl/Vstack/Pointer";
 const NAME: &str = "vstack-pointer";

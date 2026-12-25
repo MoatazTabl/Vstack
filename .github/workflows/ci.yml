@@ -20,9 +20,69 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
       - run: cargo fmt --all --check
-      # Ubuntu's Qt is too old for the KDE version. That is checked on Arch, below.
-      - run: cargo clippy --locked --workspace --exclude vstack-kde --all-targets -- -D warnings
-      - run: cargo build --locked --workspace --exclude vstack-kde
+      # Ubuntu's Qt is too old for the interface. That is checked on Arch, below.
+      - run: cargo clippy --locked --workspace --exclude vstack-kde --exclude vstack-app --all-targets -- -D warnings
+      - run: cargo build --locked --workspace --exclude vstack-kde --exclude vstack-app
+  desktop:
+    # The versions for Windows and macOS. What they make can be downloaded from the page of the run.
+    if: github.event_name != 'pull_request' # the push did it already, and a Mac costs ten times as many minutes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, host: windows, arch: win64_msvc2022_64, folder: msvc2022_64 }
+          - { os: macos-latest, host: mac, arch: clang_64, folder: macos }
+    runs-on: ${{ matrix.os }}
+    env:
+      QT: 6.10.3 # the latest that aqtinstall can get for Windows
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: qt
+        with:
+          path: qt
+          key: qt-${{ env.QT }}-${{ matrix.arch }}
+      - if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv aqt || python -m venv aqt
+          PATH="$PWD/aqt/bin:$PWD/aqt/Scripts:$PATH"
+          pip install aqtinstall==3.3.0
+          aqt install-qt ${{ matrix.host }} desktop "$QT" ${{ matrix.arch }} --archives qtbase qtdeclarative qtsvg -O qt
+      - run: |
+          rustup update stable && rustup default stable && rustup component add clippy
+          root="$PWD/qt/$QT/${{ matrix.folder }}"
+          [ "$RUNNER_OS" = Windows ] && root=$(cygpath -m "$root")
+          echo "$root/bin" >> "$GITHUB_PATH"
+          echo "QMAKE=$root/bin/qmake" >> "$GITHUB_ENV"
+          [ "$RUNNER_OS" = macOS ] && echo "RUSTFLAGS=-C link-arg=-Wl,-rpath,$root/lib" >> "$GITHUB_ENV"
+          true
+      - run: cargo clippy --locked -p vstack-app -p vstack-desktop --all-targets -- -D warnings
+      - run: cargo test --locked -p vstack-app
+      - run: cargo build --locked --release -p vstack-desktop --bins --examples
+      - name: Package it
+        run: |
+          program=target/release/vstack
+          [ "$RUNNER_OS" = Windows ] && program=$program.exe
+          packaging/desktop/package.sh $program out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vstack-${{ matrix.host }}
+          path: out/*.zip
+      - name: Try it on Windows
+        if: runner.os == 'Windows'
+        run: target/release/examples/try.exe out/Vstack/Vstack.exe
+      - name: Try it on macOS
+        if: runner.os == 'macOS'
+        run: tests/desktop/mac.sh out/Vstack.app pictures
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'macOS'
+        with:
+          name: pictures-mac
+          path: pictures
+          if-no-files-found: ignore
   arch:
     # Rolling release: also run by hand to see whether today's packages still work.
     runs-on: ubuntu-latest
@@ -58,7 +118,7 @@ jobs:
       - name: Try it in KDE on Wayland
         run: |
           pacman -Q kwin
-          runuser -u build -- cargo clippy --locked -p vstack-kde --all-targets -- -D warnings
+          runuser -u build -- cargo clippy --locked -p vstack-kde -p vstack-app --all-targets -- -D warnings
           runuser -u build -- cargo build --locked -p vstack-kde --example press --example slow
           runuser -u build -- tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env SCREENS=2 tests/kde/run.sh target/debug/examples/press

@@ -63,14 +63,23 @@ Item {
             panel.takeKeys();
             tell("open");
             Ui.show();
-            noMouse.restart();
-        } else if (!chosen && placed && pointer && isAway()) {
+            const mouse = Ui.mouse();
+            if (mouse) {
+                Ui.showOn(mouse.screen);
+                place(mouse);
+            } else {
+                noMouse.restart();
+            }
+            return;
+        }
+        pointer = Ui.mouse() ?? pointer;
+        if (!chosen && placed && pointer && isAway()) {
             // What was typed and selected stays.
             placed = false;
             preview.reset();
             if (pointer.screen)
                 Ui.showOn(pointer.screen);
-            place({
+            place(Ui.mouse() ?? {
                 x: pointer.x,
                 y: pointer.y
             });
@@ -478,7 +487,7 @@ Item {
         target: Ui
     }
 
-    // KDE tells where the mouse is once a window of ours is under it. Without a mouse it never does.
+    // Wayland tells where the mouse is once a window of ours is under it. Without a mouse it never does.
     Timer {
         id: noMouse
 
@@ -542,7 +551,7 @@ Item {
         readonly property int physicalZ: 52
 
         function isPin(event: var): bool {
-            return (event.modifiers & Qt.ControlModifier) && event.nativeScanCode === physicalP;
+            return (event.modifiers & Qt.ControlModifier) && Ui.keyPlace() === physicalP;
         }
 
         Keys.onPressed: event => {
@@ -577,22 +586,22 @@ Item {
                     });
                 return true;
             }
-            if (control && !shift && event.nativeScanCode === physicalZ && root.undoable > 0) {
+            if (control && !shift && Ui.keyPlace() === physicalZ && root.undoable > 0) {
                 if (!event.isAutoRepeat)
                     root.tell("undo");
                 return true; // otherwise it undoes typing
             }
-            if (control && !shift && event.nativeScanCode === physicalE) {
+            if (control && !shift && Ui.keyPlace() === physicalE) {
                 if (!event.isAutoRepeat)
                     root.edit();
                 return true;
             }
-            if (control && !shift && event.nativeScanCode === physicalO) {
+            if (control && !shift && Ui.keyPlace() === physicalO) {
                 if (!event.isAutoRepeat)
                     root.openLink();
                 return true;
             }
-            if (control && !shift && event.nativeScanCode === physicalComma) {
+            if (control && !shift && Ui.keyPlace() === physicalComma) {
                 if (!event.isAutoRepeat)
                     root.openSettings();
                 return true;
@@ -678,11 +687,11 @@ Item {
             const count = panel.actions.length;
             if (enter)
                 root.pick(shift && panel.actions.includes("plain") ? "plain" : panel.actions[panel.action]);
-            else if (event.nativeScanCode === physicalP && !event.isAutoRepeat)
+            else if (Ui.keyPlace() === physicalP && !event.isAutoRepeat)
                 root.pick("pin");
-            else if (event.nativeScanCode === physicalS && !event.isAutoRepeat && panel.actions.includes("save"))
+            else if (Ui.keyPlace() === physicalS && !event.isAutoRepeat && panel.actions.includes("save"))
                 root.pick("save");
-            else if (event.nativeScanCode === physicalQ && !event.isAutoRepeat && panel.actions.includes("qr"))
+            else if (Ui.keyPlace() === physicalQ && !event.isAutoRepeat && panel.actions.includes("qr"))
                 root.pick("qr");
             else
                 switch (event.key) {

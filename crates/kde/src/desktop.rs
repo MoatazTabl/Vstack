@@ -17,54 +17,31 @@ use smithay_client_toolkit::reexports::client::globals::{GlobalListContents, reg
 use smithay_client_toolkit::reexports::client::protocol::wl_registry::{self, WlRegistry};
 use smithay_client_toolkit::reexports::client::protocol::wl_seat::WlSeat;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, Proxy, QueueHandle};
-use vstack_ipc::Item;
+use vstack_app::focus::Step;
+use vstack_app::pause::Pause;
+use vstack_app::{Mailbox, News, Order};
 
-use crate::Mailbox;
-use crate::bus::News;
+use crate::apps;
 use crate::clipboard::Clipboard;
-use crate::large::Files;
-use crate::paste::{Paster, Step};
-use crate::pause::Pause;
+use crate::paste::Paster;
 
 /// The popup is gone by then, for KDE too.
 const CLOSE_DELAY: Duration = Duration::from_millis(10);
 /// How often to look whether the app has the focus again.
 const LOOK: Duration = Duration::from_millis(10);
 
-pub enum Order {
-    /// Put this on the clipboard, or only its text. The last one is whether it is secret.
-    Offer(Item, Files, bool, bool),
-    /// Put this on the clipboard, and tell when the offer with this number was pasted.
-    OfferNext(Item, Files, u64),
-    /// Remember which window has the focus, before the popup takes it.
-    Remember,
-    /// Give it back.
-    Restore,
-    /// Press the paste keys once the window with the remembered focus has it again.
-    Paste,
-    /// KDE's own clipboard went away.
-    ExpectPutBack,
-    /// Don't save copies from the apps with these ids.
-    Exclude(HashSet<String>),
-    /// Tell which apps have a window.
-    Running,
-}
-
 pub struct Desktop {
     pub clipboard: Clipboard,
     pub paster: Paster,
     pub pause: Arc<Mutex<Pause>>,
-    /// The ids of the apps whose copies are never saved.
+    /// What the windows of the apps say whose copies are never saved.
     pub excluded: HashSet<String>,
     news: Mailbox,
 }
 
 /// Returns once it is ready, or tells why it isn't.
-pub fn start(
-    pause: Arc<Mutex<Pause>>,
-    excluded: HashSet<String>,
-    news: Mailbox,
-) -> Result<Sender<Order>, String> {
+pub fn start(pause: Arc<Mutex<Pause>>, excluded: &[String], news: Mailbox) -> Result<Sender<Order>, String> {
+    let excluded = apps::windows_of(excluded);
     let (started, starts) = mpsc::channel();
     thread::spawn(move || {
         let ready = started.clone();
@@ -121,7 +98,7 @@ impl Desktop {
                 self.clipboard.offer_next(&item, &files, number, self.news.clone(), qh);
             }
             Order::ExpectPutBack => self.clipboard.expect_put_back(),
-            Order::Exclude(apps) => self.excluded = apps,
+            Order::Exclude(apps) => self.excluded = apps::windows_of(&apps),
             Order::Running => self.news.send(News::Running(self.paster.running())),
             Order::Remember => self.paster.remember(),
             Order::Restore => {

@@ -13,7 +13,7 @@ pub fn is_image(mime: &str) -> bool {
 }
 
 /// Read from this place on. Others may be in the middle of the same file.
-fn read_at(file: &File, bytes: &mut [u8], place: u64) -> io::Result<usize> {
+pub fn read_at(file: &File, bytes: &mut [u8], place: u64) -> io::Result<usize> {
     #[cfg(unix)]
     return std::os::unix::fs::FileExt::read_at(file, bytes, place);
     #[cfg(windows)]

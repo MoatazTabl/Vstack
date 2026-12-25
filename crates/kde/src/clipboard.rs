@@ -1,7 +1,7 @@
 //! Notices every copy and offers saved ones, through ext-data-control. Never logs what was copied.
 
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::fs::File;
+use std::io::{self, Read};
 use std::os::fd::AsFd;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -20,27 +20,17 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
     ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
     ext_data_control_source_v1::{self, ExtDataControlSourceV1},
 };
-use vstack_ipc::{Item, LARGE, MAX_BYTES};
+use vstack_ipc::Item;
 
-use crate::bus::News;
 use crate::desktop::{Desktop, Quiet};
-use crate::files::{self, GNOME_FILES, URI_LIST};
-use crate::large::{self, Files, is_image};
-use crate::paste::App;
-use crate::{Mailbox, bus, lock};
+use vstack_app::copy::{self, Contents, Copied, HINT, MARKER, Origin, contents, read, start_of};
+use vstack_app::large::{self, Files};
+use vstack_app::{Mailbox, News, lock};
 
-/// Of a long text. The rest can be pasted, but not found.
-const MAX_TEXT: usize = 100_000;
-/// Of a list of files.
-const MAX_LIST: u64 = 1_000_000;
-pub const TEXT: &str = "text/plain;charset=utf-8";
-const HTML: &str = "text/html";
-const HINT: &str = "x-kde-passwordManagerHint";
 /// Chromium tells which page or extension a copy comes from.
 const PAGE: &str = "chromium/x-source-url";
 const EXTENSION: &str = "chrome-extension://";
 const EXTENSION_ID: usize = 32;
-const MARKER: &str = "application/x-vstack"; // recognises our own copies
 /// KDE's own clipboard puts its latest copy back when the app that offered it closes. Saving that
 /// would bring back copies that were removed here.
 const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
@@ -56,26 +46,6 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const TOO_FAST: Duration = Duration::from_millis(100);
 /// Some apps read a copy more than once to paste it.
 const REST: Duration = Duration::from_millis(150);
-/// Names an app may offer for each format we store, best first.
-const SOURCES: [(&str, &[&str]); 3] = [
-    (TEXT, &[TEXT, "UTF8_STRING", "text/plain"]),
-    (HTML, &[HTML]),
-    ("text/rtf", &["text/rtf", "application/rtf"]),
-];
-/// Apps offer the same image in several formats. The ones that lose nothing and most apps can read go
-/// first.
-const IMAGES: [&str; 6] =
-    ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml", "image/bmp"];
-
-/// A copy that was read completely.
-pub struct Copied {
-    /// Higher than those of all copies that were made before.
-    pub number: u64,
-    pub item: Item,
-    pub files: Files,
-    pub app: App,
-}
-
 pub struct Clipboard {
     manager: ExtDataControlManagerV1,
     device: Option<ExtDataControlDeviceV1>,
@@ -154,7 +124,7 @@ impl Clipboard {
         self.login = Some(Instant::now() + LOGIN);
     }
 
-    fn capture(&mut self, offer: ExtDataControlOfferV1, mut app: App, ignored: bool, conn: &Connection) {
+    fn capture(&mut self, offer: ExtDataControlOfferV1, mut app: Origin, ignored: bool, conn: &Connection) {
         let now = Instant::now();
         if mimes(&offer).iter().any(|mime| mime == PUT_BACK) {
             self.login = self.login.map(|end| end.min(now + LOGIN_REST));
@@ -170,7 +140,7 @@ impl Clipboard {
         thread::spawn(move || {
             // Before anything else, while there is an answer.
             let extension = extension(&offer, &conn);
-            match extension.and_then(|extension| Ok((extension, read(&offer, &conn)?))) {
+            match extension.and_then(|extension| Ok((extension, read(&Asked(&offer, &conn))?))) {
                 Ok((extension, Some((item, files)))) => {
                     if let Some(extension) = extension {
                         app.id = format!("{} {extension}", app.id);
@@ -192,174 +162,11 @@ fn extension(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Opt
     if !mimes(offer).iter().any(|mime| mime == PAGE) {
         return Ok(None);
     }
-    let address = transfer(offer, PAGE, (EXTENSION.len() + EXTENSION_ID) as u64, conn)?;
+    let address = start_of(&Asked(offer, conn), PAGE, (EXTENSION.len() + EXTENSION_ID) as u64)?;
     if address.is_empty() {
         return Err(io::Error::other("the browser didn't tell where it comes from"));
     }
     Ok(String::from_utf8(address).ok().filter(|address| address.starts_with(EXTENSION)))
-}
-
-/// What to offer for an item: every saved format, or only its text.
-fn contents(item: &Item, files: &Files, plain: bool) -> Vec<(String, Contents)> {
-    let bytes = |bytes: &[u8]| Contents::Bytes(bytes.into());
-    let small = item.formats.iter().map(|(mime, saved)| (mime.clone(), bytes(saved)));
-    let large = files.iter().map(|(mime, file)| (mime.clone(), Contents::File(file.clone())));
-    let mut formats: Vec<(String, Contents)> = small.chain(large).collect();
-    if formats.iter().any(|(mime, _)| is_image(mime)) {
-        return formats; // it has no text
-    }
-    let list = item.formats.iter().find(|(mime, _)| mime == URI_LIST).map(|(_, list)| files::uris(list));
-    let saved = formats.iter().position(|(mime, _)| mime == TEXT).map(|index| formats.remove(index).1);
-    let text = saved.unwrap_or_else(|| match &list {
-        Some(uris) => {
-            bytes(uris.iter().map(|uri| files::path(uri)).collect::<Vec<_>>().join("\n").as_bytes())
-        }
-        None => bytes(item.text.as_bytes()),
-    });
-    if plain {
-        formats.clear();
-    } else if let Some(uris) = list {
-        // Always a copy: files that were cut are only moved once.
-        formats.push((GNOME_FILES.into(), bytes(format!("copy\n{}", uris.join("\n")).as_bytes())));
-    }
-    formats.extend(SOURCES[0].1.iter().map(|name| (name.to_string(), text.clone())));
-    formats
-}
-
-fn read(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<(Item, Files)>> {
-    let offered = mimes(offer);
-    let offers = |name: &str| offered.iter().any(|mime| mime == name);
-    if offers(MARKER) {
-        return Ok(None);
-    }
-    if offers(HINT) {
-        let hint = transfer(offer, HINT, 64, conn)?;
-        // No answer may mean that something else was copied by now, not that this is harmless.
-        if hint.is_empty() || hint.starts_with(b"secret") {
-            return Ok(None);
-        }
-    }
-    let image = IMAGES.iter().find(|name| offers(name)).map(ToString::to_string);
-    let image = image.or_else(|| offered.iter().find(|mime| is_image(mime)).cloned());
-    let mut copy = Copy::default();
-    if image.is_none() && offers(URI_LIST) {
-        let list = transfer(offer, URI_LIST, MAX_LIST, conn)?;
-        let uris = files::uris(&list);
-        if !uris.is_empty() && !files::is_web(&uris) {
-            let paths: Vec<String> = uris.iter().map(|uri| files::shorten(&files::path(uri))).collect();
-            let mut formats = vec![(URI_LIST.to_string(), list)];
-            if offers(TEXT) {
-                formats.push((TEXT.into(), transfer(offer, TEXT, MAX_LIST, conn)?));
-            }
-            return item(paths.join("\n"), formats, Files::new());
-        }
-    }
-    for (mime, names) in SOURCES {
-        if let Some(name) = names.iter().find(|name| offers(name))
-            && !copy.read(offer, name, mime, conn)?
-        {
-            return Ok(None);
-        }
-    }
-    let text = copy.text()?;
-    // Office apps offer a picture of what is copied too, and browsers the address of an image.
-    let Some(image) = image.filter(|_| text.is_empty() || is_address(&text)) else {
-        // shortcut: copies without plain text are skipped, convert HTML like the GNOME version does
-        return if text.is_empty() { Ok(None) } else { item(text, copy.formats, copy.files) };
-    };
-    copy.formats.retain(|(mime, _)| mime == HTML);
-    copy.files.clear();
-    if !copy.read(offer, &image, &image, conn)? {
-        return Ok(None);
-    }
-    // Always a file, or there would be two ways to show an image.
-    if let Some((mime, bytes)) = copy.formats.pop_if(|(mime, _)| *mime == image) {
-        let mut file = large::unnamed()?;
-        file.write_all(&bytes)?;
-        copy.files.push((mime, Arc::new(file)));
-    }
-    let Some((_, file)) = copy.files.first() else { return Ok(None) };
-    let text = match large::dimensions(file) {
-        Some((width, height)) => format!("Image {width} × {height}"),
-        None => "Image".into(),
-    };
-    item(text, copy.formats, copy.files)
-}
-
-/// A new item that is only this text.
-pub fn text_item(text: &str) -> io::Result<(Item, Files)> {
-    let (mut formats, mut files) = (Vec::new(), Files::new());
-    if text.len() <= LARGE {
-        formats.push((TEXT.into(), text.into()));
-    } else {
-        let mut file = large::unnamed()?;
-        file.write_all(text.as_bytes())?;
-        files.push((TEXT.into(), Arc::new(file)));
-    }
-    item(text.chars().take(MAX_TEXT).collect(), formats, files)?.ok_or_else(|| io::ErrorKind::Other.into())
-}
-
-fn item(text: String, formats: Vec<(String, Vec<u8>)>, files: Files) -> io::Result<Option<(Item, Files)>> {
-    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_string();
-    let sizes = files.iter().map(|(mime, file)| Ok((mime.clone(), file.metadata()?.len())));
-    let large = sizes.collect::<io::Result<_>>()?;
-    Ok(Some((Item { id, text, pinned: false, formats, large }, files)))
-}
-
-/// Whether a text is only the address or the path of something.
-fn is_address(text: &str) -> bool {
-    let text = text.trim();
-    !text.contains(char::is_whitespace) && (text.contains("://") || text.starts_with(['/', '~']))
-}
-
-/// What was read from an offer so far.
-#[derive(Default)]
-struct Copy {
-    formats: Vec<(String, Vec<u8>)>,
-    files: Files,
-    bytes: u64,
-}
-
-impl Copy {
-    /// Returns false, and tells the user, if everything together is too large.
-    fn read(
-        &mut self,
-        offer: &ExtDataControlOfferV1,
-        name: &str,
-        mime: &str,
-        conn: &Connection,
-    ) -> io::Result<bool> {
-        let mut pipe = open(offer, name, conn)?;
-        let mut start = Vec::new();
-        (&mut pipe).take(LARGE as u64 + 1).read_to_end(&mut start)?;
-        if start.len() <= LARGE {
-            self.bytes += start.len() as u64;
-            if !start.is_empty() {
-                self.formats.push((mime.into(), start));
-            }
-        } else {
-            let mut file = large::unnamed()?;
-            file.write_all(&start)?;
-            let room = (MAX_BYTES + 1).saturating_sub(self.bytes + start.len() as u64);
-            self.bytes += start.len() as u64 + io::copy(&mut pipe.take(room), &mut file)?;
-            self.files.push((mime.into(), Arc::new(file)));
-        }
-        if self.bytes > MAX_BYTES {
-            bus::notify("That copy is over 50 MB, so it was not saved.");
-        }
-        Ok(self.bytes <= MAX_BYTES)
-    }
-
-    /// Enough of the text to show and search it.
-    fn text(&self) -> io::Result<String> {
-        if let Some((_, bytes)) = self.formats.iter().find(|(mime, _)| mime == TEXT) {
-            return Ok(String::from_utf8_lossy(bytes).replace('\0', ""));
-        }
-        let Some((_, file)) = self.files.iter().find(|(mime, _)| mime == TEXT) else {
-            return Ok(String::new());
-        };
-        Ok(large::text(file, 4 * MAX_TEXT as u64)?.chars().take(MAX_TEXT).collect())
-    }
 }
 
 fn open(offer: &ExtDataControlOfferV1, mime: &str, conn: &Connection) -> io::Result<Patient> {
@@ -386,31 +193,22 @@ impl Read for Patient {
     }
 }
 
-/// The start of something that isn't large.
-fn transfer(offer: &ExtDataControlOfferV1, mime: &str, limit: u64, conn: &Connection) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    open(offer, mime, conn)?.take(limit).read_to_end(&mut bytes)?;
-    Ok(bytes)
+/// An offer, and the connection to ask for what is in it.
+struct Asked<'a>(&'a ExtDataControlOfferV1, &'a Connection);
+
+impl copy::Offer for Asked<'_> {
+    fn mimes(&self) -> Vec<String> {
+        mimes(self.0)
+    }
+
+    fn open(&self, mime: &str) -> io::Result<impl Read> {
+        open(self.0, mime, self.1)
+    }
 }
 
 pub struct Device;
 #[derive(Default)]
 pub struct Offer(Mutex<Vec<String>>);
-#[derive(Clone)]
-enum Contents {
-    Bytes(Arc<[u8]>),
-    File(Arc<File>),
-}
-
-impl Contents {
-    fn write(&self, mut to: File) -> io::Result<()> {
-        match self {
-            Self::Bytes(bytes) => to.write_all(bytes),
-            Self::File(file) => io::copy(&mut large::reopen(file)?, &mut to).map(drop),
-        }
-    }
-}
-
 pub struct Source {
     formats: Vec<(String, Contents)>,
     watch: Option<Watch>,
@@ -515,30 +313,9 @@ impl Dispatch2<ExtDataControlSourceV1, Desktop> for Source {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
-
-    fn offered(formats: &[(&str, &str)], text: &str, plain: bool) -> Vec<(String, String)> {
-        let formats =
-            formats.iter().map(|(mime, text)| (mime.to_string(), text.as_bytes().to_vec())).collect();
-        let item = Item { id: String::new(), text: text.into(), pinned: false, formats, large: Vec::new() };
-        let mut all = contents(&item, &Files::new(), plain);
-        all.retain(|(mime, _)| !["UTF8_STRING", "text/plain"].contains(&mime.as_str()));
-        let text = |contents| match contents {
-            Contents::Bytes(bytes) => String::from_utf8(bytes.to_vec()).unwrap(),
-            Contents::File(_) => panic!(),
-        };
-        all.into_iter().map(|(mime, contents)| (mime, text(contents))).collect()
-    }
-
-    #[test]
-    fn files_are_offered_as_a_copy() {
-        let list = [(URI_LIST, "file:///tmp/a%20b\r\nfile:///c\r\n")];
-        let all = offered(&list, "/tmp/a b\n/c", false);
-        assert_eq!(all[0], (URI_LIST.into(), list[0].1.into()));
-        assert_eq!(all[1], (GNOME_FILES.into(), "copy\nfile:///tmp/a%20b\nfile:///c".into()));
-        assert_eq!(all[2], (TEXT.into(), "/tmp/a b\n/c".into()));
-        assert_eq!(offered(&list, "", true), [all[2].clone()]);
-    }
 
     /// Reads from an app that writes this many parts, this far apart, and then waits before it is done.
     fn read_from(parts: usize, pause: u64, rest: u64) -> io::Result<usize> {
@@ -561,13 +338,5 @@ mod tests {
         assert_eq!(read_from(1, 0, 600).unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert_eq!(read_from(0, 0, 600).unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert_eq!(read_from(0, 0, 0).unwrap(), 0);
-    }
-
-    #[test]
-    fn an_image_has_no_text() {
-        let image = [("image/png", "png"), (HTML, "<img>")];
-        assert_eq!(offered(&image, "Image 1 × 1", true).len(), 2);
-        assert!(is_address("https://example.com/a.png\n") && is_address("/tmp/a.png"));
-        assert!(!is_address("A1\tB1") && !is_address("word"));
     }
 }

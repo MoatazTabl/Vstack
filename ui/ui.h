@@ -1,14 +1,24 @@
 // What the window needs from each system. Everything else in this folder is the same everywhere.
 #pragma once
+#include <QGuiApplication>
+#include <QIcon>
+#include <QKeyEvent>
 #include <QRegion>
 #include <QScreen>
 #include <QWindow>
 #include <functional>
+#include <optional>
 
-/// Before Qt starts.
-void prepareSystem();
-/// Once Qt runs.
-void startSystem();
+/// Starts Qt.
+QGuiApplication *startSystem(int &argc, char **argv);
+/// The name of the system in texts.
+extern const char *const systemName;
+/// The name of Meta, Control, Alt or Shift on the keyboard.
+const char *modifierName(Qt::KeyboardModifier modifier);
+/// The place of a key on the keyboard, whatever the layout, in the numbers of X11.
+int keyPlace(const QKeyEvent &event);
+/// Where the mouse is on the whole desktop, if the system tells. Wayland doesn't.
+std::optional<QPoint> mousePlace();
 /// Make a window cover a whole screen, above everything else. Only one of them gets the keys.
 void coverScreen(QWindow *window, bool keys);
 /// The next time it is shown.
@@ -23,6 +33,10 @@ void askToken(QWindow *window, std::function<void(QString)> answer);
 /// the global shortcuts of the system do nothing, so they can be pressed too.
 void recordKeys(QWindow *window, std::function<void(int)> answer);
 void stopRecording();
+/// An icon that isn't in a theme: a program or a file, by its path. Nothing if there is none.
+QIcon systemIcon(const QString &path);
+/// Bring a window that is shown to the front, and give it the keys.
+void comeToFront(QWindow *window);
 bool canBlur();
 /// Blur what is behind this part of the window.
 void blurBehind(QWindow *window, const QRegion &region);

@@ -128,10 +128,11 @@ One interface for every system, made with Qt, in `ui/`. The history, search and 
 
 Qt was the only one of the toolkits tried on KDE that opened in under 50 ms on every screen setup and got every step of typing Arabic right. The others were iced, GPUI, Slint, GTK, a web view and Electron.
 
-What every system shares has no window system, Qt or D-Bus in it, and is tested on Linux, Windows and macOS:
+What the systems share is tested on Linux, Windows and macOS. Apart from `crates/app`, it has no window system, Qt or D-Bus in it:
 
 - `crates/core`: the history file and its search.
 - `crates/service`: limits, passwords that expire, and removals that can be undone.
+- `crates/app`: what the popup and the settings do, on KDE, Windows and macOS. This one needs Qt.
 - `crates/logic`: the list, tabs, links, paste order, QR codes, and changes that wait for the service.
 
 **KDE Plasma:** an early version in `crates/kde` works on Wayland. Next, in this order:
@@ -142,7 +143,13 @@ What every system shares has no window system, Qt or D-Bus in it, and is tested 
 
 **GNOME:** check whether the extension can show the same popup instead of its own. GNOME doesn't let other programs place a window beside the pointer.
 
-Windows and macOS are only a plan so far. First step: open the same popup there and measure it, before anything else is built. The shortcut is Super+V everywhere, which is Win+V on Windows. macOS needs another one, because Cmd+V pastes there.
+**Windows:** an early version in `crates/desktop`. It was tried with Wine, where the popup is drawn after 37 ms, and has a test for real Windows. Next, in this order:
+
+- Try it on a real computer: how fast it opens, the look of the glass, several screens with different scaling, and pasting into Office, browsers and terminals.
+- An installer, and a signature so that Windows doesn't warn.
+- Starting Vstack again while it runs should open the popup.
+
+**macOS:** the same program, with its own `ui/mac.mm`. The shortcut is Control+Command+V, because Command+V pastes there. It has never run on a real Mac yet, so that is next. Then a signature, which needs a paid Apple developer account.
 
 ## Milestone 7: search text inside screenshots
 

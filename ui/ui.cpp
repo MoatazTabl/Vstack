@@ -87,7 +87,7 @@ public:
     /// The visible clips start here.
     Q_INVOKABLE void look(int y) {
         const int first = firstFrom(y);
-        if (first < m_from + Near && m_from > 0 || first > m_from + Window - 2 * Near)
+        if ((first < m_from + Near && m_from > 0) || first > m_from + Window - 2 * Near)
             update(qMax(0, first - Window / 2));
     }
 
@@ -254,6 +254,10 @@ class Ui : public QObject {
     Q_OBJECT
     Q_PROPERTY(Rows *rows READ rows CONSTANT)
     Q_PROPERTY(bool blurs READ blurs NOTIFY blursChanged)
+    /// The names of the system and of its Meta key, for texts.
+    Q_PROPERTY(QString system READ system CONSTANT)
+    Q_PROPERTY(QString meta READ meta CONSTANT)
+    Q_PROPERTY(QString control READ control CONSTANT)
     /// What the settings window shows.
     Q_PROPERTY(QVariantMap settings MEMBER m_shownSettings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap welcome MEMBER m_shownWelcome NOTIFY welcomeChanged)
@@ -282,6 +286,10 @@ public:
 
     Rows *rows() { return &m_rows; }
     bool blurs() const { return m_blurs; }
+    QString system() const { return QString::fromUtf8(systemName); }
+    QString meta() const { return modifierName(Qt::MetaModifier); }
+    /// The key for shortcuts in apps.
+    QString control() const { return modifierName(Qt::ControlModifier); }
 
     /// Ask the Rust side something, or tell it.
     Q_INVOKABLE QVariant call(const QVariantMap &request) {
@@ -320,7 +328,9 @@ public:
         m_active = false;
         m_shown = true;
         const auto screens = QGuiApplication::screens();
-        if (screens.size() > 1) {
+        if (mousePlace()) {
+            // `showOn` comes next.
+        } else if (screens.size() > 1) {
             // The mouse can be on any of them. The popup comes once one tells where it is.
             for (QScreen *screen : screens)
                 watch(screen);
@@ -391,7 +401,7 @@ public:
         m_drop->show();
         QMetaObject::invokeMethod(m_drop->rootObject(), "play");
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
-            qInfo("vstack-kde: drop at %d,%d of %s", at.x(), at.y(), qPrintable(screen->name()));
+            qInfo("vstack: drop at %d,%d of %s", at.x(), at.y(), qPrintable(screen->name()));
     }
     Q_INVOKABLE void hideDrop() { m_drop->hide(); }
 
@@ -418,13 +428,13 @@ public:
         placeOnScreen(m_next, screen, QPoint((screen->size().width() - m_next->width()) / 2, 8));
         m_next->show();
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
-            qInfo("vstack-kde: pill shown");
+            qInfo("vstack: pill shown");
     }
     Q_INVOKABLE bool nextVisible() const { return m_next && m_next->isVisible(); }
     Q_INVOKABLE void hideNext() {
         m_next->hide();
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
-            qInfo("vstack-kde: pill hidden");
+            qInfo("vstack: pill hidden");
     }
 
     /// Open the settings if there is a token, which lets them come to the front. Otherwise only update them.
@@ -462,13 +472,25 @@ public:
     Q_INVOKABLE QStringList keyNames(int shortcut) const {
         const auto keys = QKeyCombination::fromCombined(shortcut);
         QStringList names;
-        for (const auto &[modifier, name] : {std::pair(Qt::MetaModifier, "Meta"), std::pair(Qt::ControlModifier, "Ctrl"),
-                                             std::pair(Qt::AltModifier, "Alt"), std::pair(Qt::ShiftModifier, "Shift")})
+        for (const auto modifier : {Qt::MetaModifier, Qt::ControlModifier, Qt::AltModifier, Qt::ShiftModifier})
             if (keys.keyboardModifiers() & modifier)
-                names << QLatin1String(name);
+                names << modifierName(modifier);
         if (keys.key())
             names << QKeySequence(keys.key()).toString();
         return names;
+    }
+
+    QString modifierName(Qt::KeyboardModifier modifier) const { return QString::fromUtf8(::modifierName(modifier)); }
+    /// The place on the keyboard of the key that was pressed or released last.
+    Q_INVOKABLE int keyPlace() const { return m_place; }
+    /// Where the mouse is: the name of the screen and the place on it. Null if only a window of ours can tell.
+    Q_INVOKABLE QVariant mouse() const {
+        const auto place = mousePlace();
+        const QScreen *screen = place ? QGuiApplication::screenAt(*place) : nullptr;
+        if (!screen)
+            return QVariant::fromValue(nullptr);
+        const QPoint at = *place - screen->geometry().topLeft();
+        return QVariantMap{{QStringLiteral("screen"), screen->name()}, {QStringLiteral("x"), at.x()}, {QStringLiteral("y"), at.y()}};
     }
 
     /// Whether no key is down. Keys that are would reach the app that is pasted into.
@@ -496,12 +518,12 @@ public:
     Q_INVOKABLE void placed() {
         if (!qEnvironmentVariableIsSet("VSTACK_DEBUG"))
             return;
-        qInfo("vstack-kde: days: %s", qPrintable(m_rows.days().join(u'|')));
+        qInfo("vstack: days: %s", qPrintable(m_rows.days().join(u'|')));
         connect(m_view, &QQuickWindow::beforeSynchronizing, this, [] {
-            qInfo("vstack-kde: popup placed at %lld", QDateTime::currentMSecsSinceEpoch());
+            qInfo("vstack: popup placed at %lld", QDateTime::currentMSecsSinceEpoch());
         }, Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
         connect(m_view, &QQuickWindow::frameSwapped, this, [this] {
-            qInfo("vstack-kde: popup drawn after %.1f ms", m_clock.nsecsElapsed() / 1e6);
+            qInfo("vstack: popup drawn after %.1f ms", m_clock.nsecsElapsed() / 1e6);
         }, Qt::SingleShotConnection);
     }
 
@@ -517,12 +539,13 @@ public:
     bool eventFilter(QObject *object, QEvent *event) override {
         if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
             const auto *key = static_cast<QKeyEvent *>(event);
+            m_place = ::keyPlace(*key);
             if (key->isAutoRepeat())
                 ++m_repeats;
             else if (event->type() == QEvent::KeyPress)
-                m_held << key->nativeScanCode();
+                m_held << m_place;
             else
-                m_held.remove(key->nativeScanCode());
+                m_held.remove(m_place);
         }
         return QObject::eventFilter(object, event);
     }
@@ -563,7 +586,7 @@ private:
             window->setTitle(title);
             window->setSource(QUrl(QStringLiteral("qrc:/%1.qml").arg(QLatin1String(file))));
             for (const QQmlError &error : window->errors())
-                qWarning("vstack-kde: %s", qPrintable(error.toString()));
+                qWarning("vstack: %s", qPrintable(error.toString()));
             window->setMinimumSize(window->size());
             window->setMaximumSize(window->size());
             // The window is larger than the panel, for the shadow. Clicks there go to what is below.
@@ -574,12 +597,13 @@ private:
             }
             connect(window, &QQuickWindow::closing, window, &QObject::deleteLater);
         }
+        // KDE and others on Wayland want it there.
         if (!token.isEmpty())
             qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
         window->show();
-        window->requestActivate();
+        comeToFront(window);
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
-            qInfo("vstack-kde: %s shown", file);
+            qInfo("vstack: %s shown", file);
         return isNew;
     }
 
@@ -605,9 +629,9 @@ private:
     Rows m_rows;
     QList<OtherScreen *> m_others;
     QRegion m_region;
-    QSet<quint32> m_held;
+    QSet<int> m_held;
     QElapsedTimer m_clock;
-    int m_repeats = 0, m_tokens = 0;
+    int m_repeats = 0, m_tokens = 0, m_place = 0;
     bool m_recording = false, m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
 };
 
@@ -705,7 +729,9 @@ public:
     AppIcons() : QQuickImageProvider(Pixmap) {}
     QPixmap requestPixmap(const QString &id, QSize *size, const QSize &wanted) override {
         const QString name = QUrl::fromPercentEncoding(id.toUtf8());
-        QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        QIcon icon = systemIcon(name);
+        if (icon.isNull())
+            icon = QIcon::fromTheme(name);
         if (name.startsWith(u"mime:")) {
             const QMimeType type = QMimeDatabase().mimeTypeForFile(name.sliced(5), QMimeDatabase::MatchExtension);
             icon = QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName()));
@@ -728,12 +754,8 @@ extern "C" {
 /// Load the interface. `resources` are the files in ui.qrc, and must stay in memory.
 bool ui_init(const uchar *resources) {
     static int argc = 1;
-    static char name[] = "vstack-kde", *argv[] = {name, nullptr};
-    prepareSystem();
-    qputenv("QT_ASSUME_STDERR_HAS_CONSOLE", "1"); // or it writes to the journal by itself
-    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.MoatazTabl.Vstack"));
-    auto *app = new QGuiApplication(argc, argv);
-    startSystem();
+    static char name[] = "vstack", *argv[] = {name, nullptr};
+    auto *app = startSystem(argc, argv);
     QGuiApplication::setQuitOnLastWindowClosed(false);
     if (!QResource::registerResource(resources))
         return false;
@@ -755,7 +777,7 @@ bool ui_init(const uchar *resources) {
     view->setSource(QUrl(QStringLiteral("qrc:/Popup.qml")));
     QObject::connect(app, &QCoreApplication::aboutToQuit, view, [view] { delete view; });
     for (const QQmlError &error : view->errors())
-        qWarning("vstack-kde: %s", qPrintable(error.toString()));
+        qWarning("vstack: %s", qPrintable(error.toString()));
     return view->status() == QQuickView::Ready;
 }
 

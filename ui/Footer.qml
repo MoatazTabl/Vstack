@@ -1,4 +1,5 @@
 import QtQuick
+import Vstack
 
 // The hints below the clips, or what matters more: the paste order, something to undo, an update, or the pause.
 Item {
@@ -158,7 +159,7 @@ Item {
             height: 16
             horizontalAlignment: Text.AlignRight
             size: 11
-            text: "Ctrl+Z"
+            text: `${Ui.control}+Z`
             width: 60
             x: 180
             y: 14

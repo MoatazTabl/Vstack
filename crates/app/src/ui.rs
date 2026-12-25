@@ -6,7 +6,7 @@ use std::ffi::{CStr, CString, c_char, c_int};
 
 use serde_json::Value;
 
-use crate::App;
+use crate::app::App;
 
 // See `ui/ui.cpp`.
 unsafe extern "C" {
@@ -49,7 +49,7 @@ pub fn wake() {
 /// call of its own, so the app isn't borrowed any more by then.
 fn with_app(action: impl FnOnce(&mut App) -> Value) -> Value {
     let (reply, messages) = APP.with_borrow_mut(|app| match app {
-        Some(app) => (action(app), std::mem::take(&mut app.messages)),
+        Some(app) => (action(app), app.take_messages()),
         None => (Value::Null, Vec::new()),
     });
     for message in messages {

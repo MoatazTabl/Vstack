@@ -11,23 +11,14 @@ use futures_util::StreamExt;
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, ObjectPath, OwnedVariant, Variant, connection, fdo, interface};
 
-use crate::bus::News;
-use crate::pause::{Left, Pause};
-use crate::{Mailbox, lock, state};
+use vstack_app::pause::{Left, Pause};
+use vstack_app::{Mailbox, News, Picked, lock};
+
+use crate::state;
 
 const ITEM: &str = "/StatusNotifierItem";
 const MENU: &str = "/MenuBar";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
-
-/// What was picked in the menu.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Picked {
-    Pause,
-    Keep,
-    Resume,
-    Clear,
-    Settings,
-}
 
 /// The width, the height and the pixels.
 type Picture = (i32, i32, Vec<u8>);

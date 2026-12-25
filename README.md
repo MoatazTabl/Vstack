@@ -1,8 +1,8 @@
 # Vstack
 
-Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with an early version for KDE Plasma.
+Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with early versions for KDE Plasma, Windows and macOS.
 
-**Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. The KDE version also does this with images and files.
+**Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. The other versions also do this with images and files.
 
 ## Milestones
 
@@ -13,7 +13,7 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | First: fixes from the review. Second: pause, excluded apps and history limits. A: better search, undo and pasting in order. B: images, files and full view | Next |
 | 5 | Settings, top bar icon, start at login, `.deb` installer | Planned |
-| 6 | KDE, Windows and macOS | KDE works, early version |
+| 6 | KDE, Windows and macOS | KDE and Windows: early versions. macOS: first version, not tried on a real Mac yet |
 | 7 | Search text inside screenshots | Planned |
 
 Details are in the [roadmap](ROADMAP.md).
@@ -31,7 +31,7 @@ makepkg -si
 
 Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can pick other keys in Vstack's settings, which tell you if something else uses them already.
 
-- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The look is dark only, whatever KDE uses. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
+- **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
 - **Images and files:** images are saved and pasted byte for byte. Of copied files, Vstack only keeps where they are, and tells you if one was moved or deleted. Pasting them always copies, also if they were cut.
 - **Images as files:** the actions of an image (Tab) save it in your Pictures folder, or paste the path of a file with it, which is handy for programs in a terminal. That file is only for this session: it is private, and deleted at logout, or earlier together with the copy.
 - **Tabs:** text (with colors), code, links, images, files and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
@@ -55,6 +55,18 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 Vstack only presses the paste keys in the window that you came from. If that is gone, or doesn't get the focus back, nothing is pasted, and Vstack tells you that the copy waits on the clipboard. An app that hands over nothing for 10 seconds has stopped answering, so its copy isn't saved. Large copies may take longer, as long as they go on.
 
 KDE's own clipboard history keeps working next to it, in the system tray, and keeps its own list. After removing Vstack, give it Meta+V back in System Settings if you want to. Removing a copy in Vstack doesn't remove it there. KDE also puts its latest copy back on the clipboard at login. Vstack doesn't save that again. Your own first copy can be mistaken for it in the 15 seconds after login or a restart of Plasma; copy it again if it is missing.
+
+## Windows and macOS (early versions)
+
+Both show the same popup, list, search and settings as on KDE. GitHub builds them: open the latest run under "Actions", and download `Vstack-windows` or `Vstack-mac` at the bottom of the page.
+
+- **Windows 10 or 11:** unpack the folder, and start `Vstack.exe`. Then press Win+V. That key opened the clipboard history of Windows before; Vstack takes it over, and you can pick other keys in its settings.
+- **macOS 13 or newer:** move Vstack to your Applications, and open it. Then press Control+Command+V. macOS asks once whether Vstack may control the computer (Accessibility), which it needs to paste for you. Without it, the copy waits on the clipboard for Command+V.
+- **The first warning:** both systems warn, because neither version is signed by a developer that they know. On Windows choose "More info", then "Run anyway". On macOS open System Settings, Privacy & Security, and choose "Open anyway".
+- **Start by itself:** choose "Open at login" in the menu of the icon, in the tray or the menu bar.
+- **Your history** is in `%LOCALAPPDATA%\Vstack` on Windows, and in `~/Library/Application Support/Vstack` on macOS.
+- **Different from KDE:** the glass isn't see-through. Images are saved as PNG, not byte for byte. Apps can only be excluded while they run. Images pasted as a file are deleted when Vstack starts again, not at logout.
+- **Windows:** Vstack can't paste into a program that runs as administrator. The copy waits on the clipboard then.
 
 ## Install on CachyOS or Arch Linux: GNOME
 
@@ -116,16 +128,18 @@ Press Super+V inside that window.
 
 - **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies and all pinned ones in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
-- **KDE version** (`crates/kde`): does the extension's job on KDE Plasma. The clipboard, the list and pasting are Rust. `tests/kde/run.sh` tries it in a hidden KDE session.
-- **Interface** (`ui`): the popup, made with Qt. Only KDE uses it so far; it is meant for every system. `kde.cpp` is the only file that is just for KDE.
+- **App** (`crates/app`): what the popup and the settings do on KDE, Windows and macOS. Each of them only adds what the system does differently.
+- **KDE version** (`crates/kde`): the clipboard, the shortcut and pasting on KDE Plasma. `tests/kde/run.sh` tries it in a hidden KDE session.
+- **Windows and macOS version** (`crates/desktop`): the same for these two, with the history in the same program.
+- **Interface** (`ui`): the popup, made with Qt, the same everywhere. `kde.cpp`, `windows.cpp` and `mac.mm` are what each system needs. `desktop.cpp` is for both Windows and macOS.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
 Search looks for each word you type, also inside longer words, in the full history. It ignores case and Arabic spelling variants (أ/ا, ة/ه, ى/ي, tashkeel). If nothing matches, it tries the same keys in the other keyboard layout, US or Arabic: `lvpfh` finds "مرحبا". If there is still nothing, it looks for similar words, so small typos still find something.
 
 ## Privacy
 
-- The history is in `~/.local/share/vstack/history.db`. Only your user can read it, but it is **not encrypted**.
-- Passwords are skipped if the app marks them (`x-kde-passwordManagerHint`).
+- The history is in `~/.local/share/vstack/history.db` on Linux. Only your user can read it, but it is **not encrypted**.
+- Passwords are skipped if the app marks them, in the way that each system has for it (`x-kde-passwordManagerHint` on Linux).
 - Other passwords are shown as dots, and deleted for good a minute after you last copied or pasted them. Pin one to keep it. These are: everything copied while a password manager has the focus (KeePassXC, Bitwarden, 1Password and others, listed in `crates/core/src/secret.rs`) or from its extension in Chromium, Chrome and similar browsers, keys in a form that only keys have, such as those of GitHub, and whatever you call a password.
 - Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess.
 - **You decide:** "It's a password" and "Not a password" are in the actions (Tab) on KDE, and in the editor (Ctrl+E) on GNOME. "Not a password" stays, also if you copy the same thing again.
@@ -164,6 +178,8 @@ cargo test                      # storage, search and the rules of the popup
 cargo test -p vstack-service    # also random histories; SEED=7 repeats one of them
 cargo bench -p vstack-core      # search over 5,000 items
 tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
+tests/desktop/mac.sh Vstack.app pictures                          # on a Mac; fills the clipboard and presses keys
+cargo run -p vstack-desktop --example try -- path/to/vstack.exe   # the same on Windows
 ```
 
 The random histories copy, pin, remove, undo, clear and restart in any order, with the popup's own list against a real history file. They check that no pinned copy is lost and that nothing wiped comes back.

@@ -14,6 +14,9 @@ use wayland_protocols_plasma::plasma_window_management::client::{
     org_kde_plasma_window_management::{self, OrgKdePlasmaWindowManagement},
 };
 
+use vstack_app::copy::Origin;
+use vstack_app::focus::{Step, Target, step};
+
 use crate::apps;
 use crate::desktop::{Desktop, Quiet};
 
@@ -23,20 +26,6 @@ const LEFT_SHIFT: u32 = 42;
 const V: u32 = 47;
 const ACTIVE: u32 = 1;
 const HIDING: Duration = Duration::from_millis(500);
-/// Qt apps ignore shortcuts that arrive together with the focus.
-const SETTLE: Duration = Duration::from_millis(40);
-/// KDE gives the focus back at once, unless something else took it or the window is gone.
-const PATIENCE: Duration = Duration::from_millis(1500);
-
-/// Where something was copied.
-#[derive(Default)]
-pub struct App {
-    /// Its id if it has no name.
-    pub name: String,
-    /// Also the one that had the focus just before.
-    pub id: String,
-}
-
 pub struct Paster {
     keyboard: Option<OrgKdeKwinFakeInput>,
     windows: HashMap<ObjectId, Window>,
@@ -46,25 +35,6 @@ pub struct Paster {
     remembered: Option<OrgKdePlasmaWindow>,
     /// Since when a paste waits for it.
     waiting: Instant,
-}
-
-/// What to do about a paste that waits.
-#[derive(Debug, PartialEq)]
-pub enum Step {
-    Wait,
-    Press,
-    /// Another window would get the keys.
-    GiveUp,
-}
-
-/// The window that is pasted into.
-enum Target {
-    /// None had the focus, only something like the desktop or a search bar. KDE tells nothing about those.
-    Unknown,
-    Closed,
-    Unfocused,
-    /// Since then.
-    Focused(Instant),
 }
 
 #[derive(Default)]
@@ -96,12 +66,12 @@ impl Paster {
     }
 
     /// Where a new copy most likely comes from: Wayland doesn't tell.
-    pub fn source(&self) -> App {
+    pub fn source(&self) -> Origin {
         let ids = self.ids();
         let id = ids.last().copied().unwrap_or_default();
         let entry = apps::entry(id);
         let name = entry.as_deref().and_then(|entry| apps::value(entry, "Name")).unwrap_or(id).trim().into();
-        App { name, id: ids.join(" ") }
+        Origin { name, id: ids.join(" ") }
     }
 
     /// The apps that a new copy may come from, the most likely one last.
@@ -161,23 +131,6 @@ impl Paster {
     }
 }
 
-fn step(target: Target, waiting: Instant, now: Instant) -> Step {
-    let press = |since: Instant| if now >= since + SETTLE { Step::Press } else { Step::Wait };
-    match target {
-        Target::Unknown => press(waiting),
-        Target::Closed => Step::GiveUp,
-        Target::Unfocused => {
-            if now >= waiting + PATIENCE {
-                Step::GiveUp
-            } else {
-                Step::Wait
-            }
-        }
-        // It may have it since before the popup opened, if KDE never took it away.
-        Target::Focused(since) => press(since.max(waiting)),
-    }
-}
-
 fn is_terminal(app: &str) -> bool {
     apps::entry(app).is_some_and(|entry| {
         let categories = apps::value(&entry, "Categories");
@@ -233,29 +186,5 @@ impl Dispatch2<OrgKdePlasmaWindow, Desktop> for Details {
             }
             _ => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_are_only_pressed_in_the_window_from_before() {
-        let start = Instant::now();
-        let at = |milliseconds| start + Duration::from_millis(milliseconds);
-        let step = |target, now| step(target, start, at(now));
-        assert_eq!(step(Target::Unfocused, 1000), Step::Wait, "a slow computer");
-        assert_eq!(step(Target::Unfocused, 1500), Step::GiveUp);
-        assert_eq!(step(Target::Closed, 0), Step::GiveUp);
-        assert_eq!(step(Target::Focused(at(1000)), 1010), Step::Wait, "the app has to notice");
-        assert_eq!(step(Target::Focused(at(1000)), 1040), Step::Press);
-        assert_eq!(step(Target::Focused(at(1490)), 1530), Step::Press, "just in time");
-        assert_eq!((step(Target::Unknown, 10), step(Target::Unknown, 40)), (Step::Wait, Step::Press));
-        let before = start.checked_sub(Duration::from_secs(1)).unwrap();
-        assert_eq!(
-            (step(Target::Focused(before), 10), step(Target::Focused(before), 40)),
-            (Step::Wait, Step::Press)
-        );
     }
 }

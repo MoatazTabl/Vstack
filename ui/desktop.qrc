@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/">
+    <file alias="logo.svg">../assets/icons/vstack.svg</file>
+    <file alias="tray.svg">../assets/icons/vstack-tray.svg</file>
+    <file alias="tray-paused.svg">../assets/icons/vstack-tray-paused.svg</file>
+  </qresource>
+</RCC>

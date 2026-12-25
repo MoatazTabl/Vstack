@@ -1,0 +1,264 @@
+//! Vstack without what differs between systems: what the popup and the settings do, and the window that Qt shows.
+//! Each system brings a `System`.
+
+mod app;
+pub mod copy;
+mod export;
+pub mod focus;
+pub mod history;
+pub mod large;
+pub mod settings;
+pub mod shortcut;
+mod ui;
+
+use std::fs::File;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+
+use serde::{Deserialize, Serialize};
+use vstack_ipc::Item;
+pub use vstack_logic::{files, kind, links, list, pause, queue, state};
+
+use copy::Copied;
+use files::Known;
+use large::Files;
+use list::{Found, Origin, Secrets};
+use pause::{Left, Pause};
+use queue::Change;
+use settings::Settings;
+
+/// What Vstack needs from the system that it runs on. Nothing here may take long, except for `apps`, `icons` and
+/// `image`: answers come later, as `News`.
+pub trait System: Send + Sync {
+    fn order(&self, order: Order);
+    /// For the history. Done in this order.
+    fn request(&self, request: Request);
+    /// `News::Pointer` tells where the mouse is, if that can be known.
+    fn find_pointer(&self);
+    /// Saving copies was paused or resumed.
+    fn pause_changed(&self);
+    fn notify(&self, text: &str);
+    /// Open a web page in the browser. The token lets that come to the front, where one is needed.
+    fn open_link(&self, address: String, token: String);
+    /// `News::Shortcut` tells which one it is.
+    fn ask_shortcut(&self);
+    /// The same, after trying to change it. If the keys do something else already, only with `force`.
+    fn change_shortcut(&self, key: i32, force: bool);
+    /// Whether the icon in the tray can be seen.
+    fn has_tray(&self) -> bool;
+    /// Whether the user turned animations off.
+    fn is_calm(&self) -> bool;
+    /// Whether other windows are light.
+    fn is_light(&self) -> bool;
+    /// The icon of each of these apps, as a name or a path. Empty if there is none.
+    fn icons(&self, apps: &[&str]) -> Vec<String>;
+    /// The apps that can be excluded, with those that have a window first. These are their ids.
+    fn apps(&self, running: &[String]) -> Vec<App>;
+    /// The image of an item and its type, from the history.
+    fn image(&self, id: &str) -> Option<(String, File)>;
+    fn folders(&self) -> &Folders;
+}
+
+#[derive(Debug, Default)]
+pub struct Folders {
+    /// For small files that must survive a logout.
+    pub state: Option<PathBuf>,
+    pub settings: Option<PathBuf>,
+    /// For the pictures of the user.
+    pub pictures: Option<PathBuf>,
+    /// Emptied after each session.
+    pub session: Option<PathBuf>,
+}
+
+impl Folders {
+    pub fn state(&self, name: &str) -> Option<PathBuf> {
+        self.state.as_ref().map(|folder| folder.join(name))
+    }
+}
+
+/// What to do with the clipboard and with other windows.
+pub enum Order {
+    /// Put this on the clipboard, or only its text. The last one is whether it is secret.
+    Offer(Item, Files, bool, bool),
+    /// Put this on the clipboard, and tell when the offer with this number was pasted.
+    OfferNext(Item, Files, u64),
+    /// Remember which window has the focus, before the popup takes it.
+    Remember,
+    /// Give it back.
+    Restore,
+    /// Press the paste keys once the window with the remembered focus has it again.
+    Paste,
+    /// KDE's own clipboard went away.
+    ExpectPutBack,
+    /// Don't save copies from the apps with these ids.
+    Exclude(Vec<String>),
+    /// Tell which apps have a window.
+    Running,
+}
+
+/// Handled in order, so a search never finds what was removed before.
+pub enum Request {
+    Change(Change),
+    /// Skipped if a later search has a higher number by then.
+    Search(u64, String),
+    Get(String),
+    /// The items after this one.
+    Older(String),
+    /// The limits, and how much is used.
+    Limits(Showing),
+    SetLimits(Limits),
+    HideSecrets(bool),
+    /// Replace the daemon, and then us if we are the older one.
+    Restart,
+}
+
+/// How many items are kept, for how many days (0 is forever), and how many megabytes.
+pub type Limits = (u32, u32, u32);
+
+/// What to do once the limits are known.
+#[derive(Clone, Debug)]
+pub enum Showing {
+    /// Open the settings. The token lets them come to the front.
+    Open(String),
+    /// Correct them if they are open.
+    Update,
+}
+
+pub enum News {
+    /// Something was copied, probably in this app.
+    Copied(Copied),
+    /// The window that was pasted into is gone, or did not get the focus back.
+    NotPasted,
+    /// Where items were copied from, and when they were last used. Sent before the items themselves.
+    Origins(Vec<Origin>),
+    /// The latest items, newest first, and after this many of them the other pinned ones. Sent at the start
+    /// and after a clear, when older ones move up.
+    Recent(Vec<Item>, usize),
+    /// The items after the one with this id. Of their contents only the types.
+    Older(String, Vec<Item>),
+    /// The limits, how many items and bytes there are, and whether passwords and keys are hidden. Nothing
+    /// if the daemon can't tell.
+    Limits(Showing, Option<(Limits, (u32, u64), bool)>),
+    /// The ids of all items that look like passwords and keys.
+    Secrets(Secrets),
+    /// Something was picked in the menu of the system tray. The token lets a window come to the front.
+    Tray(Picked, String),
+    /// Matches for the search with this number, without formats.
+    Found(u64, Vec<Found>),
+    /// The item with this id, if it could be loaded.
+    Loaded(String, Option<(Item, Files)>),
+    /// The first id now has the contents that the second one had. That one is gone.
+    Replaces(String, String),
+    /// What is at the paths of copied files.
+    Looked(Known),
+    /// The history starts empty, because its file was damaged. That file is kept here.
+    Damaged(String),
+    /// An added item turned out to be pinned already.
+    Pinned(String),
+    /// The daemon removed these: they were over a limit, or passwords and keys.
+    Expired(Vec<String>),
+    /// Whether the daemon is from another version than we are. One of us is still running from before an update.
+    Outdated(bool),
+    /// The shortcut was pressed.
+    Open,
+    /// The shortcut, and what became of the wish to change it.
+    Shortcut(shortcut::Shortcut),
+    /// The ids of the apps that have a window.
+    Running(Vec<String>),
+    /// The apps that can be picked in the settings.
+    Apps(Vec<App>),
+    /// Where the mouse is on the whole desktop.
+    Pointer(f64, f64),
+    /// The offer with this number was pasted.
+    Pasted(u64),
+    /// Something else is on the clipboard now, instead of the offer with this number.
+    Replaced(u64),
+    /// KDE's own clipboard went away. When it is back, it puts its latest copy back.
+    KlipperGone,
+}
+
+/// What was picked in the menu of the system tray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Picked {
+    Pause,
+    Keep,
+    Resume,
+    Clear,
+    Settings,
+}
+
+/// An app that the user can exclude, or did.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct App {
+    /// On KDE the name of its desktop file, or what its windows say if it has none.
+    pub id: String,
+    pub name: String,
+    #[serde(skip_deserializing)]
+    pub icon: String,
+    /// Whether it has a window now.
+    #[serde(skip_deserializing)]
+    pub open: bool,
+}
+
+/// Brings news from other threads to the one of the interface.
+#[derive(Clone)]
+pub struct Mailbox(mpsc::Sender<News>);
+
+impl Mailbox {
+    pub fn send(&self, news: News) {
+        // Fails only while the program ends.
+        if self.0.send(news).is_ok() {
+            ui::wake();
+        }
+    }
+}
+
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+static SYSTEM: OnceLock<Box<dyn System>> = OnceLock::new();
+
+/// Other threads may ask for it while it still starts, and wait until then.
+fn system() -> &'static dyn System {
+    &**SYSTEM.wait()
+}
+
+/// What a system gets to begin with.
+pub struct Start {
+    pub news: Mailbox,
+    pub pause: Arc<Mutex<Pause>>,
+    /// The ids of the apps whose copies are never saved.
+    pub excluded: Vec<String>,
+    /// The number of the latest search.
+    pub searches: Arc<AtomicU64>,
+}
+
+/// Runs until the user quits. `start` is called once Qt can be used.
+pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System>, String>) -> ExitCode {
+    if !ui::init() {
+        eprintln!("vstack: the interface can't be loaded");
+        return ExitCode::FAILURE;
+    }
+    let (sender, inbox) = mpsc::channel();
+    let news = Mailbox(sender);
+    let pause = Arc::new(Mutex::new(Pause::open(folders.state("paused"))));
+    let settings = Settings::read(folders.settings.as_deref());
+    let searches = Arc::new(AtomicU64::new(0));
+    let excluded = settings.excluded_ids();
+    let begin = Start { news: news.clone(), pause: pause.clone(), excluded, searches: searches.clone() };
+    match start(begin) {
+        Ok(system) => drop(SYSTEM.set(system)),
+        Err(error) => {
+            eprintln!("vstack: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if lock(&pause).left() == Some(Left::UntilResumed) {
+        system().notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
+    }
+    ExitCode::from(ui::run(app::App::new(inbox, news, searches, pause, settings)) as u8)
+}

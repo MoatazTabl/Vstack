@@ -4,26 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use vstack_app::App;
 use vstack_ipc::APP_ID;
 
-/// An app that the user can pick, or did.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(default)]
-pub struct App {
-    /// The name of its desktop file, or what its windows say if it has none.
-    pub id: String,
-    pub name: String,
-    #[serde(skip_deserializing)]
-    pub icon: String,
-    /// Whether it has a window now.
-    #[serde(skip_deserializing)]
-    pub open: bool,
-}
-
-/// What the windows of an app may say that they belong to, in small letters.
-pub fn window_ids(id: &str) -> Vec<String> {
-    ids_of(id, entry(id).as_deref().unwrap_or_default())
+/// What the windows of these apps may say that they belong to, in small letters.
+pub fn windows_of(apps: &[String]) -> HashSet<String> {
+    apps.iter().flat_map(|id| ids_of(id, entry(id).as_deref().unwrap_or_default())).collect()
 }
 
 fn ids_of(id: &str, entry: &str) -> Vec<String> {
@@ -90,47 +76,32 @@ fn folders() -> impl Iterator<Item = PathBuf> {
     all.into_iter().map(|folder| folder.join("applications"))
 }
 
-#[derive(Default)]
-pub struct Icons(HashMap<String, String>);
+/// The name of an icon or the path of a picture for each app, by the names of the apps. Empty if one has none.
+/// Reads all desktop files.
+pub fn icons(names: &[&str]) -> Vec<String> {
+    let files = folders().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
+    let files =
+        files.map(|file| file.path()).filter(|path| path.extension().is_some_and(|end| end == "desktop"));
+    let known = icons_in(files.filter_map(|path| fs::read_to_string(path).ok()));
+    names.iter().map(|name| known.get(*name).cloned().unwrap_or_default()).collect()
+}
 
-impl Icons {
-    /// Look up the apps that are new. All desktop files are read for that, but only once per app.
-    pub fn learn<'a>(&mut self, apps: impl Iterator<Item = &'a str>) {
-        let new: Vec<&str> = apps.filter(|app| !app.is_empty() && !self.0.contains_key(*app)).collect();
-        if new.is_empty() {
-            return;
-        }
-        let files = folders().filter_map(|folder| fs::read_dir(folder).ok()).flatten().flatten();
-        let files =
-            files.map(|file| file.path()).filter(|path| path.extension().is_some_and(|end| end == "desktop"));
-        let entries = files.filter_map(|path| fs::read_to_string(path).ok());
-        self.add(entries);
-        for app in new {
-            self.0.entry(app.to_string()).or_default(); // it has none, so don't look again
+/// The first of several with the same name counts, but one that is in the menu goes first.
+fn icons_in(entries: impl Iterator<Item = String>) -> HashMap<String, String> {
+    let (mut icons, mut hidden) = (HashMap::new(), Vec::new());
+    for entry in entries {
+        let (Some(name), Some(icon)) = (value(&entry, "Name"), value(&entry, "Icon")) else { continue };
+        let known = (name.to_string(), icon.to_string());
+        if value(&entry, "NoDisplay") == Some("true") {
+            hidden.push(known);
+        } else {
+            icons.entry(known.0).or_insert(known.1);
         }
     }
-
-    /// The first of several with the same name counts, but one that is in the menu goes first.
-    fn add(&mut self, entries: impl Iterator<Item = String>) {
-        let mut hidden = Vec::new();
-        for entry in entries {
-            let (Some(name), Some(icon)) = (value(&entry, "Name"), value(&entry, "Icon")) else { continue };
-            let known = (name.to_string(), icon.to_string());
-            if value(&entry, "NoDisplay") == Some("true") {
-                hidden.push(known);
-            } else {
-                self.0.entry(known.0).or_insert(known.1);
-            }
-        }
-        for (name, icon) in hidden {
-            self.0.entry(name).or_insert(icon);
-        }
+    for (name, icon) in hidden {
+        icons.entry(name).or_insert(icon);
     }
-
-    /// The name of an icon or the path of a picture. Empty if the app has none.
-    pub fn get(&self, app: &str) -> &str {
-        self.0.get(app).map_or("", String::as_str)
-    }
+    icons
 }
 
 #[cfg(test)]
@@ -163,14 +134,13 @@ mod tests {
 
     #[test]
     fn an_icon_is_found_by_the_name_of_the_app() {
-        let mut icons = Icons::default();
         let entries = [
             "[Desktop Entry]\nName=Files\nIcon=helper\nNoDisplay=true\n",
             "[Desktop Entry]\nName=Files\nName[ar]=ملفات\nIcon=files\n\n[Desktop Action new]\nName=New\nIcon=new\n",
             "[Desktop Entry]\nName=Files\nIcon=other\n",
             "[Desktop Entry]\nName=Bare\n",
         ];
-        icons.add(entries.map(String::from).into_iter());
-        assert_eq!((icons.get("Files"), icons.get("New"), icons.get("Bare")), ("files", "", ""));
+        let icons = icons_in(entries.map(String::from).into_iter());
+        assert_eq!(icons, HashMap::from([("Files".into(), "files".into())]));
     }
 }

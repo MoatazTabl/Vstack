@@ -1,0 +1,55 @@
+// Windows and macOS. What Qt can do on both is in desktop.cpp, and the rest in windows.cpp and mac.mm.
+#pragma once
+#include "ui.h"
+
+#include <QImage>
+#include <QMimeData>
+#include <QStringList>
+
+/// Whether what is on the clipboard was marked as a password, or as something that history programs should skip.
+bool isSecretCopy();
+/// The address of the browser extension that this was copied from, or an empty text. Not of a page: that is nobody's
+/// business. Nothing at all if the browser says where it comes from, but that can't be read.
+std::optional<QString> copyingExtension();
+/// The same mark, for what we offer.
+void markSecret(QMimeData *data);
+/// Call this after each new copy.
+void watchClipboard(std::function<void()> changed);
+
+struct Program {
+    /// What tells it apart from others, and a file to get its icon from.
+    QString id, name, file;
+};
+/// The app that the user works with.
+Program frontProgram();
+/// Every app that has a window.
+QList<Program> openPrograms();
+/// Remember the window that has the focus.
+void rememberWindow();
+/// Give the focus back to it.
+void restoreWindow();
+enum class Window { Unknown, Closed, Unfocused, Focused };
+/// The one that is remembered.
+Window rememberedWindow();
+/// Press the keys that paste.
+void pressPaste();
+/// Whether the system lets us do that. Asks the user if it doesn't.
+bool mayPaste();
+
+enum class Shortcut { Set, Taken, Failed };
+/// Call `pressed` whenever these keys are pressed, the way Qt writes them. Takes them away from others with `force`.
+Shortcut setShortcut(int keys, bool force, std::function<void()> pressed);
+/// While the user picks another one.
+void pauseShortcut(bool pause);
+/// The letter or digit of a key in the US layout, or what Qt says if it is another key.
+int plainKey(const QKeyEvent &event);
+
+/// Whether we start when the user logs in.
+bool opensAtLogin();
+/// Returns whether that worked.
+bool openAtLogin(bool open);
+
+/// Whether the user turned animations off.
+bool isCalm();
+/// Give a window what Qt can't.
+void adjustWindow(QWindow *window, bool isOverlay);

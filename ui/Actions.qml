@@ -1,4 +1,5 @@
 import QtQuick
+import Vstack
 
 // What can be done with a clip, besides pasting it.
 Item {
@@ -141,12 +142,12 @@ Item {
                     horizontalAlignment: Text.AlignRight
                     size: 11
                     text: ({
-                            open: "Ctrl+O",
+                            open: `${Ui.control}+O`,
                             special: action.index === 0 ? "Enter" : "",
                             path: "Enter",
                             save: "S",
                             plain: "Shift+Enter",
-                            edit: "Ctrl+E",
+                            edit: `${Ui.control}+E`,
                             qr: "Q",
                             pin: "P",
                             "delete": "Del"

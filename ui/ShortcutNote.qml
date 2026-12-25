@@ -23,15 +23,15 @@ Item {
         case "changed":
             return `${keys} opens Vstack from now on.`;
         case "taken":
-            return `${keys} is already used for ${users}. That would lose it.`;
+            return `${keys} is already used for ${users || "something else"}. That would lose it.`;
         case "common":
             return `Apps often use ${keys} for something of their own. It would stop working in all of them.`;
         case "needed":
             return `${keys} is needed to copy and paste. Pick other keys.`;
         case "typed":
-            return `${keys} alone is needed for typing. Add Meta, Ctrl or Alt.`;
+            return `${keys} alone is needed for typing. Add ${Ui.meta}, ${Ui.control} or Alt.`;
         case "failed":
-            return `KDE did not accept ${keys}. Pick other keys.`;
+            return `${Ui.system} did not accept ${keys}. Pick other keys.`;
         case "none":
             if (!shortcut.key)
                 return users ? `Vstack has no shortcut. ${keys} is used for ${users}.` : "Vstack has no shortcut. Pick one with “Change”.";

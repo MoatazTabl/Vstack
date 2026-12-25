@@ -98,7 +98,7 @@ Sheet {
                 label: "More actions"
             }
             Hint {
-                keyName: "Ctrl+P"
+                keyName: `${Ui.control}+P`
                 label: "Pin, so it always stays"
             }
             Hint {

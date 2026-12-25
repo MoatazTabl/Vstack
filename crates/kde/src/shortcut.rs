@@ -3,17 +3,14 @@
 use std::thread;
 
 use futures_util::StreamExt;
-use serde::Serialize;
 use zbus::{Connection, proxy};
 
-use crate::bus::{News, notify};
-use crate::{Mailbox, state};
+use vstack_app::shortcut::{Answer, META, MODIFIERS, SHIFT, Shortcut, User, is_common};
+use vstack_app::{Mailbox, News};
 
-const SHIFT: i32 = 0x0200_0000;
-const CTRL: i32 = 0x0400_0000;
-const ALT: i32 = 0x0800_0000;
-const META: i32 = 0x1000_0000;
-const MODIFIERS: i32 = SHIFT | CTRL | ALT | META;
+use crate::bus::notify;
+use crate::state;
+
 /// Meta+V, the way Qt writes it.
 const DEFAULT: i32 = META | 'V' as i32;
 /// What the first versions used: Meta+Shift+V, and the same keys in Arabic.
@@ -71,42 +68,6 @@ trait Shortcuts {
 trait Component {
     #[zbus(signal, name = "globalShortcutPressed")]
     fn pressed(&self, component: &str, action: &str, time: i64) -> zbus::Result<()>;
-}
-
-/// For the interface.
-#[derive(Debug, Serialize)]
-pub struct Shortcut {
-    /// The keys that open Vstack, the way Qt writes them, or 0 if there are none.
-    key: i32,
-    /// The keys that the answer is about.
-    asked: i32,
-    answer: Answer,
-    /// What they do already.
-    users: Vec<User>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Answer {
-    /// Nothing was asked.
-    None,
-    Changed,
-    /// They do something else. The user can still decide to have them.
-    Taken,
-    /// Apps use them for something of their own, which would stop working.
-    Common,
-    /// Vstack needs them to paste.
-    Needed,
-    /// They are typed in texts.
-    Typed,
-    /// KDE said no.
-    Failed,
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-struct User {
-    app: String,
-    action: String,
 }
 
 /// Tells about every press, and about the shortcut itself once it is known.
@@ -264,20 +225,10 @@ fn users(known: &[Known]) -> Vec<User> {
     users.collect()
 }
 
-/// Keys that would break something can't be used at all.
+/// The key may be one of any layout that we know.
 fn refusal(key: i32) -> Option<Answer> {
-    let (modifiers, plain) = (key & MODIFIERS, key & !MODIFIERS);
-    let letter = twins(plain).first().and_then(|&twin| u8::try_from(twin).ok()).unwrap_or_default();
-    if modifiers & !SHIFT == CTRL && matches!(letter, b'V' | b'C' | b'X') {
-        return Some(Answer::Needed);
-    }
-    // Qt's numbers for keys without a character are above this.
-    (modifiers & !SHIFT == 0 && plain < 0x0100_0030).then_some(Answer::Typed)
-}
-
-/// Ctrl with one more key is what apps use themselves.
-fn is_common(key: i32) -> bool {
-    key & MODIFIERS & !SHIFT == CTRL && key & !MODIFIERS < 0x0100_0000
+    let letter = twins(key & !MODIFIERS).first().and_then(|&twin| u8::try_from(twin).ok());
+    vstack_app::shortcut::refusal(key, letter.unwrap_or_default())
 }
 
 /// What the same keys give in every layout we know, the US one first. Nothing if we don't know them.
@@ -316,6 +267,8 @@ fn used(keys: &Keys) -> Vec<i32> {
 
 #[cfg(test)]
 mod tests {
+    use vstack_app::shortcut::{ALT, CTRL};
+
     use super::*;
 
     #[test]

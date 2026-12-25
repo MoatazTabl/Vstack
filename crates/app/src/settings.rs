@@ -1,19 +1,17 @@
 //! What the user picked in the settings window, except for the limits: those are the daemon's.
 
-use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{self, App};
-use crate::state;
+use crate::{App, state};
 
 /// The colours of all windows.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
-    /// Light or dark, whichever KDE has.
+    /// Light or dark, whichever the system has.
     #[default]
     System,
     Light,
@@ -37,16 +35,12 @@ impl Default for Settings {
     }
 }
 
-pub fn file() -> Option<PathBuf> {
-    Some(state::config()?.join("vstack/settings.json"))
-}
-
 impl Settings {
     /// The usual ones if there is no file, or if it can't be read.
     pub fn read(file: Option<&Path>) -> Self {
         let Some(Ok(text)) = file.map(fs::read_to_string) else { return Self::default() };
         serde_json::from_str(&text).unwrap_or_else(|error| {
-            eprintln!("vstack-kde: the settings can't be read: {error}");
+            eprintln!("vstack: the settings can't be read: {error}");
             Self::default()
         })
     }
@@ -60,9 +54,8 @@ impl Settings {
         }
     }
 
-    /// What the windows of the excluded apps say that they belong to.
-    pub fn excluded_ids(&self) -> HashSet<String> {
-        self.excluded.iter().flat_map(|app| apps::window_ids(&app.id)).collect()
+    pub fn excluded_ids(&self) -> Vec<String> {
+        self.excluded.iter().map(|app| app.id.clone()).collect()
     }
 
     pub fn write(&self, file: Option<&Path>) -> std::io::Result<()> {
@@ -87,7 +80,7 @@ mod tests {
         changed.exclude(app("no.such.A", "A"), true);
         changed.exclude(app("no.such.B", "b"), true);
         assert_eq!(changed.excluded, [app("no.such.A", "A"), app("no.such.B", "b")]);
-        assert_eq!(changed.excluded_ids(), ["no.such.a", "no.such.b"].map(String::from).into());
+        assert_eq!(changed.excluded_ids(), ["no.such.A", "no.such.B"]);
         changed.write(file).unwrap();
         assert_eq!(Settings::read(file), changed);
         fs::write(file.unwrap(), r#"{"animations": false, "later": 1}"#).unwrap();
