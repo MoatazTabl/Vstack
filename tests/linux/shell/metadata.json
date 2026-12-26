@@ -1,0 +1,1 @@
+{"uuid": "vstack-test@local", "name": "Vstack test", "description": "Moves the mouse and presses keys in a headless shell", "shell-version": ["50", "51"]}

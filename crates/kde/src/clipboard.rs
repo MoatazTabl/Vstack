@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use smithay_client_toolkit::reexports::client::backend::ObjectData;
@@ -23,14 +22,11 @@ use smithay_client_toolkit::reexports::protocols::ext::data_control::v1::client:
 use vstack_ipc::Item;
 
 use crate::desktop::{Desktop, Quiet};
-use vstack_app::copy::{self, Contents, Copied, HINT, MARKER, Origin, contents, read, start_of};
-use vstack_app::large::{self, Files};
+use vstack_app::copy::{self, Contents, Copied, HINT, MARKER, Origin};
+use vstack_app::large::Files;
 use vstack_app::{Mailbox, News, lock};
+use vstack_linux::offer::{Patient, REST, TOO_FAST, capture, formats};
 
-/// Chromium tells which page or extension a copy comes from.
-const PAGE: &str = "chromium/x-source-url";
-const EXTENSION: &str = "chrome-extension://";
-const EXTENSION_ID: usize = 32;
 /// KDE's own clipboard puts its latest copy back when the app that offered it closes. Saving that
 /// would bring back copies that were removed here.
 const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
@@ -39,13 +35,6 @@ const PUT_BACK: &str = "application/x-kde-onlyReplaceEmpty";
 /// the marker.
 const LOGIN: Duration = Duration::from_secs(15);
 const LOGIN_REST: Duration = Duration::from_secs(1);
-/// An app that hands over nothing for this long has stopped answering. A large copy may take much longer,
-/// as long as some of it keeps coming.
-const PATIENCE: Duration = Duration::from_secs(10);
-/// Programs that watch the clipboard read a new copy at once. Nobody pastes this fast.
-const TOO_FAST: Duration = Duration::from_millis(100);
-/// Some apps read a copy more than once to paste it.
-const REST: Duration = Duration::from_millis(150);
 pub struct Clipboard {
     manager: ExtDataControlManagerV1,
     device: Option<ExtDataControlDeviceV1>,
@@ -101,22 +90,7 @@ impl Clipboard {
         qh: &QueueHandle<Desktop>,
     ) {
         let Some(device) = &self.device else { return };
-        let detached = files.iter().map(|(mime, file)| {
-            let copy = large::detach(file).map_or_else(
-                |error| {
-                    eprintln!("vstack-kde: a large copy only lasts until it is deleted: {error}");
-                    file.clone()
-                },
-                Arc::new,
-            );
-            (mime.clone(), copy)
-        });
-        let mut formats = contents(item, &detached.collect(), plain);
-        formats.push((MARKER.into(), Contents::Bytes(Arc::default())));
-        if secret {
-            // KDE's own clipboard doesn't read these.
-            formats.push((HINT.into(), Contents::Bytes(b"secret".as_slice().into())));
-        }
+        let formats = formats(item, files, plain, secret);
         let mimes: Vec<String> = formats.iter().map(|(mime, _)| mime.clone()).collect();
         let source = self.manager.create_data_source(qh, Source { formats, watch });
         mimes.into_iter().for_each(|mime| source.offer(mime));
@@ -142,16 +116,11 @@ impl Clipboard {
         // A thread, because the other app decides how long this takes. It goes on after something else was
         // copied. What is only asked for then comes back empty.
         thread::spawn(move || {
-            // Before anything else, while there is an answer.
-            let extension = extension(&offer, &conn);
-            match extension.and_then(|extension| Ok((extension, read(&Asked(&offer, &conn))?))) {
-                Ok((extension, Some((item, files)))) => {
-                    if let Some(extension) = extension {
-                        app.id = format!("{} {extension}", app.id);
-                    }
+            match capture(&Asked(&offer, &conn), &mut app) {
+                Ok(Some((item, files))) => {
                     let _ = copies.send(Copied { number, item, files, app });
                 }
-                Ok((_, None)) => {}
+                Ok(None) => {}
                 Err(error) => eprintln!("vstack-kde: could not read a copy: {error}"),
             }
             offer.destroy();
@@ -160,41 +129,11 @@ impl Clipboard {
     }
 }
 
-/// The browser extension that this was copied from. Not the page: that is nobody's business. It may be a
-/// password manager, so without an answer this fails, and nothing is saved.
-fn extension(offer: &ExtDataControlOfferV1, conn: &Connection) -> io::Result<Option<String>> {
-    if !mimes(offer).iter().any(|mime| mime == PAGE) {
-        return Ok(None);
-    }
-    let address = start_of(&Asked(offer, conn), PAGE, (EXTENSION.len() + EXTENSION_ID) as u64)?;
-    if address.is_empty() {
-        return Err(io::Error::other("the browser didn't tell where it comes from"));
-    }
-    Ok(String::from_utf8(address).ok().filter(|address| address.starts_with(EXTENSION)))
-}
-
 fn open(offer: &ExtDataControlOfferV1, mime: &str, conn: &Connection) -> io::Result<Patient> {
     let (pipe, writer) = io::pipe()?;
     offer.receive(mime.to_string(), writer.as_fd());
     conn.flush().map_err(io::Error::other)?;
-    Ok(Patient { pipe, patience: PATIENCE })
-}
-
-/// Reads what another app writes, for as long as something keeps coming.
-struct Patient {
-    pipe: io::PipeReader,
-    patience: Duration,
-}
-
-impl Read for Patient {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let patience = Timespec::try_from(self.patience).map_err(io::Error::other)?;
-        // A signal may interrupt this. Whoever reads tries again then.
-        if poll(&mut [PollFd::new(&self.pipe, PollFlags::IN)], Some(&patience))? == 0 {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the app stopped answering"));
-        }
-        self.pipe.read(bytes)
-    }
+    Ok(Patient::new(pipe))
 }
 
 /// An offer, and the connection to ask for what is in it.
@@ -312,35 +251,5 @@ impl Dispatch2<ExtDataControlSourceV1, Desktop> for Source {
             }
             _ => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::Write;
-
-    use super::*;
-
-    /// Reads from an app that writes this many parts, this far apart, and then waits before it is done.
-    fn read_from(parts: usize, pause: u64, rest: u64) -> io::Result<usize> {
-        let (pipe, mut writer) = io::pipe().unwrap();
-        let app = thread::spawn(move || {
-            for _ in 0..parts {
-                thread::sleep(Duration::from_millis(pause));
-                let _ = writer.write_all(b"part");
-            }
-            thread::sleep(Duration::from_millis(rest));
-        });
-        let read = Patient { pipe, patience: Duration::from_millis(250) }.read_to_end(&mut Vec::new());
-        app.join().unwrap();
-        read
-    }
-
-    #[test]
-    fn a_slow_app_has_time_as_long_as_it_goes_on() {
-        assert_eq!(read_from(12, 50, 0).unwrap(), 48, "much longer than it may be silent");
-        assert_eq!(read_from(1, 0, 600).unwrap_err().kind(), io::ErrorKind::TimedOut);
-        assert_eq!(read_from(0, 0, 600).unwrap_err().kind(), io::ErrorKind::TimedOut);
-        assert_eq!(read_from(0, 0, 0).unwrap(), 0);
     }
 }

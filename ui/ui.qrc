@@ -39,8 +39,8 @@
     <file>Pill.qml</file>
     <file>QrCode.qml</file>
     <file>honey.mjs</file>
-    <file alias="packs.mjs">../extension/packs.js</file>
-    <file alias="position.mjs">../extension/position.js</file>
+    <file alias="packs.mjs">packs.mjs</file>
+    <file alias="position.mjs">position.mjs</file>
     <file>fonts/InterVariable.ttf</file>
     <file>fonts/JetBrainsMono-Medium.ttf</file>
     <file>fonts/NotoSansArabic-Regular.ttf</file>

@@ -19,6 +19,10 @@ const char *modifierName(Qt::KeyboardModifier modifier);
 int keyPlace(const QKeyEvent &event);
 /// Where the mouse is on the whole desktop, if the system tells. Wayland doesn't.
 std::optional<QPoint> mousePlace();
+/// Whether windows can be put above everything else now. On GNOME only with the help of our extension.
+bool canCover();
+/// Whether the popup has to cover the other screens itself, to hear of clicks there.
+extern const bool coversOthers;
 /// Make a window cover a whole screen, above everything else. Only one of them gets the keys.
 void coverScreen(QWindow *window, bool keys);
 /// The next time it is shown.

@@ -3,8 +3,11 @@
 
 pub mod apps;
 pub mod folders;
+pub mod history;
+pub mod offer;
 pub mod session;
 pub mod speed;
+pub mod stop;
 pub mod traffic;
 
 /// The app that a program belongs to, for the system page. The same as on the network page.

@@ -8,9 +8,9 @@ use zbus::{Connection, proxy};
 use vstack_app::shortcut::{Answer, META, MODIFIERS, SHIFT, Shortcut, User, is_common};
 use vstack_app::{Mailbox, News};
 use vstack_linux::session::notify;
+use vstack_linux::stop::Stop;
 
 use crate::state;
-use crate::stop::Stop;
 
 /// Meta+V, the way Qt writes it.
 const DEFAULT: i32 = META | 'V' as i32;
