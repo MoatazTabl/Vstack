@@ -220,7 +220,7 @@ fn table<T: Copy>(family: u32) -> Vec<T> {
     unsafe { std::slice::from_raw_parts(buffer.as_ptr().add(1).cast::<T>(), count) }.to_vec()
 }
 
-fn program_of(process: u32) -> Option<String> {
+pub(crate) fn program_of(process: u32) -> Option<String> {
     if process == 4 {
         return Some("System".into()); // Windows itself, such as shared folders. It has no file.
     }

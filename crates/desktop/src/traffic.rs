@@ -19,7 +19,7 @@ impl Traffic {
         qt::start_traffic();
         Self {
             #[cfg(windows)]
-            apps: apps::Apps::default(),
+            apps: apps::Apps::start_saved(),
         }
     }
 }
@@ -70,15 +70,19 @@ mod apps {
     use vstack_app::traffic::Used;
     use vstack_traffic::{Helper, name_of};
 
-    #[derive(Default)]
     pub struct Apps {
-        /// Once the user allowed it. It ends with Vstack, or when the module is turned off.
+        /// Once the user allowed it, which is remembered. It ends with Vstack, or when the module is turned off.
         helper: Option<Helper>,
         /// Reading them takes a moment.
         names: HashMap<String, String>,
     }
 
     impl Apps {
+        /// Without a question, so only if the user allowed it before.
+        pub fn start_saved() -> Self {
+            Self { helper: Helper::start_saved().ok(), names: HashMap::new() }
+        }
+
         pub fn start(&mut self) {
             if self.helper.is_some() {
                 return;

@@ -177,7 +177,7 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
   - `vstack-net` runs only while you test the speed. It sends zeros to Cloudflare and loads zeros from there, up to about 1 GB on a fast network. Cloudflare sees your IP address.
   - `vstack-update`, only on Windows and macOS, gets new versions from GitHub. GitHub sees your IP address then. You can turn it off in the settings.
 - **Network use:** while that module is on, Vstack saves how many bytes each app used on each day, for 3 months, in a file that only you can read. Never where to, or what. The page has a button to delete it.
-- **On Windows** the names of the apps need an administrator. "Show apps" asks for that, and starts the helper `vstack-traffic`, which only counts, and ends with Vstack.
+- **On Windows** the names of the apps need an administrator. "Show apps" asks for that once, and starts the helper `vstack-traffic`, which only counts, and ends with Vstack. To start it later without a question, a copy is put into `C:\Program Files\Vstack helper`, and a task called "Vstack network use" into Windows' Task Scheduler. Other programs of yours could start it too, but only learn how much each app used. Delete the task and the folder to take the permission back. Without administrator rights of your own, Windows asks after each start.
 - Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
 
 ## Known limits

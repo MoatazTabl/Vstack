@@ -129,7 +129,7 @@ The smallest new module, so it also proves that the three states work.
 - What a connection carried between the last look and its end counts for no app, only for "Other". That is at most 3 seconds.
 - If the kernel was updated and the computer wasn't restarted, the kernel can't load the part that tells. The page says that, and shows the total.
 - macOS: each app. The saved use and the speed test were not tried there yet.
-- Windows: each app over TCP, once the user allowed the helper `vstack-traffic` to run as an administrator. It ends with Vstack, so Windows asks again after each start. Only compiled so far, never run: try it on a real computer.
+- Windows: each app over TCP, once the user allowed the helper `vstack-traffic` to run as an administrator. It ends with Vstack. The permission is remembered with a task in Windows' Task Scheduler. Only compiled so far, never run: try it on a real computer.
 
 **Done when** a download over TCP in Firefox, Chromium and Steam is shown with the right speed, within 10%, and it needs less than 0.1% of one core while it is hidden.
 

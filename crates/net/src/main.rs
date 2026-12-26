@@ -23,8 +23,9 @@ const TOO_OFTEN: &str = "too many tests in a short time, try again later";
 const PINGS: usize = 10;
 /// One connection doesn't fill a fast network.
 const DOWNLOADS: usize = 4;
-/// The most that the server gives at once, about.
+/// The most that the server gives at once, about. It counts what is asked for, also what isn't loaded then.
 const PART: u64 = 50_000_000;
+const FIRST_PART: u64 = 1_000_000;
 /// A whole test never loads more than this.
 const MOST: u64 = 1_000_000_000;
 /// Each connection starts slowly, so the beginning doesn't count.
@@ -116,13 +117,21 @@ fn ping() -> Result<(f64, f64), String> {
     Err(trouble)
 }
 
+/// Enough for the time that is left, and a bit more, because a connection gets faster at first.
+fn next_part(part: u64, took: Duration, left: Duration) -> u64 {
+    let speed = part as f64 / took.as_secs_f64().max(0.001);
+    ((speed * left.as_secs_f64() * 1.5) as u64).clamp(FIRST_PART, PART)
+}
+
 fn download(tell: impl Fn(Step)) -> Result<(), String> {
     let (loaded, is_over) = (AtomicU64::new(0), AtomicBool::new(false));
     let load = || {
+        let (start, mut part) = (Instant::now(), FIRST_PART);
         while !is_over.load(Ordering::Relaxed) && loaded.load(Ordering::Relaxed) < MOST {
+            let began = Instant::now();
             let mut curl = curl(DOWNLOAD.as_secs() as u32 + 4);
             let mut child = curl
-                .arg(format!("https://{HOST}/__down?bytes={PART}"))
+                .arg(format!("https://{HOST}/__down?bytes={part}"))
                 .spawn()
                 .map_err(|error| error.to_string())?;
             let mut output = child.stdout.take().ok_or("there is no output")?;
@@ -136,6 +145,7 @@ fn download(tell: impl Fn(Step)) -> Result<(), String> {
                 }
             }
             finish(child)?;
+            part = next_part(part, began.elapsed(), DOWNLOAD.saturating_sub(start.elapsed()));
         }
         Ok(())
     };
@@ -156,7 +166,9 @@ fn download(tell: impl Fn(Step)) -> Result<(), String> {
         let results: Vec<Result<(), String>> =
             threads.into_iter().map(|thread| thread.join().unwrap_or(Err("it crashed".into()))).collect();
         match results.into_iter().find_map(Result::err) {
-            // One of them may be refused if the others were enough.
+            // The others alone would only show a part of the speed.
+            Some(reason) if reason == TOO_OFTEN => Err(reason),
+            // One of them may break if the others were enough.
             Some(reason) if loaded.load(Ordering::Relaxed) < 1_000_000 => Err(reason),
             _ => Ok(()),
         }
@@ -250,6 +262,14 @@ mod tests {
         assert_eq!(latency(&[5.0]), Some((5.0, 0.0)));
         assert_eq!(latency(&[]), None);
         assert_eq!(numbers("0.001 0.045\n"), [0.001, 0.045]);
+    }
+
+    #[test]
+    fn no_more_is_asked_for_than_fits() {
+        let second = Duration::from_secs(1);
+        assert_eq!(next_part(1_000_000, second, 6 * second), 9_000_000);
+        assert_eq!(next_part(1_000_000, second, Duration::ZERO), FIRST_PART);
+        assert_eq!(next_part(1_000_000, second / 100, 6 * second), PART);
     }
 
     #[test]

@@ -26,15 +26,20 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_HIDE};
 
-use crate::{Used, pipe};
+use crate::counter::program_of;
+use crate::{Used, pipe, saved};
 
 /// It only takes some milliseconds, so then something is wrong.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// Until the saved one has started.
+const START: Duration = Duration::from_secs(20);
 
 /// Ends when this is dropped, because its pipe does.
 pub struct Helper {
     pipe: OwnedHandle,
-    process: OwnedHandle,
+    /// Unknown for the saved one, because the Task Scheduler starts it.
+    process: Option<OwnedHandle>,
+    began: Instant,
     is_connected: bool,
 }
 
@@ -45,21 +50,18 @@ pub(crate) fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
 impl Helper {
     /// Asks the user, and waits for the answer.
     pub fn start(program: &Path) -> io::Result<Self> {
-        // Nobody can guess it, and nobody else can have made a pipe with this name before.
+        // Nobody can guess it.
         let number = RandomState::new().hash_one(Instant::now()).to_string();
-        let name = wide(pipe(&number).ok_or(io::ErrorKind::InvalidInput)?);
-        let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS;
-        // SAFETY: the name ends with 0, and there are no other pointers.
-        let pipe = unsafe {
-            let access = PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;
-            let pipe = CreateNamedPipeW(name.as_ptr(), access, mode, 1, 1 << 16, 1 << 16, 0, ptr::null());
-            if pipe == INVALID_HANDLE_VALUE {
-                return Err(io::Error::last_os_error());
-            }
-            OwnedHandle::from_raw_handle(pipe)
-        };
+        let pipe = open(&pipe(&number).ok_or(io::ErrorKind::InvalidInput)?)?;
         let process = start_as_administrator(program, &number)?;
-        Ok(Self { pipe, process, is_connected: false })
+        Ok(Self { pipe, process: Some(process), began: Instant::now(), is_connected: false })
+    }
+
+    /// Doesn't ask. Only works if the user allowed it before.
+    pub fn start_saved() -> io::Result<Self> {
+        let pipe = open(&saved::saved_pipe()?)?;
+        saved::start()?;
+        Ok(Self { pipe, process: None, began: Instant::now(), is_connected: false })
     }
 
     /// Nothing while it still starts. After an error it is of no use any more.
@@ -114,23 +116,47 @@ impl Helper {
             Some(ERROR_PIPE_CONNECTED) => {}
             Some(ERROR_PIPE_LISTENING) => {
                 // SAFETY: the handle is open.
-                let has_ended =
-                    unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } == WAIT_OBJECT_0;
-                return if has_ended { Err(io::Error::other("it ended at once")) } else { Ok(false) };
+                let has_ended = match &self.process {
+                    Some(process) => {
+                        WAIT_OBJECT_0 == unsafe { WaitForSingleObject(process.as_raw_handle(), 0) }
+                    }
+                    None => self.began.elapsed() > START,
+                };
+                return if has_ended { Err(io::Error::other("it didn't start")) } else { Ok(false) };
             }
             _ => return Err(error),
         }
         let mut client = 0;
-        // SAFETY: both handles are open.
-        let is_ours = unsafe {
-            GetNamedPipeClientProcessId(self.pipe.as_raw_handle(), &mut client) != 0
-                && client == GetProcessId(self.process.as_raw_handle())
+        // SAFETY: the handle is open.
+        let is_known = unsafe { GetNamedPipeClientProcessId(self.pipe.as_raw_handle(), &mut client) } != 0;
+        let is_ours = match &self.process {
+            // SAFETY: the handle is open.
+            Some(process) => client == unsafe { GetProcessId(process.as_raw_handle()) },
+            None => {
+                let saved = saved::program()?;
+                program_of(client).is_some_and(|program| saved.as_os_str().eq_ignore_ascii_case(&program))
+            }
         };
-        if !is_ours {
+        if !(is_known && is_ours) {
             return Err(io::Error::other("another program connected"));
         }
         self.is_connected = true;
         Ok(true)
+    }
+}
+
+/// Nobody else can have made a pipe with this name before.
+fn open(name: &str) -> io::Result<OwnedHandle> {
+    let name = wide(name);
+    let access = PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;
+    let mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS;
+    // SAFETY: the name ends with 0, and there are no other pointers.
+    unsafe {
+        let pipe = CreateNamedPipeW(name.as_ptr(), access, mode, 1, 1 << 16, 1 << 16, 0, ptr::null());
+        if pipe == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnedHandle::from_raw_handle(pipe))
     }
 }
 
