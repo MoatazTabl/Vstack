@@ -281,6 +281,9 @@ class Ui : public QObject {
     /// What was used in some days, and the last speed test. See usage.rs and speed.rs.
     Q_PROPERTY(QVariantMap usage MEMBER m_usage NOTIFY usageChanged)
     Q_PROPERTY(QVariantMap speedTest MEMBER m_speedTest NOTIFY speedTestChanged)
+    /// What the system module saw last, and why something could not be done to a program. See view.rs and act.rs.
+    Q_PROPERTY(QVariantMap monitor MEMBER m_monitor NOTIFY monitorChanged)
+    Q_PROPERTY(QString trouble MEMBER m_trouble NOTIFY troubleChanged)
     /// In seconds, 0 if it lasts until the user resumes, below 0 if copies are saved.
     Q_PROPERTY(int paused MEMBER m_paused NOTIFY pausedChanged)
     /// The apps that can be excluded.
@@ -595,6 +598,8 @@ signals:
     void trafficChanged();
     void usageChanged();
     void speedTestChanged();
+    void monitorChanged();
+    void troubleChanged();
     void pausedChanged();
     void recordingChanged();
     void recorded(int key);
@@ -664,7 +669,8 @@ private:
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
     QPointer<QQuickView> m_settings, m_welcome, m_home;
     QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
-    QVariantMap m_traffic, m_usage, m_speedTest;
+    QVariantMap m_traffic, m_usage, m_speedTest, m_monitor;
+    QString m_trouble;
     int m_paused = -1;
     QVariantList m_apps;
     Rows m_rows;

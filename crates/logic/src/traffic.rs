@@ -26,6 +26,8 @@ pub struct Reading {
     /// Of the whole computer.
     pub down: u64,
     pub up: u64,
+    /// Each network device, also those that aren't real ones, such as a VPN: its name, and bytes down and up.
+    pub networks: Vec<(String, u64, u64)>,
     /// Nothing if the system doesn't tell. The same app may be there several times.
     pub apps: Option<Vec<Used>>,
 }
@@ -36,6 +38,8 @@ pub struct Speeds {
     last: Option<Reading>,
     /// What each app used while it was looked at.
     sums: HashMap<String, u64>,
+    /// And what no app is known for.
+    other: u64,
 }
 
 struct Row {
@@ -45,7 +49,7 @@ struct Row {
     sum: u64,
 }
 
-fn speed(bytes: f64) -> String {
+pub fn speed(bytes: f64) -> String {
     match bytes {
         ..1000.0 => format!("{bytes:.0} B/s"),
         ..1e6 => format!("{:.0} KB/s", bytes / 1e3),
@@ -72,7 +76,11 @@ impl Speeds {
     /// What to show after this reading. Nothing after the first one: a speed needs two.
     pub fn add(&mut self, reading: Reading) -> Option<Value> {
         let apps = reading.apps.map(merge);
-        let kept = Reading { apps: apps.clone().map(|apps| apps.into_values().collect()), ..reading };
+        let kept = Reading {
+            apps: apps.clone().map(|apps| apps.into_values().collect()),
+            networks: reading.networks.clone(),
+            ..reading
+        };
         let last = self.last.replace(kept)?;
         let seconds = (reading.at - last.at).as_secs_f64();
         if seconds <= 0.0 {
@@ -81,6 +89,14 @@ impl Speeds {
         // A counter starts again when a network or an app does.
         let since = |now: u64, before: u64| now.saturating_sub(before);
         let (down, up) = (since(reading.down, last.down), since(reading.up, last.up));
+        let networks = reading.networks.iter().filter_map(|(name, down, up)| {
+            let (_, old_down, old_up) = last.networks.iter().find(|(other, ..)| other == name)?;
+            let (down, up) = (since(*down, *old_down) as f64 / seconds, since(*up, *old_up) as f64 / seconds);
+            Some(
+                json!({"name": name, "down": speed(down), "up": speed(up), "downBytes": down, "upBytes": up}),
+            )
+        });
+        let networks: Vec<Value> = networks.collect();
         let before: HashMap<String, (u64, u64)> =
             last.apps.into_iter().flatten().map(|app| (app.id, (app.down, app.up))).collect();
         let (mut known_down, mut known_up) = (0, 0);
@@ -105,6 +121,7 @@ impl Speeds {
             let rows = rows.into_iter().map(|Row { app, down, up, sum }| {
                 json!({
                     "name": app.name, "icon": app.icon, "down": speed(down), "up": speed(up), "used": size(sum),
+                    "bytes": [down, up, sum],
                     "active": down + up > 0.0,
                 })
             });
@@ -112,12 +129,14 @@ impl Speeds {
         });
         let other = rows.is_some().then(|| {
             // Never guessed: only what is left.
-            let left = |all: u64, known: u64| speed(since(all, known) as f64 / seconds);
-            json!({"down": left(down, known_down), "up": left(up, known_up)})
+            let (down, up) = (since(down, known_down), since(up, known_up));
+            self.other += down + up;
+            let speed = |bytes: u64| speed(bytes as f64 / seconds);
+            json!({"down": speed(down), "up": speed(up), "used": size(self.other)})
         });
         let (down, up) = (down as f64 / seconds, up as f64 / seconds);
         Some(json!({
-            "down": speed(down), "up": speed(up), "downBytes": down, "upBytes": up, "apps": rows, "other": other,
+            "down": speed(down), "up": speed(up), "downBytes": down, "upBytes": up, "apps": rows, "other": other, "networks": networks,
         }))
     }
 }
@@ -137,7 +156,8 @@ mod tests {
         let start = Instant::now();
         let mut speeds = Speeds::default();
         let mut read = |seconds, down, up, apps| {
-            speeds.add(Reading { at: start + Duration::from_secs(seconds), down, up, apps })
+            let networks = vec![("wlan0".to_string(), down, up)];
+            speeds.add(Reading { at: start + Duration::from_secs(seconds), down, up, networks, apps })
         };
         assert_eq!(read(0, 5000, 100, Some(vec![used("a", 1000, 0), used("idle", 7, 7)])), None);
         // Two processes of b, which is new. What it had counts, and nothing of a from before.
@@ -150,8 +170,13 @@ mod tests {
         };
         assert_eq!(names(&shown), ["b", "a"], "the fastest first, without those that did nothing");
         assert_eq!(shown["apps"][0]["down"], "3 KB/s");
+        assert_eq!(shown["apps"][0]["bytes"], json!([3000.0, 100.0, 7000 - 800]));
+        assert_eq!(
+            (&shown["networks"][0]["name"], &shown["networks"][0]["down"]),
+            (&json!("wlan0"), &json!("5 KB/s"))
+        );
         assert_eq!(shown["apps"][0]["used"], "7 KB");
-        assert_eq!(shown["other"], json!({"down": "1 KB/s", "up": "100 B/s"}));
+        assert_eq!(shown["other"], json!({"down": "1 KB/s", "up": "100 B/s", "used": "3 KB"}));
         // Everything starts again. That is no speed, and a sum stays.
         let shown = read(3, 10, 10, Some(vec![used("a", 0, 0)])).unwrap();
         assert_eq!((&shown["down"], &shown["apps"][0]["used"]), (&json!("0 B/s"), &json!("2 KB")));

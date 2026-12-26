@@ -12,6 +12,10 @@ pub enum Step {
     /// In bytes per second. Comes again while it is measured.
     Down(f64),
     Up(f64),
+    /// How long an answer takes while the network is busy, in milliseconds.
+    Loaded(f64),
+    /// For how many seconds nothing came. That isn't in the speed.
+    Stalled(f64),
     Done,
     Failed(String),
 }
@@ -22,6 +26,8 @@ pub struct Test {
     latency: Option<(f64, f64)>,
     down: Option<f64>,
     up: Option<f64>,
+    loaded: Option<f64>,
+    stalled: Option<f64>,
     /// When it ended, in seconds since 1970.
     at: Option<u64>,
     #[serde(skip)]
@@ -51,6 +57,8 @@ impl Test {
             Step::Latency(time, jitter) => self.latency = Some((time, jitter)),
             Step::Down(speed) => self.down = Some(speed),
             Step::Up(speed) => self.up = Some(speed),
+            Step::Loaded(time) => self.loaded = Some(self.loaded.unwrap_or_default().max(time)),
+            Step::Stalled(seconds) => self.stalled = Some(seconds),
             Step::Done => {
                 self.is_running = false;
                 self.at = Some(now);
@@ -72,6 +80,8 @@ impl Test {
             "jitter": self.latency.map(|(_, jitter)| milliseconds(jitter)),
             "down": self.down.map(megabits),
             "up": self.up.map(megabits),
+            "loaded": self.loaded.map(milliseconds),
+            "stalled": self.stalled.map(|seconds| format!("{seconds:.0} s")),
             "at": self.at,
             "running": self.is_running,
             "trouble": self.trouble,

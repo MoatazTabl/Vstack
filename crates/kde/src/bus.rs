@@ -1,7 +1,6 @@
 //! The daemon with the full history, and other programs on the session bus. In threads of their own, so the
 //! popup never waits for them.
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::Receiver;
@@ -11,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use vstack_ipc::{APP_ID, BUILD, Item, Match, OBJECT_PATH};
-use zbus::{Connection, Variant, block_on, fdo, proxy};
-use zbus::{Fd, OwnedFd, OwnedObjectPath};
+use zbus::{Connection, block_on, fdo, proxy};
+use zbus::{Fd, OwnedFd};
 
 use vstack_app::history::{self, History, Result, Trouble};
 use vstack_app::kind::Tab;
@@ -20,6 +19,7 @@ use vstack_app::large::{self, Files};
 use vstack_app::list::{Origin, Secrets};
 use vstack_app::queue::{Change, Lasting, Queue};
 use vstack_app::{Hides, Limits, Mailbox, News, Request, lock};
+use vstack_linux::session::{SystemdProxy, notify};
 
 use crate::state;
 use crate::stop::Stop;
@@ -81,20 +81,6 @@ trait Daemon {
     fn damaged_file(&self) -> zbus::Result<String>;
 }
 
-/// Starts and stops the programs of the session.
-#[proxy(
-    interface = "org.freedesktop.systemd1.Manager",
-    default_service = "org.freedesktop.systemd1",
-    default_path = "/org/freedesktop/systemd1"
-)]
-pub trait Systemd {
-    /// Read the files of all units again. An update may have changed ours.
-    fn reload(&self) -> zbus::Result<()>;
-    fn start_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
-    fn restart_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
-    fn stop_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
-}
-
 /// Until nobody sends requests any more, and until `stop`. Begins once the thread from `before` has ended. Returns
 /// the one that ends last.
 pub fn start(
@@ -126,44 +112,6 @@ pub fn start(
             notify("The history can't be saved. Log out and back in to try again.");
         }
     })
-}
-
-/// Show a notification.
-pub fn notify(text: impl Into<String>) {
-    let text = text.into();
-    thread::spawn(move || {
-        let (actions, hints): (&[&str], HashMap<&str, Variant>) = (&[], HashMap::new());
-        let body =
-            ("Vstack", 0u32, "io.github.MoatazTabl.Vstack", "Vstack", text.as_str(), actions, hints, -1i32);
-        let sent = block_on(async {
-            let (name, path) = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications");
-            Connection::session().await?.call_method(Some(name), path, Some(name), "Notify", &body).await
-        });
-        if sent.is_err() {
-            eprintln!("vstack-kde: {text}");
-        }
-    });
-}
-
-/// Open a web page in the user's browser. The desktop starts it: what we start ourselves would have no
-/// network, like us.
-pub fn open_link(address: String, token: String) {
-    thread::spawn(move || {
-        let options = HashMap::from([("activation_token", Variant::from(token.as_str()))]);
-        let opened = block_on(async {
-            let (name, path) = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop");
-            let interface = "org.freedesktop.portal.OpenURI";
-            let body = ("", address.as_str(), options);
-            Connection::session()
-                .await?
-                .call_method(Some(name), path, Some(interface), "OpenURI", &body)
-                .await
-        });
-        if let Err(error) = opened {
-            eprintln!("vstack-kde: a link can't be opened: {error}");
-            notify("That link could not be opened.");
-        }
-    });
 }
 
 async fn watch_expired(news: Mailbox) -> zbus::Result<()> {

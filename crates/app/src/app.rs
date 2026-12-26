@@ -10,12 +10,14 @@ use serde_json::{Value, json};
 use vstack_logic::files;
 use vstack_logic::pause::Pause;
 use vstack_logic::state;
+use vstack_logic::usage::Limits as NetworkLimits;
 
 use crate::clipboard::{self, Clipboard};
 use crate::icons::Icons;
 use crate::modules::Module;
 use crate::network::Network;
-use crate::settings::{Settings, Theme};
+use crate::settings::{Settings, Theme, own_packs};
+use crate::system::{Act, System as Monitor, View};
 use crate::{Hides, Limits, Mailbox, News, Order, Picked, Request, Showing, Update, Wish, system};
 
 pub struct App {
@@ -37,6 +39,9 @@ pub struct App {
     /// Nothing while the module is off.
     clipboard: Option<Clipboard>,
     network: Option<Network>,
+    system: Option<Monitor>,
+    /// Whether the page of the network can be seen. It also measures for that of the system.
+    shows_network: bool,
 }
 
 /// What the interface asks for, apart from what `clipboard::Call` has.
@@ -90,10 +95,36 @@ enum Call {
     Network {
         visible: bool,
     },
-    /// Tell how much of it was used in so many days.
+    /// Tell how much of it was used in so many days, or on one of them, with the graph of all or of an app.
     Usage {
         days: i64,
+        day: Option<i64>,
+        app: Option<String>,
     },
+    /// When to warn about that.
+    Warn {
+        limits: NetworkLimits,
+    },
+    /// Save it as a table.
+    Table,
+    /// Whether the page of the system module can be seen.
+    System {
+        visible: bool,
+    },
+    /// What to show there, and how often to look, in milliseconds.
+    View {
+        #[serde(flatten)]
+        view: View,
+        paused: bool,
+        every: u64,
+    },
+    /// Do something to programs, which are given by number and start.
+    Act {
+        what: Act,
+        programs: Vec<(u32, u64)>,
+    },
+    /// The last window was closed.
+    Closed,
     /// Delete all of that.
     Forget,
     /// Ask for the permission to see which apps use it, on Windows.
@@ -137,14 +168,17 @@ impl App {
             messages: Vec::new(),
             clipboard: None,
             network: None,
+            system: None,
+            shows_network: false,
         };
-        app.messages.push(json!({"light": app.is_light()}));
-        if app.settings.modules.clipboard {
+        app.messages.push(app.colors());
+        if app.settings.modules.clipboard && system().has_clipboard() {
             app.clipboard = Some(app.new_clipboard());
         }
         if app.settings.modules.network {
-            app.network = Some(Network::new(app.mailbox.clone()));
+            app.network = Some(Network::new(app.mailbox.clone(), app.settings.limits));
         }
+        app.system = app.settings.modules.system.then(Monitor::default);
         app
     }
 
@@ -190,9 +224,18 @@ impl App {
             News::Tray(Picked::Update, _) => self.update(),
             News::Traffic(number, speeds) => {
                 if self.network.as_ref().is_some_and(|network| network.is_current(number)) {
+                    if let Some(monitor) = &self.system {
+                        monitor.hear(Some(&speeds));
+                    }
                     self.messages.push(json!({"traffic": speeds}));
                 }
             }
+            News::Monitor(number, shown) => {
+                if self.system.as_ref().is_some_and(|monitor| monitor.is_current(number)) {
+                    self.messages.push(json!({"monitor": shown}));
+                }
+            }
+            News::Acted(trouble) => self.messages.push(json!({"acted": trouble})),
             News::Usage(usage) => self.messages.push(json!({"usage": usage})),
             News::SpeedTest(test, step) => {
                 if let Some(network) = &mut self.network {
@@ -248,10 +291,14 @@ impl App {
                 self.settings = Settings {
                     excluded: std::mem::take(&mut self.settings.excluded),
                     modules: self.settings.modules,
+                    limits: self.settings.limits,
                     ..settings
                 };
                 self.save_settings();
-                self.messages.push(json!({"calm": self.is_calm(), "light": self.is_light()}));
+                system().changed(&self.settings);
+                self.messages.push(
+                    json!({"calm": self.is_calm(), "light": self.is_light(), "pack": self.settings.pack}),
+                );
             }
             Call::Settings { token } => self.open_settings(token),
             Call::Welcome => self.welcome(),
@@ -274,16 +321,46 @@ impl App {
             Call::Module { module, on } => self.switch(module, on),
             Call::Home => self.open(Showing::Home(String::new())),
             Call::Network { visible } => {
-                if let Some(network) = &mut self.network {
-                    network.show(visible);
+                self.shows_network = visible;
+                self.show_network();
+                if let Some(network) = &self.network {
                     self.messages.push(json!({"speedTest": network.shown_test()}));
                 }
             }
-            Call::Usage { days } => {
+            Call::Usage { days, day, app } => {
                 if let Some(network) = &self.network {
-                    network.show_usage(days);
+                    network.show_usage(days, day, app);
                 }
             }
+            Call::Warn { limits } => {
+                self.settings.limits = limits;
+                self.save_settings();
+                if let Some(network) = &self.network {
+                    network.limit(limits);
+                }
+            }
+            Call::Table => {
+                if let Some(network) = &self.network {
+                    network.save_table();
+                }
+            }
+            Call::System { visible } => {
+                if let Some(monitor) = &mut self.system {
+                    monitor.show(visible, &self.mailbox);
+                }
+                self.show_network();
+            }
+            Call::View { view, paused, every } => {
+                if let Some(monitor) = &self.system {
+                    monitor.view(view, paused, every);
+                }
+            }
+            Call::Act { what, programs } => {
+                if let Some(monitor) = &self.system {
+                    monitor.act(what, programs);
+                }
+            }
+            Call::Closed => system().closed(&self.settings),
             Call::Forget => {
                 if let Some(network) = &self.network {
                     network.clear();
@@ -325,7 +402,13 @@ impl App {
     fn try_switch(&mut self, module: Module, on: bool) -> Result<(), String> {
         if module == Module::Network {
             // Without it the thread that measures saves what is left, and ends.
-            self.network = on.then(|| Network::new(self.mailbox.clone()));
+            self.network = on.then(|| Network::new(self.mailbox.clone(), self.settings.limits));
+            self.show_network();
+            return Ok(());
+        }
+        if module == Module::System {
+            self.system = on.then(Monitor::default);
+            self.show_network();
             return Ok(());
         }
         if !on && !system().has_tray() {
@@ -345,6 +428,19 @@ impl App {
             self.messages.extend(clipboard.stop());
         }
         Ok(())
+    }
+
+    /// It measures often for its own page, and for the apps in that of the system.
+    fn show_network(&mut self) {
+        let is_needed = self.shows_network || self.system.as_ref().is_some_and(Monitor::is_visible);
+        match &mut self.network {
+            Some(network) => network.show(is_needed),
+            None => {
+                if let Some(monitor) = &self.system {
+                    monitor.hear(None);
+                }
+            }
+        }
     }
 
     fn update(&self) {
@@ -414,7 +510,8 @@ impl App {
             known.map(|((.., most), (_, bytes), _)| format!("{} of {}", files::size(bytes), space(most)));
         let full = known.map(|((.., most), (_, bytes), _)| bytes as f64 / (f64::from(most) * 1e6));
         let excluded = self.excluded();
-        self.messages.push(json!({"light": self.is_light(), "settings": {
+        self.messages.push(self.colors()); // a new file of the user shows up when the settings open
+        self.messages.push(json!({"settings": {
             "limits": known.map(|(limits, ..)| limits),
             "secrets": known.map(|(.., hides)| hides.secrets),
             "codes": known.map(|(.., hides)| hides.codes),
@@ -422,6 +519,8 @@ impl App {
             "used": used,
             "full": full,
             "chosen": self.settings,
+            // Not on GNOME, where an extension has it.
+            "hasClipboard": system().has_clipboard(),
             "excluded": excluded,
             // Nothing if that isn't up to Vstack here.
             "update": system().has_updates().then_some(&self.update),
@@ -435,6 +534,11 @@ impl App {
 
     fn is_calm(&self) -> bool {
         !self.settings.animations || system().is_calm()
+    }
+
+    fn colors(&self) -> Value {
+        let own = own_packs(system().folders().settings.as_deref());
+        json!({"light": self.is_light(), "ownPacks": own, "pack": self.settings.pack})
     }
 
     fn is_light(&self) -> bool {
@@ -524,7 +628,7 @@ mod tests {
         let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
         let (news, inbox) = mpsc::channel();
         let settings =
-            Settings { modules: Modules { clipboard: false, network: false }, ..Settings::default() };
+            Settings { modules: Modules { clipboard: false, ..Modules::default() }, ..Settings::default() };
         let mut app = App::new(
             inbox,
             Mailbox(mpsc::channel().0),
@@ -559,7 +663,7 @@ mod tests {
         news.send(News::Open).unwrap();
         app.news();
         let shown = app.take_messages();
-        assert_eq!(shown[1]["home"], "", "a click on the tray opens the window instead");
+        assert_eq!(shown.last().unwrap()["home"], "", "a click on the tray opens the window instead");
         assert_eq!((ASKED.load(Ordering::Relaxed), lock(&SWITCHED).len()), (0, 0));
 
         app.call(&json!({"do": "module", "module": "clipboard", "on": true}));
@@ -593,7 +697,8 @@ mod tests {
         assert_eq!(measured(), 1);
         app.call(&json!({"do": "module", "module": "network", "on": false}));
         assert!(
-            app.network.is_none() && app.settings.modules == Modules { clipboard: false, network: false }
+            app.network.is_none()
+                && app.settings.modules == Modules { clipboard: false, ..Modules::default() }
         );
 
         // Otherwise nothing could open Vstack any more.

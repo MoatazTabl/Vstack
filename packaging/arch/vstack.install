@@ -1,10 +1,25 @@
+start_counter() {
+    # Not in a container, or while the system is being installed.
+    [ -d /run/systemd/system ] || return 0
+    systemctl daemon-reload
+    systemctl restart vstack-traffic.socket || :
+}
+
 post_install() {
+    start_counter
     cat <<'EOF'
 Log out and back in, then turn Vstack on:
     gnome-extensions enable vstack@moataztabl.github.io
+The network and system pages are in the app "Toolbelt".
 EOF
 }
 
 post_upgrade() {
+    start_counter
     echo 'Log out and back in to use the new version of Vstack.'
+}
+
+pre_remove() {
+    [ -d /run/systemd/system ] || return 0
+    systemctl stop vstack-traffic.socket 'vstack-traffic@*.service' || :
 }

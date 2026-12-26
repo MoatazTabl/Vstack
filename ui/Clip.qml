@@ -127,7 +127,7 @@ Item {
         y: 4.5
     }
     Label {
-        color: !root.chosen ? (Theme.light ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
+        color: !root.chosen ? (Theme.light || Theme.pack ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
         height: 14
         // On the same side as the title.
         horizontalAlignment: root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft

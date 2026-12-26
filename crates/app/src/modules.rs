@@ -9,6 +9,8 @@ pub enum Module {
     Clipboard,
     /// Which apps use the network, and how fast.
     Network,
+    /// The processor, memory, disks and programs.
+    System,
 }
 
 /// Which ones are on. A new one starts off, so that an update never starts something by itself.
@@ -17,11 +19,12 @@ pub enum Module {
 pub struct Modules {
     pub clipboard: bool,
     pub network: bool,
+    pub system: bool,
 }
 
 impl Default for Modules {
     fn default() -> Self {
-        Self { clipboard: true, network: false } // it was there before the others
+        Self { clipboard: true, network: false, system: false } // it was there before the others
     }
 }
 
@@ -30,6 +33,7 @@ impl Modules {
         match module {
             Module::Clipboard => self.clipboard,
             Module::Network => self.network,
+            Module::System => self.system,
         }
     }
 
@@ -37,6 +41,7 @@ impl Modules {
         match module {
             Module::Clipboard => self.clipboard = on,
             Module::Network => self.network = on,
+            Module::System => self.system = on,
         }
     }
 }

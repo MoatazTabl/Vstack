@@ -1,11 +1,13 @@
-//! What the kernel counts for the network module: all bytes of each network, and those of each TCP connection. It
-//! doesn't count UDP for a program, and tells the programs of other users to nobody but them.
+//! What the kernel counts for the network module: all bytes of each network, and those of each socket. The latter needs
+//! special rights, so a helper asks for them, see `crates/traffic`. Without it there are only the bytes of each TCP
+//! connection of this user: the kernel doesn't count UDP by itself.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
-use std::path::Path;
+use std::os::unix::fs::DirEntryExt;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rustix::fd::OwnedFd;
@@ -13,17 +15,28 @@ use rustix::net::{self, AddressFamily, RecvFlags, SendFlags, SocketFlags, Socket
 
 use vstack_app::network::Meter;
 use vstack_app::traffic::{Reading, Used};
+use vstack_traffic::{Helper, Row};
 
 use crate::apps;
 
 /// How often to look for the program of a connection. Some are hidden, and looking takes the most time of all.
 const TRIES: u8 = 3;
 
+/// The apps of so many sockets are remembered, also if they are quiet.
+const SOCKETS: usize = 4 << 10;
+
 pub struct Traffic {
+    /// Nothing if it isn't installed, or ended.
+    helper: Option<Helper>,
+    /// The keys in `apps` for the sockets that it told about, by the numbers that the kernel gives them. Nothing for
+    /// those that are of no app.
+    sockets: HashMap<u64, Option<String>>,
+    /// The control groups by their numbers. Nothing for those that are gone.
+    groups: HashMap<u64, Option<String>>,
     /// Nothing if the kernel doesn't tell. It isn't asked again until the module is turned on again.
     connections: Option<OwnedFd>,
     user: u32,
-    /// Those that are open, by the number that the kernel gives them.
+    /// Without the helper: those that are open, by the number that the kernel gives them.
     known: HashMap<u64, Known>,
     /// What each app used since the first reading, also over connections that are closed by now.
     apps: HashMap<String, Used>,
@@ -60,7 +73,13 @@ impl Traffic {
             SocketFlags::CLOEXEC,
             Some(netlink::SOCK_DIAG),
         );
+        let helper = Helper::start().inspect_err(|error| {
+            eprintln!("vstack: only TCP is counted for each app, without the helper vstack-traffic: {error}");
+        });
         Self {
+            helper: helper.ok(),
+            sockets: HashMap::new(),
+            groups: HashMap::new(),
             connections: connections.inspect_err(|error| cant_tell(&(*error).into())).ok(),
             user: rustix::process::getuid().as_raw(),
             known: HashMap::new(),
@@ -68,6 +87,62 @@ impl Traffic {
             processes: Vec::new(),
             is_first: true,
         }
+    }
+
+    /// Give every app what its sockets carried since the last time, over TCP and all else.
+    fn count_all(&mut self, rows: &[Row]) {
+        if rows.iter().any(|row| !self.sockets.contains_key(&row.socket)) {
+            self.look_up(rows);
+        }
+        for row in rows {
+            if let Some(Some(app)) = self.sockets.get(&row.socket)
+                && let Some(app) = self.apps.get_mut(app)
+            {
+                app.down += row.down;
+                app.up += row.up;
+            }
+        }
+        if self.sockets.len() > SOCKETS {
+            let active: HashSet<u64> = rows.iter().map(|row| row.socket).collect();
+            self.sockets.retain(|socket, _| active.contains(socket));
+        }
+    }
+
+    /// Find the apps of new sockets.
+    fn look_up(&mut self, rows: &[Row]) {
+        let new: Vec<&Row> = rows.iter().filter(|row| !self.sockets.contains_key(&row.socket)).collect();
+        let open = self.connections.as_ref().and_then(|socket| sockets(socket).ok()).unwrap_or_default();
+        let open: HashMap<u64, Owner> = open.into_iter().map(|owner| (owner.number, owner)).collect();
+        let own = new.iter().filter_map(|row| open.get(&row.socket));
+        let own = own.filter(|owner| owner.user == self.user && owner.inode != 0);
+        let found: HashMap<u64, u32> = {
+            let wanted = own.map(|owner| (owner.inode, owner.number)).collect();
+            self.find(wanted).into_iter().collect()
+        };
+        for row in new {
+            // The helper doesn't know the user of a connection that somebody else began.
+            let user = open.get(&row.socket).map_or(row.user, |owner| owner.user.into());
+            let app = match found.get(&row.socket) {
+                Some(process) => Some(app_of(*process)),
+                // Closed by now, or of another user.
+                None => self.group(row.group).and_then(|group| app_in(&group, user, self.user.into())),
+            };
+            let id = app.map(|app| {
+                let id = app.id.clone();
+                self.apps.entry(id.clone()).or_insert(app);
+                id
+            });
+            self.sockets.insert(row.socket, id);
+        }
+    }
+
+    /// The path of a control group, such as `/system.slice/NetworkManager.service`.
+    fn group(&mut self, number: u64) -> Option<String> {
+        if !self.groups.contains_key(&number) {
+            self.groups = groups().into_iter().map(|(number, path)| (number, Some(path))).collect();
+            self.groups.entry(number).or_default();
+        }
+        self.groups[&number].clone()
     }
 
     /// Give every app what its connections carried since the last time.
@@ -147,7 +222,20 @@ impl Traffic {
 
 impl Meter for Traffic {
     fn read(&mut self) -> Option<Reading> {
-        if let Some(socket) = &self.connections {
+        let rows = self.helper.as_mut().map(Helper::read);
+        // At the same moment: finding the apps may take a while, and an app can't use more than all together.
+        let (text, at) = (fs::read_to_string("/proc/net/dev").ok()?, Instant::now());
+        match rows {
+            Some(Ok(rows)) => self.count_all(&rows),
+            Some(Err(error)) => {
+                eprintln!("vstack: only TCP is counted for each app from now on: {error}");
+                self.helper = None;
+            }
+            None => {}
+        }
+        if self.helper.is_none()
+            && let Some(socket) = &self.connections
+        {
             match connections(socket) {
                 Ok(connections) => self.count(connections),
                 Err(error) => {
@@ -156,19 +244,46 @@ impl Meter for Traffic {
                 }
             }
         }
-        let text = fs::read_to_string("/proc/net/dev").ok()?;
         // Not those of a VPN or a container: what they carry goes through a real one too.
         let (down, up) = sum(&text, |name| Path::new("/sys/class/net").join(name).join("device").exists());
-        let apps = self.connections.is_some().then(|| self.apps.values().cloned().collect());
-        Some(Reading { at: Instant::now(), down, up, apps })
+        let is_known = self.helper.is_some() || self.connections.is_some();
+        let apps = is_known.then(|| self.apps.values().cloned().collect());
+        Some(Reading { at, down, up, networks: networks(&text), apps })
     }
 }
 
 fn cant_tell(error: &io::Error) {
     // After an update of the kernel it can't load what this needs any more.
     eprintln!(
-        "vstack-kde: the network use of each app isn't known, perhaps until a restart of the computer: {error}"
+        "vstack: the network use of each app isn't known, perhaps until a restart of the computer: {error}"
     );
+}
+
+/// Each network with the bytes down and up, also a VPN. Not those between containers and this computer.
+fn networks(text: &str) -> Vec<(String, u64, u64)> {
+    let rows = text.lines().filter_map(|line| {
+        let (name, numbers) = line.split_once(':')?;
+        let name = name.trim();
+        let numbers: Vec<u64> = numbers.split_whitespace().map_while(|number| number.parse().ok()).collect();
+        let (down, up) = (*numbers.first()?, *numbers.get(8)?);
+        let is = |starts: &[&str]| starts.iter().any(|start| name.starts_with(start));
+        if name == "lo" || is(&["veth", "docker", "br-", "virbr", "vnet", "podman"]) || down + up == 0 {
+            return None;
+        }
+        let kind = if is(&["wl"]) {
+            "Wi-Fi"
+        } else if is(&["en", "eth"]) {
+            "Cable"
+        } else if is(&["tun", "tap", "wg", "ppp", "proton", "tailscale"]) {
+            "VPN"
+        } else if is(&["ww"]) {
+            "Mobile"
+        } else {
+            return Some((name.to_string(), down, up));
+        };
+        Some((format!("{kind} ({name})"), down, up))
+    });
+    rows.collect()
 }
 
 fn sum(text: &str, is_real: impl Fn(&str) -> bool) -> (u64, u64) {
@@ -189,22 +304,48 @@ const DONE: u16 = 3;
 /// A request for all that fit.
 const DUMP: u16 = 0x301;
 const TCP: u8 = 6;
+const UDP: u8 = 17;
 const INFO: u16 = 2;
 /// Not those that wait for one, or are only remembered after their end: they carry nothing.
 const STATES: u32 = !(1 << 10 | 1 << 6 | 1 << 12);
 
+/// Whose socket it is.
+#[derive(Debug, PartialEq)]
+struct Owner {
+    number: u64,
+    /// 0 once its process has closed it.
+    inode: u32,
+    user: u32,
+}
+
 /// All TCP connections of the computer.
 fn connections(socket: &OwnedFd) -> io::Result<Vec<Connection>> {
+    ask(socket, TCP, STATES, connection)
+}
+
+/// All sockets of the computer. Those of UDP mostly have no connection.
+fn sockets(socket: &OwnedFd) -> io::Result<Vec<Owner>> {
+    let mut found = ask(socket, TCP, STATES, owner)?;
+    found.extend(ask(socket, UDP, u32::MAX, owner)?);
+    Ok(found)
+}
+
+fn ask<T>(
+    socket: &OwnedFd,
+    protocol: u8,
+    states: u32,
+    read: impl Fn(&[u8]) -> Option<T>,
+) -> io::Result<Vec<T>> {
     let mut found = Vec::new();
     let mut answer = vec![0; 64 << 10];
     for family in [AddressFamily::INET, AddressFamily::INET6] {
-        net::send(socket, &request(family.as_raw() as u8), SendFlags::empty())?;
+        net::send(socket, &request(family.as_raw() as u8, protocol, states), SendFlags::empty())?;
         loop {
             let (length, _) = net::recv(socket, answer.as_mut_slice(), RecvFlags::empty())?;
             if length == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
-            if parse(&answer[..length], &mut found)? {
+            if parse(&answer[..length], &mut found, &read)? {
                 break;
             }
         }
@@ -212,15 +353,15 @@ fn connections(socket: &OwnedFd) -> io::Result<Vec<Connection>> {
     Ok(found)
 }
 
-fn request(family: u8) -> Vec<u8> {
+fn request(family: u8, protocol: u8, states: u32) -> Vec<u8> {
     let length = HEADER + 56;
     let mut request = Vec::with_capacity(length);
     request.extend((length as u32).to_ne_bytes());
     request.extend(BY_FAMILY.to_ne_bytes());
     request.extend(DUMP.to_ne_bytes());
     request.extend([0; 8]);
-    request.extend([family, TCP, 1 << (INFO - 1), 0]);
-    request.extend(STATES.to_ne_bytes());
+    request.extend([family, protocol, 1 << (INFO - 1), 0]);
+    request.extend(states.to_ne_bytes());
     request.resize(length, 0); // of any address
     request
 }
@@ -239,7 +380,7 @@ fn cut(data: &[u8], length: usize) -> &[u8] {
 }
 
 /// Returns whether that was the last part.
-fn parse(mut data: &[u8], found: &mut Vec<Connection>) -> io::Result<bool> {
+fn parse<T>(mut data: &[u8], found: &mut Vec<T>, read: impl Fn(&[u8]) -> Option<T>) -> io::Result<bool> {
     while let (Some(length), Some(kind)) = (bytes(data, 0), bytes(data, 4)) {
         let length = u32::from_ne_bytes(length) as usize;
         let Some(message) = data.get(HEADER..length) else { break };
@@ -253,12 +394,17 @@ fn parse(mut data: &[u8], found: &mut Vec<Connection>) -> io::Result<bool> {
                     return Ok(true);
                 }
             }
-            BY_FAMILY => found.extend(connection(message)),
+            BY_FAMILY => found.extend(read(message)),
             _ => {}
         }
         data = cut(data, length);
     }
     Ok(false)
+}
+
+fn owner(message: &[u8]) -> Option<Owner> {
+    let small = |at| bytes(message, at).map(u32::from_ne_bytes);
+    Some(Owner { number: number(message, 44)?, user: small(64)?, inode: small(68)? })
 }
 
 /// Nothing if it stays inside this computer.
@@ -300,28 +446,104 @@ fn inode_of(target: &str) -> Option<u32> {
     target.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
 }
 
-fn app_of(process: u32) -> Used {
+/// Its use is still 0.
+pub fn app_of(process: u32) -> Used {
     let groups = fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap_or_default();
     let file = fs::read_link(format!("/proc/{process}/exe")).unwrap_or_default();
     let program = file.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     // An update may have replaced it.
     let program = program.strip_suffix(" (deleted)").unwrap_or(program).to_string();
-    for id in
-        group_app(&groups).into_iter().chain(Some(program.clone()).filter(|program| !program.is_empty()))
+    let group = groups.lines().find_map(|line| line.strip_prefix("0::"));
+    for id in group
+        .and_then(group_app)
+        .into_iter()
+        .chain(Some(program.clone()).filter(|program| !program.is_empty()))
     {
-        let Some(entry) = apps::entry(&id) else { continue };
-        let get = |key| apps::value(&entry, key).unwrap_or_default().to_string();
-        let name = Some(get("Name")).filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone());
-        return Used { icon: get("Icon"), id, name, ..Used::default() };
+        if let Some(app) = installed(id) {
+            return app;
+        }
     }
-    let name = if program.is_empty() { format!("Process {process}") } else { program };
+    called(if program.is_empty() { format!("Process {process}") } else { program })
+}
+
+fn called(name: String) -> Used {
     Used { id: name.clone(), name, ..Used::default() }
+}
+
+/// Nothing if it has no desktop file.
+fn installed(id: String) -> Option<Used> {
+    let entry = apps::entry(&id)?;
+    let get = |key| apps::value(&entry, key).unwrap_or_default().to_string();
+    let name = Some(get("Name")).filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone());
+    Some(Used { icon: get("Icon"), id, name, ..Used::default() })
+}
+
+/// The app that had a socket, if only its control group and its user are known. Nothing if that isn't certain.
+fn app_in(group: &str, user: u64, own: u64) -> Option<Used> {
+    if let Some(service) = service(group) {
+        return Some(called(service));
+    }
+    // Such as `sudo pacman` in a terminal.
+    if user != own
+        && let Some(name) = only_program(programs(group, user))
+    {
+        return Some(called(name));
+    }
+    group_app(group).and_then(installed)
+}
+
+/// A service of the system.
+fn service(group: &str) -> Option<String> {
+    let unit = group.strip_prefix("/system.slice/")?.rsplit('/').next()?.strip_suffix(".service")?;
+    Some(unescape(unit.split_once('@').map_or(unit, |(unit, _)| unit))).filter(|name| !name.is_empty())
+}
+
+/// What a user runs in a control group.
+fn programs(group: &str, user: u64) -> Vec<String> {
+    let processes = fs::read_to_string(format!("{GROUPS}{group}/cgroup.procs")).unwrap_or_default();
+    let name = |process: &str| {
+        let about = fs::read_to_string(format!("/proc/{process}/status")).ok()?;
+        let value = |key| about.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
+        // The second one is what it may do now.
+        let is_theirs = value("Uid:")?.split_whitespace().nth(1)?.parse() == Ok(user);
+        is_theirs.then(|| value("Name:").unwrap_or_default().to_string())
+    };
+    processes.lines().filter_map(name).collect()
+}
+
+/// Nothing if it could be several. Those that only start others don't count.
+fn only_program(mut names: Vec<String>) -> Option<String> {
+    names.retain(|name| {
+        !["sudo", "sudo-rs", "su", "doas", "sh", "bash", "zsh", "fish"].contains(&name.as_str())
+    });
+    names.sort();
+    names.dedup();
+    names.pop().filter(|name| names.is_empty() && !name.is_empty())
+}
+
+const GROUPS: &str = "/sys/fs/cgroup";
+
+/// The paths of all control groups. The number of one is that of its folder.
+fn groups() -> HashMap<u64, String> {
+    let mut found = HashMap::new();
+    let mut left = vec![PathBuf::from(GROUPS)];
+    while let Some(folder) = left.pop() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let path = entry.path();
+                if let Some(group) = path.to_str().and_then(|path| path.strip_prefix(GROUPS)) {
+                    found.insert(entry.ino(), group.to_string());
+                }
+                left.push(path);
+            }
+        }
+    }
+    found
 }
 
 /// The app that a process was started for, from its control group. Those of a terminal have groups of their own, so
 /// that they are not all called like that. See "Desktop environments" in the documentation of systemd.
-fn group_app(groups: &str) -> Option<String> {
-    let path = groups.lines().find_map(|line| line.strip_prefix("0::"))?;
+fn group_app(path: &str) -> Option<String> {
     let unit = path.rsplit('/').next()?;
     let id = if let Some(unit) = unit.strip_suffix(".scope") {
         unit.strip_prefix("app-")?.rsplit_once('-')?.0
@@ -360,6 +582,7 @@ mod tests {
         let text = "Inter-|   Receive  |  Transmit\n face |bytes    packets errs|bytes\n    lo: 9 1 0 0 0 0 0 0 9 1 0 0 0 0 0 0\n\
                     wlan0: 100 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0\nenp3s0:3 1 0 0 0 0 0 0 4 1 0 0 0 0 0 0\n";
         assert_eq!(sum(text, |name| name != "lo"), (103, 24));
+        assert_eq!(networks(text), [("Wi-Fi (wlan0)".into(), 100, 20), ("Cable (enp3s0)".into(), 3, 4)]);
     }
 
     /// The way the kernel tells about a connection.
@@ -402,7 +625,7 @@ mod tests {
         ]
         .concat();
         let mut found = Vec::new();
-        assert!(!parse(&answer, &mut found).unwrap());
+        assert!(!parse(&answer, &mut found, connection).unwrap());
         assert_eq!(
             found,
             [
@@ -411,17 +634,20 @@ mod tests {
             ],
             "without those inside the computer"
         );
-        assert!(parse(&packet(DONE, &0_i32.to_ne_bytes()), &mut found).unwrap());
-        let refused = parse(&packet(ERROR, &(-2_i32).to_ne_bytes()), &mut found).unwrap_err();
+        assert!(parse(&packet(DONE, &0_i32.to_ne_bytes()), &mut found, connection).unwrap());
+        let refused = parse(&packet(ERROR, &(-2_i32).to_ne_bytes()), &mut found, connection).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::NotFound);
         for end in 0..answer.len() {
-            let _ = parse(&answer[..end], &mut found); // no panic if something is missing
+            let _ = parse(&answer[..end], &mut found, connection); // no panic if something is missing
         }
     }
 
     #[test]
     fn closed_connections_still_count() {
         let mut traffic = Traffic {
+            helper: None,
+            sockets: HashMap::new(),
+            groups: HashMap::new(),
             connections: None,
             user: 1000,
             known: HashMap::from([(1, Known { down: 100, up: 10, app: Some("a".into()), tries: 1 })]),
@@ -439,7 +665,7 @@ mod tests {
 
     #[test]
     fn a_group_tells_the_app() {
-        let app = |unit: &str| group_app(&format!("0::/user.slice/app.slice/{unit}\n"));
+        let app = |unit: &str| group_app(&format!("/user.slice/app.slice/{unit}"));
         let is = |id: &str| Some(id.to_string());
         assert_eq!(
             app("app-com.google.Chrome.slice/app-com.google.Chrome-441028.scope"),
@@ -451,6 +677,42 @@ mod tests {
         assert_eq!(app("dbus-:1.2-org.kde.kdeconnect@0.service"), is("org.kde.kdeconnect"));
         assert_eq!(app("app-org.kde.konsole-9.scope/tab(12).scope"), None);
         assert_eq!(app("plasma-plasmashell.service"), None);
+    }
+
+    #[test]
+    fn sockets_that_the_helper_tells_about_count() {
+        let mut traffic = Traffic {
+            helper: None,
+            sockets: HashMap::from([(1, Some("a".into())), (2, None)]),
+            groups: HashMap::from([
+                (7, Some("/system.slice/NetworkManager.service".into())),
+                (8, Some("/user.slice/unknown.scope".into())),
+            ]),
+            connections: None,
+            user: 1000,
+            known: HashMap::new(),
+            apps: HashMap::from([("a".into(), Used { id: "a".into(), ..Used::default() })]),
+            processes: Vec::new(),
+            is_first: false,
+        };
+        let row = |socket, group, down| Row { socket, group, user: 0, down, up: 1 };
+        traffic.count_all(&[row(1, 8, 100), row(2, 8, 50), row(3, 7, 30), row(4, 8, 9)]);
+        traffic.count_all(&[row(1, 8, 100), row(3, 7, 30)]);
+        let used = |app: &str| (traffic.apps[app].down, traffic.apps[app].up);
+        assert_eq!((used("a"), used("NetworkManager")), ((200, 2), (60, 2)));
+        assert_eq!(traffic.apps.len(), 2, "the others are of no app that is known");
+        assert_eq!(traffic.sockets[&4], None, "it isn't looked up again");
+    }
+
+    #[test]
+    fn only_a_certain_name_is_used() {
+        let only = |names: &[&str]| only_program(names.iter().map(|name| name.to_string()).collect());
+        assert_eq!(only(&["sudo", "pacman", "pacman"]).as_deref(), Some("pacman"));
+        assert_eq!(only(&["curl", "wget"]), None);
+        assert_eq!(only(&["sudo", "bash"]), None);
+        assert_eq!(service("/system.slice/systemd-resolved.service").as_deref(), Some("systemd-resolved"));
+        assert_eq!(service("/system.slice/system-a.slice/a@1.service").as_deref(), Some("a"));
+        assert_eq!(service("/user.slice/a.service"), None);
     }
 
     /// Shows what is measured on this computer: cargo test -p vstack-kde -- --ignored --nocapture real_apps

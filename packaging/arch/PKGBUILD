@@ -2,10 +2,11 @@
 pkgname=vstack
 pkgver=0.1.0.r$(git -C "$startdir" rev-list --count HEAD)
 pkgrel=1
-pkgdesc='Clipboard history beside the mouse pointer, for GNOME Shell'
+pkgdesc='Clipboard history beside the mouse pointer, and a window for the network and the system, for GNOME Shell'
 arch=(x86_64 aarch64)
 url='https://github.com/MoatazTabl/Vstack'
-depends=(gcc-libs glibc 'gnome-shell>=1:50' 'gnome-shell<1:52' gjs gtk4 xorg-xwayland)
+# Qt is for the window with the other modules, which is the same on all systems.
+depends=(curl gcc-libs glib2 glibc 'gnome-shell>=1:50' 'gnome-shell<1:52' gjs gtk4 'qt6-base>=6.8' 'qt6-declarative>=6.8' qt6-svg qt6-wayland xorg-xwayland)
 makedepends=(git rust)
 conflicts=(vstack-kde)
 install=vstack.install
@@ -22,19 +23,31 @@ prepare() {
 
 build() {
     cd "$_root"
-    cargo build --frozen --release --target-dir "$srcdir/target" -p vstack-daemon
+    cargo build --frozen --release --target-dir "$srcdir/target" -p vstack-daemon -p vstack-gnome -p vstack-net -p vstack-traffic
 }
 
 check() {
     cd "$_root"
-    cargo test --frozen --release --target-dir "$srcdir/target" -p vstack-core -p vstack-logic -p vstack-service -p vstack-daemon
+    cargo test --frozen --release --target-dir "$srcdir/target" -p vstack-core -p vstack-logic -p vstack-service -p vstack-daemon \
+        -p vstack-app -p vstack-linux -p vstack-monitor -p vstack-net -p vstack-traffic
 }
 
 package() {
     cd "$_root"
-    install -Dm755 "$srcdir/target/release/vstack-daemon" -t "$pkgdir/usr/bin"
+    install -Dm755 "$srcdir"/target/release/vstack-{daemon,gnome,net,traffic} -t "$pkgdir/usr/bin"
     install -Dm644 packaging/io.github.MoatazTabl.Vstack.service -t "$pkgdir/usr/share/dbus-1/services"
-    install -Dm644 packaging/vstack-daemon.service -t "$pkgdir/usr/lib/systemd/user"
+    install -Dm644 packaging/vstack-{daemon,gnome,net}.service -t "$pkgdir/usr/lib/systemd/user"
+    install -Dm644 packaging/gnome/io.github.MoatazTabl.Vstack.desktop -t "$pkgdir/usr/share/applications"
+    install -Dm644 assets/icons/vstack.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.MoatazTabl.Vstack.svg"
+    # Counts for the network page. Only runs while Vstack is connected to its socket.
+    install -Dm644 packaging/vstack-traffic{.socket,@.service} -t "$pkgdir/usr/lib/systemd/system"
+    install -d "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
+    ln -s ../vstack-traffic.socket -t "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
+    # Of the fonts that are inside the program.
+    install -Dm644 ui/fonts/*-LICENSE.txt -t "$pkgdir/usr/share/licenses/$pkgname"
+    # Goes on counting after a login, if the network module is on.
+    install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+    ln -s ../vstack-gnome.service -t "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
     install -Dm644 extension/{*.js,metadata.json,stylesheet.css} -t "$pkgdir/usr/share/gnome-shell/extensions/$_uuid"
     # pacman compiles the schemas in this folder after installing.
     install -Dm644 extension/schemas/*.gschema.xml -t "$pkgdir/usr/share/glib-2.0/schemas"

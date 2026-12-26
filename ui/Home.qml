@@ -9,11 +9,14 @@ Item {
     readonly property rect area: Qt.rect(panel.x, panel.y, panel.width, panel.height)
     readonly property int radius: Theme.radius
     readonly property var modules: Ui.settings.chosen?.modules ?? ({})
-    readonly property var pages: [
+    // On GNOME an extension has the clipboard.
+    readonly property var pages: known.filter(({id}) => id !== "clipboard" || (Ui.settings.hasClipboard ?? true))
+    readonly property var known: [
         {
             id: "clipboard",
             name: "Vstack",
             more: "Clipboard",
+            about: "Saves what you copy, and pastes it again",
             accent: Theme.code,
             path: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3"
         },
@@ -21,14 +24,26 @@ Item {
             id: "network",
             name: "Network",
             more: "Speed and use",
+            about: "How fast it is, and how much each app uses. Saved for 3 months, on this computer",
             accent: Theme.link,
             path: "M5 13V3M2.500 5.500 5 3l2.500 2.500M11 3v10M8.500 10.500 11 13l2.500-2.500"
+        },
+        {
+            id: "system",
+            name: "System",
+            more: "What it does now",
+            about: "The processor, memory, disks and programs. It only looks while this page is open",
+            accent: Theme.image,
+            path: "M3 3h10v10H3zM6 6h4v4H6zM6 1v2M10 1v2M6 13v2M10 13v2M1 6h2M1 10h2M13 6h2M13 10h2"
         }
     ]
     property int page: 0
-    readonly property var current: pages[page]
+    readonly property var current: pages[page] ?? pages[0]
     readonly property bool isOn: modules[current.id] ?? false
-    readonly property bool measures: current.id === "network" && isOn && Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized
+    // The page that can be seen and is on, or nothing.
+    readonly property string seen: isOn && Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized ? current.id : ""
+    readonly property bool measures: seen === "network"
+    readonly property bool monitors: seen === "system"
     readonly property int side: 216
 
     function dismiss(): void {
@@ -39,9 +54,9 @@ Item {
     width: 1020
 
     Component.onCompleted: forceActiveFocus()
-    Component.onDestruction: if (measures)
+    Component.onDestruction: if (measures || monitors)
         Ui.call({
-            do: "network",
+            do: measures ? "network" : "system",
             visible: false
         })
     Keys.onEscapePressed: dismiss()
@@ -57,6 +72,10 @@ Item {
     onMeasuresChanged: Ui.call({
         do: "network",
         visible: measures
+    })
+    onMonitorsChanged: Ui.call({
+        do: "system",
+        visible: monitors
     })
 
     Glass {
@@ -209,7 +228,7 @@ Item {
 
                 Switch {
                     accent: root.current.accent
-                    more: root.current.id === "clipboard" ? "Saves what you copy, and pastes it again" : "How fast it is, and how much each app uses. Saved for 3 months, on this computer"
+                    more: root.current.about
                     on: root.isOn
                     path: root.current.path
                     title: root.isOn ? "On" : "Off"
@@ -233,6 +252,13 @@ Item {
                 height: parent.height - y - 16
                 measures: root.measures
                 visible: root.isOn && root.current.id === "network"
+                width: parent.width
+                y: 148
+            }
+            SystemPage {
+                height: parent.height - y - 16
+                monitors: root.monitors
+                visible: root.isOn && root.current.id === "system"
                 width: parent.width
                 y: 148
             }

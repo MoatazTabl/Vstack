@@ -14,15 +14,16 @@ Every module can be turned off, and works without the others.
 | Module | What it does | Status |
 |---|---|---|
 | Clipboard | History, search, preview, pasting in order | Works on KDE. Early versions on Windows and macOS |
-| Network speed | Which apps are downloading or uploading, and how fast | Milestone 6 |
+| Network speed | Which apps are downloading or uploading, and how fast | Works on KDE and GNOME. Not tried on real Windows and macOS |
 | File shelf | Holds files, images, text and links while you go where they belong | Milestone 7 |
 | LocalSend | Sends to and receives from phones and computers nearby | Milestone 8 |
 | Media | What is playing, its controls, and what comes next | Milestone 9 |
 | Volume | The volume of the system and of each app | Milestone 9 |
 | Lock keys | Shows when Caps Lock, Num Lock or Scroll Lock changes | Milestone 9 |
+| System | Processor, memory, disks, temperatures, battery and programs, as in btop | Works on KDE and GNOME. Not tried on real Windows and macOS |
 | Panel widget | Media, the visualizer and the network speed in the taskbar, panel or menu bar | Milestone 10 |
 
-KDE comes first, then Windows, then macOS. GNOME keeps the clipboard; the other modules don't come there for now.
+Every feature is for KDE, GNOME, Windows and macOS. On GNOME an extension has the clipboard, because only that can show something beside the pointer. The other modules are in the same window as elsewhere (`vstack-gnome`), so each is built once.
 
 ## Low use of processor and memory
 
@@ -49,6 +50,7 @@ On macOS the clipboard needs a timer, four times a second: the system tells nobo
 | Memory, all modules on, nothing visible | Below 100 MB for all programs of Vstack together |
 | From the key press to the first picture of the clipboard | Below 50 ms in 95 of 100 cases, with all modules on |
 | Network speed, while visible | Below 1% of one core |
+| System, while visible | Below 2% of one core |
 | Visualizer, while music plays | Below 3% of one core, and nothing when it is paused or hidden |
 | Memory after a day of use | The same as after the first hour, within 10 MB |
 
@@ -115,23 +117,52 @@ The smallest new module, so it also proves that the three states work.
 
 | | Total | For each app |
 |---|---|---|
-| KDE | From `/proc/net/dev` | The kernel counts the bytes of each TCP connection, and tells every user (`sock_diag`). `/proc` tells which app has it |
-| Windows | From the system | Needs an administrator, so it is optional and a small program of its own |
-| macOS | From the system | `nettop` can tell, but is said to need much processor time. Measure that first |
+| KDE | From `/proc/net/dev` | A helper with two rights, `vstack-traffic`, puts a small program (eBPF) into the kernel, which adds up the bytes of each socket. `sock_diag` and `/proc` tell which app has it. Without the helper, only the TCP connections of the user: the kernel counts those by itself |
+| Windows | From the system | From Windows' events for each packet (ETW), over TCP and UDP. Needs an administrator, so it is optional and a small program of its own |
+| macOS | From the system | What `nettop` uses, over TCP and UDP. No special rights |
 
 - Tried on Linux as a normal user: one look at 314 connections took 0.44 ms of processor time, and the speed was right. The app of a connection is only looked for when that is new, first in the programs that had some before. Looking through all of about 320 processes takes 17 ms.
-- Not done by reading every packet, as the helper of KDE's System Monitor does. That needs more rights, and has used a whole core with many connections.
-- **What it can't tell:** the kernel doesn't count bytes for UDP, which browsers use for much video (QUIC). The rest of the total is shown as "Other", never guessed. The same goes for programs of other users, such as pacman, which runs as root.
+- Not done by copying every packet to a program, as the helper of KDE's System Monitor does. That has used a whole core with many connections. The kernel only adds up lengths, and Vstack reads the sums.
+- **What it can't tell:** on Linux, the use of other people on the same computer, and parts of the headers of packets. The rest of the total is shown as "Other", never guessed. Programs of the system, such as pacman, are named if only one can be meant. An app that uses a VPN which is a program itself, such as OpenVPN, counts for both.
 - **To find out:** whether the name and progress of a file that is downloading can be shown too. The kernel doesn't know them. Plasma does for some apps, such as Dolphin, and for browsers with its add-on.
 
 **Done so far**
-- KDE: each app over TCP. Tried in a virtual machine with downloads and an upload of a known speed: within 5%, apart from the first second. On a real desktop with VS Code too. Still to try with Firefox, Chromium and Steam.
-- What a connection carried between the last look and its end counts for no app, only for "Other". That is at most 3 seconds.
+- KDE: each app over TCP and UDP, also those of the system. The helper was tried in a virtual machine, with its real service: two programs over UDP, one of them root's, and one over TCP were each within 4% of their speed, and nothing stayed in the kernel afterwards. With a video on YouTube in Chrome there, 91% of the packets were UDP, and Chrome got about 99% of the bytes. Still to try on a real desktop.
+- Without the helper: each app over TCP. Tried in a virtual machine with downloads and an upload of a known speed: within 5%, apart from the first second. On a real desktop with VS Code too. Still to try with Firefox, Chromium and Steam.
+- Without the helper, what a connection carried between the last look and its end counts for no app, only for "Other". That is at most 3 seconds.
 - If the kernel was updated and the computer wasn't restarted, the kernel can't load the part that tells. The page says that, and shows the total.
 - macOS: each app. The saved use and the speed test were not tried there yet.
-- Windows: each app over TCP, once the user allowed the helper `vstack-traffic` to run as an administrator. It ends with Vstack. The permission is remembered with a task in Windows' Task Scheduler. Only compiled so far, never run: try it on a real computer.
+- Windows: each app over TCP and UDP, once the user allowed the helper `vstack-traffic` to run as an administrator. It ends with Vstack. The permission is remembered with a task in Windows' Task Scheduler. Only compiled so far, never run: try it on a real computer.
 
 **Done when** a download over TCP in Firefox, Chromium and Steam is shown with the right speed, within 10%, and it needs less than 0.1% of one core while it is hidden.
+
+**Also done**
+- A graph of the last 7, 30 or 90 days, for everything or one app, and a scale on the live one.
+- Search and sort the apps, and save the numbers as CSV.
+- Warnings for a day, a month and each app, and for new apps.
+- The speed of each network, such as Wi-Fi and a VPN.
+- The speed test leaves out pauses of the connection and tells how long they were, and measures latency while the line is busy.
+- GNOME: the whole module, tried in GNOME Shell 51.
+- Windows: the page and the speeds were tried in Wine. The use of each app was not.
+
+## Themes (done)
+
+- 11 packs of colours, each for light and dark windows, and files of the user. All are in `extension/packs.js`, for `ui/` too.
+- Tried on KDE and in GNOME Shell 51. On Windows and macOS the interface is the same as on KDE, but it wasn't run there.
+
+## Milestone 6b: the system (done, not tried on real Windows and macOS)
+
+What btop shows, in a page of its own. It measures nothing while it isn't visible.
+
+- Processor: all and each core, frequency, temperature, load, time since the start, and watts where that is possible.
+- Memory and swap. Disks: how full, and how fast they read and write. Battery.
+- Graphics cards: use, memory, temperature and watts. Asking keeps a sleeping NVIDIA card awake, so an idle one is left alone, and shown as asleep.
+- Programs: search, sort, a tree, details, pause the list, follow one, end one, send it a signal, and change its priority. Grouped by app, with the network use of each beside its processor and memory.
+- What needs more rights is not shown yet: watts on Linux, temperatures on Windows.
+
+**Done when** it runs on all four systems, its numbers match those of btop, and it needs less than 2% of one core while visible.
+
+**Measured** on KDE in a virtual session, where the processor also draws: 3% of one core while the page is visible, and 0.1% once it is closed. Still to measure on a real desktop.
 
 ## Milestone 7: the file shelf
 
@@ -373,4 +404,4 @@ What the systems share is tested on Linux, Windows and macOS. Apart from `crates
 - Syncing between devices in the background: Vstack only sends something when you ask it to
 - AI features
 - Notes, a calendar, tasks and a camera mirror: they don't move things between apps or devices
-- Tags, scripting and packs of themes: pins, tabs for each kind and good search cover most of it
+- Tags and scripting: pins, tabs for each kind and good search cover most of it

@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath}
 
 use crate::{pipe, task};
 
-/// Where the copy is. The number has to grow when Vstack and the helper speak differently: then Windows asks again.
+/// Where the copy is. The number has to grow when Vstack and the helper speak or count differently: then Windows asks again.
 pub(crate) fn program() -> io::Result<PathBuf> {
     let mut path = ptr::null_mut();
     // SAFETY: Windows makes the text, which ends with 0, and wants it back in any case.
@@ -35,7 +35,7 @@ pub(crate) fn program() -> io::Result<PathBuf> {
         folder
     };
     let folder = folder.ok_or_else(|| io::Error::other("the folder for programs is unknown"))?;
-    Ok(folder.join("Vstack helper").join("vstack-traffic-1.exe"))
+    Ok(folder.join("Vstack helper").join("vstack-traffic-2.exe"))
 }
 
 /// The pipe of the saved helper. Each user who is logged in has another one.

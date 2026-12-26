@@ -17,8 +17,8 @@ use wayland_protocols_plasma::plasma_window_management::client::{
 use vstack_app::copy::Origin;
 use vstack_app::focus::{Step, Target, step};
 
-use crate::apps;
 use crate::desktop::{Desktop, Quiet};
+use vstack_linux::apps;
 
 // Physical keys (evdev), so pasting works in every layout.
 const LEFT_CTRL: u32 = 29;

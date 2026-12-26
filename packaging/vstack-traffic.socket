@@ -1,0 +1,13 @@
+[Unit]
+Description=Network use of each app, for Vstack
+
+[Socket]
+ListenStream=/run/vstack-traffic.sock
+# Everyone may ask, but nobody hears about other people.
+SocketMode=0666
+Accept=yes
+MaxConnections=16
+MaxConnectionsPerSource=4
+
+[Install]
+WantedBy=sockets.target

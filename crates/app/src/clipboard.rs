@@ -323,6 +323,8 @@ impl Clipboard {
             | News::Apps(_)
             | News::Traffic(..)
             | News::Usage(_)
+            | News::Monitor(..)
+            | News::Acted(_)
             | News::SpeedTest(..)
             | News::Update(_) => return false,
             News::Pasted(offer) => {

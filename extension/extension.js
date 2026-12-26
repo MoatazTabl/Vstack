@@ -9,6 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Clipboard} from './clipboard.js';
 import {Daemon} from './daemon.js';
 import {History, TEXT, makeItem} from './history.js';
+import {Look} from './look.js';
 import {Pill} from './pill.js';
 import {Popup} from './popup.js';
 import {Sequence} from './sequence.js';
@@ -16,6 +17,7 @@ import {Sequence} from './sequence.js';
 export default class VstackExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
+        this._look = new Look(this._settings);
         this._history = new History(op => {
             this._popup.refresh();
             if (!op)
@@ -27,8 +29,8 @@ export default class VstackExtension extends Extension {
                 this._sequence.keep(item => item.pinned);
         });
         this._sequence = new Sequence(() => this._onSequenceChanged());
-        this._pill = new Pill(() => this._popup.toggle(), () => this._sequence.cancel());  // below the popup
-        this._popup = new Popup(this._history, this._sequence, (item, plain) => this._paste(item, plain).catch(logError),
+        this._pill = new Pill(this._look, () => this._popup.toggle(), () => this._sequence.cancel());  // below the popup
+        this._popup = new Popup(this._look, this._history, this._sequence, (item, plain) => this._paste(item, plain).catch(logError),
             query => this._daemon.search(query), item => this._load(item),
             (item, text) => this._pasteEdited(item, text).catch(logError));
         this._daemon = new Daemon(items => this._history.load(items), item => this._history.setPinned(item),
@@ -167,10 +169,12 @@ export default class VstackExtension extends Extension {
         this._clipboard.destroy();
         this._popup.destroy();
         this._pill.destroy();
+        this._look.destroy();
         this._daemon = null;
         this._clipboard = null;
         this._popup = null;
         this._pill = null;
+        this._look = null;
         this._sequence = null;
         this._history = null;
         this._settings = null;

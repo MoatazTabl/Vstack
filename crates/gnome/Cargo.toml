@@ -1,0 +1,10 @@
+[package]
+name = "vstack-gnome"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+vstack-app = { path = "../app" }
+vstack-linux = { path = "../linux" }
+zbus = { version = "6.8", default-features = false, features = ["service", "proxy", "default-rt"] }

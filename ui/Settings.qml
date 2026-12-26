@@ -12,9 +12,9 @@ Sheet {
     readonly property int labelWidth: 158
     // Nothing on Linux, where the package manager does the updates.
     readonly property var update: Ui.settings.update ?? null
-    readonly property bool hasClipboard: chosen.modules?.clipboard ?? true
+    readonly property bool hasClipboard: (Ui.settings.hasClipboard ?? true) && (chosen.modules?.clipboard ?? true)
     // Those about the clipboard are only there while it is on.
-    readonly property var pages: ["General"].concat(hasClipboard ? ["History", "Privacy"] : [], update ? ["Updates"] : [], ["Modules"])
+    readonly property var pages: ["General", "Themes"].concat(hasClipboard ? ["History", "Privacy"] : [], update ? ["Updates"] : [], ["Modules"])
     // By name, because the others move when a module is turned on or off.
     property string shown: "General"
     readonly property int page: Math.max(0, pages.indexOf(shown))
@@ -231,18 +231,6 @@ Sheet {
                     visible: root.hasClipboard
                     width: parent.width
                 }
-                Choice {
-                    readonly property var themes: ["system", "light", "dark"]
-
-                    accent: Theme.code
-                    current: themes.indexOf(root.chosen.theme ?? "system")
-                    more: "Of all windows"
-                    names: ["Like the system", "Light", "Dark"]
-                    path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 2v12M8 5l4-1M8 8h6M8 11l4 1"
-                    title: "Theme"
-
-                    onPicked: index => root.set("theme", themes[index])
-                }
                 Switch {
                     accent: Theme.file
                     more: "In the popup and the preview"
@@ -285,9 +273,46 @@ Sheet {
         }
         ShortcutNote {
             visible: root.hasClipboard
-            y: 280
+            y: 228
 
             onForced: root.forceActiveFocus()
+        }
+    }
+
+    // Themes
+    Item {
+        visible: root.shown === "Themes"
+        width: 580
+        y: 104
+
+        Card {
+            height: 72
+
+            Choice {
+                y: 10
+
+                readonly property var themes: ["system", "light", "dark"]
+
+                accent: Theme.code
+                current: themes.indexOf(root.chosen.theme ?? "system")
+                more: "Of all windows"
+                names: ["Like the system", "Light", "Dark"]
+                path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 2v12M8 5l4-1M8 8h6M8 11l4 1"
+                title: "Light or dark"
+
+                onPicked: index => root.set("theme", themes[index])
+            }
+        }
+        Card {
+            height: 238
+            y: 84
+
+            Packs {
+                anchors.fill: parent
+                current: root.chosen.pack ?? "vstack"
+
+                onPicked: id => root.set("pack", id)
+            }
         }
     }
 
@@ -481,7 +506,12 @@ Sheet {
         y: 104
 
         Card {
-            height: 124
+            id: modules
+
+            // On GNOME an extension has it, with a switch of its own.
+            readonly property bool offersClipboard: Ui.settings.hasClipboard ?? true
+
+            height: offersClipboard ? 176 : 124
 
             Switch {
                 accent: Theme.text
@@ -489,6 +519,7 @@ Sheet {
                 on: root.hasClipboard
                 path: "M5.500 3H3.500v11h9V3h-2M5.500 1.750h5v2.500h-5zM6 8h4M6 11h4"
                 title: "Vstack, the clipboard"
+                visible: modules.offersClipboard
                 width: parent.width
                 y: 10
 
@@ -505,11 +536,26 @@ Sheet {
                 path: "M5 13V3M2.500 5.500 5 3l2.500 2.500M11 3v10M8.500 10.500 11 13l2.500-2.500"
                 title: "Network"
                 width: parent.width
-                y: 62
+                y: modules.offersClipboard ? 62 : 10
 
                 onFlipped: on => Ui.call({
                     do: "module",
                     module: "network",
+                    on: on
+                })
+            }
+            Switch {
+                accent: Theme.image
+                more: "The processor, memory, disks and programs. It only looks while its page is open"
+                on: root.chosen.modules?.system ?? false
+                path: "M3 3h10v10H3zM6 6h4v4H6zM6 1v2M10 1v2M6 13v2M10 13v2M1 6h2M1 10h2M13 6h2M13 10h2"
+                title: "System"
+                width: parent.width
+                y: modules.offersClipboard ? 114 : 62
+
+                onFlipped: on => Ui.call({
+                    do: "module",
+                    module: "system",
                     on: on
                 })
             }
@@ -518,12 +564,12 @@ Sheet {
             color: Theme.second
             height: 60
             size: 12
-            text: root.hasClipboard ? "A module that is off does nothing, and gives its memory back. Your history stays, but passwords and keys that aren't pinned are deleted at once." : "Nothing you copy is saved now, and the shortcut is free for other programs. Your history is still there."
+            text: !modules.offersClipboard ? "A module that is off does nothing, and gives its memory back." : root.hasClipboard ? "A module that is off does nothing, and gives its memory back. Your history stays, but passwords and keys that aren't pinned are deleted at once." : "Nothing you copy is saved now, and the shortcut is free for other programs. Your history is still there."
             verticalAlignment: Text.AlignTop
             width: 520
             wrapMode: Text.Wrap
             x: 30
-            y: 138
+            y: modules.height + 14
         }
     }
 

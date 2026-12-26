@@ -16,6 +16,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=QMAKE");
     println!("cargo:rerun-if-changed=../../extension/position.js");
+    println!("cargo:rerun-if-changed=../../extension/packs.js");
     println!("cargo:rerun-if-changed={}", ui.display());
 
     let qmake = env::var_os("QMAKE").map_or("qmake6".into(), PathBuf::from);
@@ -57,11 +58,6 @@ fn main() {
         let framework = libraries.join(format!("Qt{module}.framework/Headers"));
         include(if framework.exists() { framework } else { headers.join(format!("Qt{module}")) });
     }
-    if system == "linux" {
-        for library in ["KF6/KGuiAddons", "KF6/KWindowSystem", "LayerShellQt"] {
-            include(headers.parent().unwrap().join(library));
-        }
-    }
     if system == "macos" {
         build.flag("-F").flag(path(libraries.clone())).flag("-fobjc-arc");
     }
@@ -69,7 +65,8 @@ fn main() {
     match system.as_str() {
         "windows" => build.files([ui.join("desktop.cpp"), ui.join("windows.cpp"), out.join("icons.cpp")]),
         "macos" => build.files([ui.join("desktop.cpp"), ui.join("mac.mm"), out.join("icons.cpp")]),
-        _ => build.file(ui.join("kde.cpp")),
+        // For any desktop. crates/kde has its own, which comes first and so replaces this.
+        _ => build.file(ui.join("gnome.cpp")),
     };
     build.compile("ui");
 
@@ -82,7 +79,7 @@ fn main() {
             "framework=Carbon",
             "framework=ServiceManagement",
         ],
-        _ => &["LayerShellQtInterface", "KF6GuiAddons", "KF6WindowSystem"],
+        _ => &[],
     };
     native.iter().for_each(|library| link(library));
     if system == "macos" {

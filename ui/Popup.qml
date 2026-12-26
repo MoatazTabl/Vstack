@@ -1,6 +1,7 @@
 import QtQuick
 import Vstack
 import "position.mjs" as Position
+import "packs.mjs" as Packs
 
 // Covers a whole screen, so it sees where the mouse is and catches clicks beside the popup.
 Item {
@@ -456,6 +457,10 @@ Item {
                 Ui.traffic = message.traffic;
             if (message.usage)
                 Ui.usage = message.usage;
+            if (message.monitor)
+                Ui.monitor = message.monitor;
+            if (message.acted !== undefined)
+                Ui.trouble = message.acted;
             if (message.speedTest)
                 Ui.speedTest = message.speedTest;
             if (message.home !== undefined)
@@ -470,7 +475,11 @@ Item {
             if (message.calm !== undefined)
                 Theme.calm = message.calm;
             if (message.light !== undefined)
-                Theme.light = message.light;
+                Theme.wantsLight = message.light;
+            if (message.ownPacks !== undefined)
+                Theme.ownPacks = message.ownPacks.map(({id, pack}) => Packs.fromFile(id, pack)).filter(pack => pack);
+            if (message.pack !== undefined)
+                Theme.packId = message.pack;
             if (message.settings)
                 Ui.showSettings(message.settings);
             if (message.update && Ui.settings.update)

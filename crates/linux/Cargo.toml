@@ -1,0 +1,12 @@
+[package]
+name = "vstack-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+vstack-app = { path = "../app" }
+vstack-ipc = { path = "../ipc" }
+vstack-traffic = { path = "../traffic" }
+rustix = { version = "1", features = ["net", "process"] }
+zbus = { version = "6.8", default-features = false, features = ["proxy", "default-rt"] }

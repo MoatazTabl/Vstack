@@ -66,6 +66,124 @@ export default class E2E extends Extension {
         stream.close(null);
     }
 
+    /** Light, dark and the packs of colours, also while the popup is open. */
+    async _testLook(vstack, open, check, monitor) {
+        const settings = vstack._settings;
+        const frame = vstack._popup._frame;
+        const back = () => {
+            const {red, green, blue} = frame.get_theme_node().get_background_color();
+            return `#${[red, green, blue].map(part => part.toString(16).padStart(2, '0')).join('')}`;
+        };
+        const expect = async (color, message) => {
+            for (let i = 0; i < 40 && back() !== color; i++)
+                await sleep(50);
+            check(back() === color, `${message}: ${back()} is ${color}`);
+        };
+        await this._move(monitor.x + 700, monitor.y + 300);
+        await open();
+        await expect('#202020', 'dark like the system');
+        settings.set_string('theme', 'light');
+        await expect('#f3f3f3', 'light if the user wants that');
+        settings.set_string('pack', 'nord');
+        await expect('#eceff4', 'the light one of a pack');
+        await sleep(300);
+        await this._shot('nord-light', monitor);
+        settings.set_string('theme', 'system');
+        await expect('#2e3440', 'and its dark one');
+        settings.set_string('pack', 'gruvbox');
+        await expect('#282828', 'another pack');
+        await sleep(300);
+        await this._shot('gruvbox-dark', monitor);
+
+        const folder = `${GLib.get_user_config_dir()}/vstack/themes`;
+        GLib.mkdir_with_parents(folder, 0o700);
+        const own = {name: 'Mine', dark: {glass: '#102030', main: '#ffffff', code: '#ffee00', link: '#00eeff', image: '#00ff88', file: '#ff66aa'}};
+        GLib.file_set_contents(`${folder}/mine.json`, JSON.stringify(own));
+        GLib.file_set_contents(`${folder}/broken.json`, '{');
+        settings.set_string('pack', 'own:mine');
+        await expect('#102030', 'a pack of the user');
+        settings.set_string('pack', 'own:gone');
+        await expect('#202020', 'the design itself if that is gone');
+        // Quickly, one after the other: the last one counts.
+        for (const pack of ['nord', 'dracula', 'gruvbox', 'solarized'])
+            settings.set_string('pack', pack);
+        await expect('#002b36', 'the last one that was picked');
+        Main.loadTheme();
+        await sleep(300);
+        await expect('#002b36', 'it stays when GNOME loads its theme again');
+        settings.set_string('pack', 'vstack');
+        await expect('#202020', 'back to the design');
+
+        vstack._popup.close();
+        settings.set_string('pack', 'nord');
+        vstack.openPreferences();
+        const isShown = () => global.get_window_actors().some(({metaWindow}) => metaWindow.title === 'Vstack');
+        for (let i = 0; i < 200 && !isShown(); i++)
+            await sleep(50);
+        check(isShown(), 'the preferences open');
+        await sleep(1500);
+        await this._shot('preferences', monitor);
+    }
+
+    /** The window with the other modules, which is a program of its own. */
+    async _testWindow(open, check, popup, monitor) {
+        const windows = () => global.get_window_actors().map(({metaWindow}) => metaWindow).filter(({title}) => title === 'Toolbelt');
+        const until = async (is, message) => {
+            for (let i = 0; i < 200 && !is(); i++)
+                await sleep(50);
+            check(is(), message);
+        };
+        const runs = () => GLib.spawn_command_line_sync('pgrep -f release/vstack-gnome')[1].length > 0;
+        const settings = () => {
+            try {
+                return JSON.parse(new TextDecoder().decode(GLib.file_get_contents(`${GLib.get_user_config_dir()}/vstack/settings.json`)[1]));
+            } catch {
+                return {};
+            }
+        };
+        check(!runs(), 'it does not run before');
+        await this._move(monitor.x + 960, monitor.y + 540);  // out of the corner that opens the overview
+        await sleep(300);
+        Main.overview.hide();
+        await sleep(1000);
+        await open();
+        check(popup._tools.visible, 'the popup has a button for it');
+        await this._shot('button', monitor);
+        const [x, y] = popup._tools.get_transformed_position();
+        await this._move(x + popup._tools.width / 2, y + popup._tools.height / 2);
+        await this._click();
+        await until(() => windows().length === 1, 'the button opens the window');
+        await until(() => global.display.focus_window === windows()[0], 'which has the keyboard');
+        await sleep(800);
+        const TAB = 15, SPACE = 57;
+        // Over both modules and "Settings" to the switch of the first one
+        for (const key of [TAB, TAB, TAB, TAB, SPACE])
+            await this._press(key);
+        await until(() => settings().modules?.network, 'the network can be turned on');
+        check(settings().modules.clipboard, 'that of KDE stays as it was');
+        await sleep(2500);
+        await this._shot('network', monitor);
+        await this._press(LEFTCTRL, TAB);
+        for (const key of [TAB, TAB, TAB, TAB, SPACE])
+            await this._press(key);
+        await until(() => settings().modules?.system, 'the system page can be turned on');
+        await sleep(3500);
+        await this._shot('system', monitor);
+        await this._press(ESC);
+        await until(() => windows().length === 0, 'Escape closes it');
+        await sleep(1000);
+        check(runs(), 'it still counts what is used');
+        Shell.AppSystem.get_default().lookup_app(`${APP_ID}.desktop`).activate();
+        await until(() => windows().length === 1, 'the app opens the window of the same program');
+        await until(() => global.display.focus_window === windows()[0], 'which comes to the front');
+        await sleep(800);
+        for (const key of [TAB, TAB, TAB, TAB, SPACE])
+            await this._press(key);
+        await until(() => settings().modules?.network === false, 'the network can be turned off');
+        await this._press(ESC);
+        await until(() => !runs(), 'then nothing runs without a window');
+    }
+
     async _run() {
         const check = (ok, message) => {
             if (!ok)
@@ -126,6 +244,14 @@ export default class E2E extends Extension {
         const activated = [];
         popup._onActivate = (item, plain) => activated.push(`${item.text},${plain}`);
         const primary = Main.layoutManager.primaryMonitor;
+        if (part === 'window') {
+            await this._testWindow(open, check, popup, primary);
+            return;
+        }
+        if (part === 'look') {
+            await this._testLook(vstack, open, check, primary);
+            return;
+        }
         if (part === 'corners' || part === 'scaled') {
             for (const monitor of Main.layoutManager.monitors) {
                 const area = Main.layoutManager.getWorkAreaForMonitor(monitor.index);

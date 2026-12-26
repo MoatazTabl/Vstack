@@ -5,6 +5,19 @@
       <default>['&lt;Super&gt;v']</default>
       <summary>Open or close the clipboard popup</summary>
     </key>
+    <key name="theme" type="s">
+      <choices>
+        <choice value="system"/>
+        <choice value="light"/>
+        <choice value="dark"/>
+      </choices>
+      <default>'system'</default>
+      <summary>Whether the popup is light or dark</summary>
+    </key>
+    <key name="pack" type="s">
+      <default>'vstack'</default>
+      <summary>The colours of the popup: the name of a pack, or own: and the name of a file of the user</summary>
+    </key>
     <key name="taken-shortcuts" type="as">
       <default>[]</default>
       <summary>Shortcuts of GNOME's message list that Vstack uses instead, to give back when it is turned off</summary>

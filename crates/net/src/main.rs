@@ -31,6 +31,15 @@ const MOST: u64 = 1_000_000_000;
 /// Each connection starts slowly, so the beginning doesn't count.
 const WARM_UP: Duration = Duration::from_millis(1500);
 const DOWNLOAD: Duration = Duration::from_secs(8);
+/// How often it is looked how much came.
+const LOOK: Duration = Duration::from_millis(250);
+/// Less than this part of the usual speed, for so many looks one after the other, is no speed but a pause.
+const STALL: f64 = 0.05;
+const STALL_LOOKS: usize = 4;
+/// How much longer the download may take because of pauses.
+const MORE: Duration = Duration::from_secs(4);
+/// A connection that broke is made again, but not forever.
+const LOAD_TRIES: usize = 3;
 /// How long one upload should take, in seconds.
 const UPLOAD: f64 = 3.0;
 const UPLOADS: usize = 3;
@@ -91,7 +100,7 @@ fn latency(times: &[f64]) -> Option<(f64, f64)> {
 }
 
 /// How long it takes to connect: that is one message to the server and one back, and no work for it.
-fn ping() -> Result<(f64, f64), String> {
+fn ping() -> Result<(SocketAddr, f64, f64), String> {
     let found = (HOST, 443).to_socket_addrs().map_err(|_| "there is no network".to_string())?;
     // The first one that answers. A computer may have an address of version 6 without a way out.
     let mut trouble = "the server has no address".to_string();
@@ -109,12 +118,63 @@ fn ping() -> Result<(f64, f64), String> {
                 }
                 return latency(&times)
                     .filter(|_| times.len() > PINGS / 2)
+                    .map(|(time, jitter)| (address, time, jitter))
                     .ok_or("the network loses too much".into());
             }
             Err(error) => trouble = error.to_string(),
         }
     }
     Err(trouble)
+}
+
+/// Do something that keeps the network busy, and tell how long an answer takes meanwhile. That is what makes calls and
+/// games slow while something loads.
+fn while_busy<T>(address: SocketAddr, tell: impl Fn(Step), work: impl FnOnce() -> T) -> T {
+    const PATIENCE: Duration = Duration::from_millis(1500);
+    let is_over = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let asking = scope.spawn(|| {
+            let mut times = Vec::new();
+            thread::sleep(WARM_UP);
+            while !is_over.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                // No answer in that time counts as that time.
+                let _ = TcpStream::connect_timeout(&address, PATIENCE);
+                times.push(start.elapsed().as_secs_f64() * 1000.0);
+                thread::sleep(LOOK);
+            }
+            times
+        });
+        let result = work();
+        is_over.store(true, Ordering::Relaxed);
+        if let Some((time, _)) =
+            asking.join().ok().filter(|times| times.len() > 2).and_then(|times| latency(&times))
+        {
+            tell(Step::Loaded(time));
+        }
+        result
+    })
+}
+
+/// The speed in bytes per second, and for how many seconds nothing came. Gets what came between two looks, with the
+/// seconds between them.
+fn steady(looks: &[(u64, f64)]) -> (f64, f64) {
+    let speed = |(bytes, seconds): &(u64, f64)| *bytes as f64 / seconds.max(0.001);
+    let mut speeds: Vec<f64> = looks.iter().map(speed).collect();
+    speeds.sort_by(f64::total_cmp);
+    // Not the middle one: that would be a pause if there were many.
+    let usual = speeds.get(speeds.len() * 3 / 4).copied().unwrap_or_default();
+    let (mut bytes, mut seconds, mut stalled) = (0, 0.0, 0.0);
+    for part in looks.chunk_by(|a, b| (speed(a) < usual * STALL) == (speed(b) < usual * STALL)) {
+        let time: f64 = part.iter().map(|(_, seconds)| seconds).sum();
+        if part.len() >= STALL_LOOKS && speed(&part[0]) < usual * STALL {
+            stalled += time;
+        } else {
+            seconds += time;
+            bytes += part.iter().map(|(bytes, _)| bytes).sum::<u64>();
+        }
+    }
+    (bytes as f64 / f64::max(seconds, 0.001), stalled)
 }
 
 /// Enough for the time that is left, and a bit more, because a connection gets faster at first.
@@ -126,11 +186,13 @@ fn next_part(part: u64, took: Duration, left: Duration) -> u64 {
 fn download(tell: impl Fn(Step)) -> Result<(), String> {
     let (loaded, is_over) = (AtomicU64::new(0), AtomicBool::new(false));
     let load = || {
-        let (start, mut part) = (Instant::now(), FIRST_PART);
+        let (start, mut part, mut tries) = (Instant::now(), FIRST_PART, 0);
         while !is_over.load(Ordering::Relaxed) && loaded.load(Ordering::Relaxed) < MOST {
             let began = Instant::now();
-            let mut curl = curl(DOWNLOAD.as_secs() as u32 + 4);
+            let mut curl = curl((DOWNLOAD + MORE).as_secs() as u32 + 4);
             let mut child = curl
+                // One where nothing comes any more is given up.
+                .args(["--speed-limit", "1000", "--speed-time", "2"])
                 .arg(format!("https://{HOST}/__down?bytes={part}"))
                 .spawn()
                 .map_err(|error| error.to_string())?;
@@ -144,7 +206,13 @@ fn download(tell: impl Fn(Step)) -> Result<(), String> {
                     return Ok(());
                 }
             }
-            finish(child)?;
+            if let Err(reason) = finish(child) {
+                tries += 1;
+                if reason == TOO_OFTEN || tries == LOAD_TRIES {
+                    return Err(reason);
+                }
+                continue;
+            }
             part = next_part(part, began.elapsed(), DOWNLOAD.saturating_sub(start.elapsed()));
         }
         Ok(())
@@ -152,27 +220,46 @@ fn download(tell: impl Fn(Step)) -> Result<(), String> {
     thread::scope(|scope| {
         let threads: Vec<_> = (0..DOWNLOADS).map(|_| scope.spawn(load)).collect();
         let start = Instant::now();
-        let (mut since, mut before) = (start, 0);
-        while start.elapsed() < DOWNLOAD && !threads.iter().all(|thread| thread.is_finished()) {
-            thread::sleep(Duration::from_millis(250));
-            if since == start && start.elapsed() >= WARM_UP {
-                (since, before) = (Instant::now(), loaded.load(Ordering::Relaxed));
+        let (mut looks, mut stalled) = (Vec::new(), 0.0);
+        let (mut last, mut before) = (start, 0);
+        let needed = |stalled: f64| DOWNLOAD + Duration::from_secs_f64(stalled).min(MORE);
+        while start.elapsed() < needed(stalled) && !threads.iter().all(|thread| thread.is_finished()) {
+            thread::sleep(LOOK);
+            let (now, bytes) = (Instant::now(), loaded.load(Ordering::Relaxed));
+            if start.elapsed() >= WARM_UP {
+                looks.push((bytes - before, (now - last).as_secs_f64()));
+                let speed;
+                (speed, stalled) = steady(&looks);
+                tell(Step::Down(speed));
             } else {
-                let bytes = loaded.load(Ordering::Relaxed) - before;
-                tell(Step::Down(bytes as f64 / since.elapsed().as_secs_f64()));
+                tell(Step::Down(bytes as f64 / start.elapsed().as_secs_f64()));
             }
+            (last, before) = (now, bytes);
         }
+        if stalled > 0.0 {
+            tell(Step::Stalled(stalled));
+        }
+        let is_complete = start.elapsed() >= DOWNLOAD || loaded.load(Ordering::Relaxed) >= MOST;
         is_over.store(true, Ordering::Relaxed);
         let results: Vec<Result<(), String>> =
             threads.into_iter().map(|thread| thread.join().unwrap_or(Err("it crashed".into()))).collect();
-        match results.into_iter().find_map(Result::err) {
-            // The others alone would only show a part of the speed.
-            Some(reason) if reason == TOO_OFTEN => Err(reason),
-            // One of them may break if the others were enough.
-            Some(reason) if loaded.load(Ordering::Relaxed) < 1_000_000 => Err(reason),
-            _ => Ok(()),
-        }
+        judge(results, is_complete && loaded.load(Ordering::Relaxed) >= 1_000_000)
     })
+}
+
+/// Whether what the connections loaded together tells the speed.
+fn judge(results: Vec<Result<(), String>>, is_complete: bool) -> Result<(), String> {
+    let reasons: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+    // The others alone would only show a part of the speed.
+    if reasons.iter().any(|reason| reason == TOO_OFTEN) {
+        return Err(TOO_OFTEN.into());
+    }
+    match reasons.into_iter().next() {
+        // All of them ended early, so it was only measured while they were still getting faster.
+        Some(reason) if !is_complete => Err(reason),
+        // One of them may break if the others went on.
+        _ => Ok(()),
+    }
 }
 
 /// The server answers once it has everything, so what still waits in this computer doesn't count. Sometimes it takes
@@ -234,10 +321,10 @@ fn tell(step: Step) {
 }
 
 fn speed() -> Result<(), String> {
-    let (time, jitter) = ping()?;
+    let (address, time, jitter) = ping()?;
     tell(Step::Latency(time, jitter));
-    download(tell)?;
-    upload(tell, upload_once)
+    while_busy(address, tell, || download(tell))?;
+    while_busy(address, tell, || upload(tell, upload_once))
 }
 
 fn main() -> ExitCode {
@@ -270,6 +357,28 @@ mod tests {
         assert_eq!(next_part(1_000_000, second, 6 * second), 9_000_000);
         assert_eq!(next_part(1_000_000, second, Duration::ZERO), FIRST_PART);
         assert_eq!(next_part(1_000_000, second / 100, 6 * second), PART);
+    }
+
+    #[test]
+    fn a_pause_is_no_speed() {
+        let look = |bytes| (bytes, 0.25);
+        let even = vec![look(1000); 20];
+        assert_eq!(steady(&even), (4000.0, 0.0));
+        // Two seconds without anything, and one slow look that counts.
+        let paused = [vec![look(1000); 12], vec![look(0); 8], vec![look(1000); 11], vec![look(0)]].concat();
+        let (speed, stalled) = steady(&paused);
+        assert!((speed - 3833.3).abs() < 1.0 && (stalled - 2.0).abs() < 0.01, "{speed} {stalled}");
+        assert_eq!(steady(&[]).1, 0.0);
+        assert_eq!(steady(&[look(0); 9]), (0.0, 0.0), "nothing at all is no pause");
+    }
+
+    #[test]
+    fn a_download_that_ends_early_is_no_result() {
+        let broken = || Err("the connection was reset".to_string());
+        assert_eq!(judge(vec![Ok(()), broken()], true), Ok(()));
+        assert_eq!(judge(vec![broken(), broken()], false), broken());
+        assert_eq!(judge(vec![broken(), Err(TOO_OFTEN.into())], true), Err(TOO_OFTEN.into()));
+        assert_eq!(judge(vec![Ok(()); 4], true), Ok(()));
     }
 
     #[test]

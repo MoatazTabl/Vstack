@@ -14,9 +14,14 @@
     <file>Drop.qml</file>
     <file>Next.qml</file>
     <file>Settings.qml</file>
+    <file>Packs.qml</file>
     <file>Home.qml</file>
     <file>ClipboardPage.qml</file>
     <file>NetworkPage.qml</file>
+    <file>SystemPage.qml</file>
+    <file>Search.qml</file>
+    <file>SortHead.qml</file>
+    <file>Bars.qml</file>
     <file>Welcome.qml</file>
     <file>Sheet.qml</file>
     <file>Card.qml</file>
@@ -34,6 +39,7 @@
     <file>Pill.qml</file>
     <file>QrCode.qml</file>
     <file>honey.mjs</file>
+    <file alias="packs.mjs">../extension/packs.js</file>
     <file alias="position.mjs">../extension/position.js</file>
     <file>fonts/InterVariable.ttf</file>
     <file>fonts/JetBrainsMono-Medium.ttf</file>

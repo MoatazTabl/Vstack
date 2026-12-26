@@ -12,6 +12,7 @@
 .vstack-search { padding: 2px 8px; border: 1px solid #5a5a5a; border-radius: 4px; background-color: #2d2d2d; color: #f2f2f2; caret-color: #f2f2f2; selected-color: #202020; selection-background-color: #ffc247; }
 .vstack-search:focus { box-shadow: none; border-color: #9a9a9a; }  /* replaces the theme's coloured ring */
 .vstack-clear { padding: 3px 8px; border-radius: 4px; }
+.vstack-clear StIcon { icon-size: 14px; }
 .vstack-clear:hover { background-color: #383838; }
 .vstack-clear:active { background-color: #474747; }
 .vstack-empty { padding: 16px; color: #a8a8a8; }

@@ -4,6 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use vstack_logic::usage::Limits;
 
 use crate::modules::Modules;
 use crate::{App, state};
@@ -33,6 +35,8 @@ pub enum Updates {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    /// The colours: the name of a pack in `extension/packs.js`, or `own:` and the name of a file of the user.
+    pub pack: String,
     pub animations: bool,
     /// Show a drop beside the pointer when something is copied.
     pub drop: bool,
@@ -40,17 +44,21 @@ pub struct Settings {
     /// Copies from these apps are never saved.
     pub excluded: Vec<App>,
     pub modules: Modules,
+    /// When to warn about the use of the network.
+    pub limits: Limits,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            pack: "vstack".into(),
             animations: true,
             drop: true,
             updates: Updates::Install,
             excluded: Vec::new(),
             modules: Modules::default(),
+            limits: Limits::default(),
         }
     }
 }
@@ -84,6 +92,29 @@ impl Settings {
     }
 }
 
+/// The packs of colours that the user made: every `themes/*.json` beside the settings, by name.
+/// The interface checks what is in them.
+pub fn own_packs(settings: Option<&Path>) -> Vec<Value> {
+    const MOST: usize = 50;
+    let folder = settings.and_then(Path::parent).map(|folder| folder.join("themes"));
+    let Some(Ok(files)) = folder.map(fs::read_dir) else { return Vec::new() };
+    let mut files: Vec<_> = files.flatten().map(|file| file.path()).collect();
+    files.retain(|file| file.extension().is_some_and(|end| end == "json"));
+    files.sort();
+    let read = |file: &Path| {
+        let name = file.file_stem()?.to_str()?;
+        // One is less than a kilobyte. Anything large, or that isn't a file, is something else.
+        if !fs::metadata(file).is_ok_and(|about| about.is_file() && about.len() < 100_000) {
+            return None;
+        }
+        let pack: Value = serde_json::from_str(&fs::read_to_string(file).ok()?)
+            .inspect_err(|error| eprintln!("vstack: the theme {name} can't be read: {error}"))
+            .ok()?;
+        Some(json!({"id": format!("own:{name}"), "pack": pack}))
+    };
+    files.iter().take(MOST).filter_map(|file| read(file)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,8 +125,13 @@ mod tests {
         let file = Some(folder.join("settings.json"));
         let file = file.as_deref();
         assert_eq!(Settings::read(file), Settings::default());
-        let mut changed =
-            Settings { theme: Theme::Light, drop: false, updates: Updates::Tell, ..Settings::default() };
+        let mut changed = Settings {
+            theme: Theme::Light,
+            pack: "nord".into(),
+            drop: false,
+            updates: Updates::Tell,
+            ..Settings::default()
+        };
         let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..App::default() };
         changed.exclude(app("no.such.B", "b"), true);
         changed.exclude(app("no.such.A", "A"), true);
@@ -111,6 +147,16 @@ mod tests {
         assert!(!Settings::read(file).modules.clipboard);
         fs::write(file.unwrap(), "{").unwrap();
         assert_eq!(Settings::read(file), Settings::default());
+        assert!(own_packs(file).is_empty());
+        let themes = folder.join("themes");
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("b.json"), r##"{"name": "B", "dark": {"glass": "#000000"}}"##).unwrap();
+        fs::write(themes.join("a.json"), "{}").unwrap();
+        fs::write(themes.join("broken.json"), "{").unwrap();
+        fs::write(themes.join("notes.txt"), "{}").unwrap();
+        fs::create_dir(themes.join("folder.json")).unwrap();
+        let ids: Vec<_> = own_packs(file).iter().map(|pack| pack["id"].clone()).collect();
+        assert_eq!(ids, ["own:a", "own:b"]);
         fs::remove_dir_all(folder).unwrap();
     }
 }

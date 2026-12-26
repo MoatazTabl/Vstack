@@ -13,6 +13,7 @@ pub mod modules;
 pub mod network;
 pub mod settings;
 pub mod shortcut;
+pub mod system;
 mod ui;
 
 use std::fs::File;
@@ -75,6 +76,18 @@ pub trait System: Send + Sync {
     fn folders(&self) -> &Folders;
     /// To measure the network with, on any thread. Nothing if that can't be done here.
     fn meter(&self) -> Option<Box<dyn Meter>>;
+    /// Tells which app a program belongs to. The same as the network does.
+    fn identify(&self) -> system::Identify {
+        Box::new(vstack_monitor::app_of)
+    }
+    /// Whether the clipboard is up to this program. On GNOME an extension does that.
+    fn has_clipboard(&self) -> bool {
+        true
+    }
+    /// Something was picked in the settings.
+    fn changed(&self, _: &Settings) {}
+    /// The last window was closed. Only told on GNOME, where nothing else may be left to do.
+    fn closed(&self, _: &Settings) {}
     /// Run `vstack-net`, and pass on every line that it prints until `hear` returns false. On a thread of its own.
     fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
         let program = network::tester().map_err(|error| error.to_string())?;
@@ -134,6 +147,7 @@ pub struct Folders {
     pub settings: Option<PathBuf>,
     /// For the pictures of the user.
     pub pictures: Option<PathBuf>,
+    pub downloads: Option<PathBuf>,
     /// Emptied after each session.
     pub session: Option<PathBuf>,
 }
@@ -257,6 +271,10 @@ pub enum News {
     Traffic(u64, serde_json::Value),
     /// How much of it was used in some days.
     Usage(serde_json::Value),
+    /// The processor, memory, disks and programs, for the page that was shown with this number.
+    Monitor(u64, serde_json::Value),
+    /// What became of ending a program or so. Empty if it worked.
+    Acted(String),
     /// A result of the speed test that belongs to this.
     SpeedTest(Arc<AtomicBool>, speed::Step),
     /// Where the mouse is on the whole desktop.
@@ -376,7 +394,7 @@ pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System
             return ExitCode::FAILURE;
         }
     }
-    let has_clipboard = settings.modules.clipboard;
+    let has_clipboard = settings.modules.clipboard && system().has_clipboard();
     if has_clipboard && let Err(error) = system().switch(Module::Clipboard, true, &settings) {
         eprintln!("vstack: {error}");
         return ExitCode::FAILURE;

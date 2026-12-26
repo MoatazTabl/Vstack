@@ -7,10 +7,12 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QSettings>
 #include <QTimer>
 
 #include <winsock2.h>
+#include <ws2ipdef.h>
 #include <windows.h>
 // After windows.h.
 #include <dwmapi.h>
@@ -252,6 +254,7 @@ QJsonObject readTraffic() {
     if (GetIfTable2(&table) != NO_ERROR)
         return {};
     quint64 down = 0, up = 0;
+    QJsonArray networks;
     for (ULONG i = 0; i < table->NumEntries; ++i) {
         const MIB_IF_ROW2 &row = table->Table[i];
         // Every filter on a network has a row with the same numbers.
@@ -259,10 +262,12 @@ QJsonObject readTraffic() {
             continue;
         down += row.InOctets;
         up += row.OutOctets;
+        if (row.InOctets + row.OutOctets)
+            networks << QJsonArray{QString::fromWCharArray(row.Alias), qint64(row.InOctets), qint64(row.OutOctets)};
     }
     FreeMibTable(table);
     // Which app that was only an administrator may know.
-    return {{QStringLiteral("down"), qint64(down)}, {QStringLiteral("up"), qint64(up)}};
+    return {{QStringLiteral("down"), qint64(down)}, {QStringLiteral("up"), qint64(up)}, {QStringLiteral("networks"), networks}};
 }
 
 // Keys

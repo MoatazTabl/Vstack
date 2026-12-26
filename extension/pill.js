@@ -13,7 +13,7 @@ const TEXT_CHARS = 100;
 
 /** Shows what the next paste gives, at the top of the screen. Never takes the focus. */
 export class Pill {
-    constructor(onClick, onCancel) {
+    constructor(look, onClick, onCancel) {
         this.actor = new St.BoxLayout({style_class: 'vstack-pill', reactive: true, visible: false});
         const label = (styleClass, props) => new St.Label({style_class: styleClass, y_align: Clutter.ActorAlign.CENTER, ...props});
         this._title = label('vstack-pill-title', {text: 'Next to paste'});
@@ -47,14 +47,11 @@ export class Pill {
         this.actor.add_child(this._cancel);
         Main.uiGroup.add_child(this.actor);
 
-        this._settings = St.Settings.get();
-        this._settings.connectObject('notify::color-scheme', () => this._syncStyle(), this.actor);
-        this._syncStyle();
+        look.add(this.actor);
     }
 
     destroy() {
         this._stopTimer();
-        this._settings.disconnectObject(this.actor);
         this.actor.destroy();
     }
 
@@ -96,12 +93,5 @@ export class Pill {
         if (this._timerId)
             GLib.source_remove(this._timerId);
         this._timerId = 0;
-    }
-
-    _syncStyle() {
-        if (this._settings.color_scheme === St.SystemColorScheme.PREFER_DARK)
-            this.actor.remove_style_class_name('light');
-        else
-            this.actor.add_style_class_name('light');
     }
 }

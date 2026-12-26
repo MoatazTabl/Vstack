@@ -35,6 +35,8 @@ impl Drop for Traffic {
 struct Counted {
     down: u64,
     up: u64,
+    #[serde(default)]
+    networks: Vec<(String, u64, u64)>,
     apps: Option<Vec<App>>,
 }
 
@@ -49,12 +51,13 @@ struct App {
 
 impl Meter for Traffic {
     fn read(&mut self) -> Option<Reading> {
-        let counted: Counted = serde_json::from_slice(&qt::read_traffic()).ok()?;
+        let mut counted: Counted = serde_json::from_slice(&qt::read_traffic()).ok()?;
         let used = |App { id, name, file, down, up }| Used { id, name, icon: file, down, up };
-        let apps = counted.apps.map(|apps| apps.into_iter().map(used).collect());
+        let apps = counted.apps.take().map(|apps| apps.into_iter().map(used).collect());
         #[cfg(windows)]
         let apps = apps.or_else(|| self.apps.read());
-        Some(Reading { at: Instant::now(), down: counted.down, up: counted.up, apps })
+        let Counted { down, up, networks, .. } = counted;
+        Some(Reading { at: Instant::now(), down, up, networks, apps })
     }
     #[cfg(windows)]
     fn show_apps(&mut self) {

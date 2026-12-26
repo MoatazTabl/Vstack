@@ -1,44 +1,69 @@
 pragma Singleton
 import QtQuick
+import "packs.mjs" as Packs
 
 // Sizes and colours of the design. All sizes are logical pixels.
 QtObject {
     // Light or dark, as the user or KDE has it.
-    property bool light: false
+    property bool wantsLight: false
+    // The colours that the user picked, and those from files of the user.
+    property string packId: "vstack"
+    property var ownPacks: []
+    // Null for the design itself, whose colours are here.
+    readonly property var pack: Packs.find(packId, ownPacks, wantsLight)
+    // A pack of the user may have only one of the two.
+    readonly property bool light: pack ? Packs.isLight(pack) : wantsLight
+    // All that can be picked, with the five colours that tell them apart.
+    readonly property var packs: [{
+            id: "vstack",
+            name: "Vstack",
+            shown: wantsLight ? ["#f3f5f8", "#15191f", "#f2cf3f", "#84bdea", "#8fd0a3", "#f094ad"] : ["#11151b", "#f3f5f7", "#f6dc6b", "#a9d0ee", "#b4dcc0", "#f5b5c6"]
+        }].concat(Packs.packs.concat(ownPacks).map(({id, name, light, dark}) => {
+            const colors = wantsLight ? light : dark;
+            return {
+                id: id,
+                name: name,
+                shown: [colors.glass, colors.main, colors.code, colors.link, colors.image, colors.file]
+            };
+        }))
 
     readonly property color dark: "#15191f"  // on the solid colours, in both themes
-    readonly property color main: light ? "#15191f" : "#f3f5f7"
-    readonly property color second: light ? "#48515d" : "#c9d0d9"
-    readonly property color hint: light ? "#5b6572" : "#b9c1cc"
-    readonly property color glass: light ? "#f3f5f8" : "#11151b"
+    readonly property color main: pack ? pack.main : light ? "#15191f" : "#f3f5f7"
+    readonly property color second: pack ? pack.second : light ? "#48515d" : "#c9d0d9"
+    readonly property color hint: pack ? pack.hint : light ? "#5b6572" : "#b9c1cc"
+    readonly property color glass: pack ? pack.glass : light ? "#f3f5f8" : "#11151b"
     readonly property real glassOpacity: light ? 0.9 : 0.84  // where what is behind it is blurred
-    readonly property color code: light ? "#f2cf3f" : "#f6dc6b"
-    readonly property color link: light ? "#84bdea" : "#a9d0ee"
-    readonly property color text: light ? "#2a313b" : "#f8f9fc"
-    readonly property color image: light ? "#8fd0a3" : "#b4dcc0"
-    readonly property color file: light ? "#f094ad" : "#f5b5c6"
+    readonly property color code: pack ? pack.code : light ? "#f2cf3f" : "#f6dc6b"
+    readonly property color link: pack ? pack.link : light ? "#84bdea" : "#a9d0ee"
+    readonly property color text: pack ? pack.text : light ? "#2a313b" : "#f8f9fc"
+    readonly property color image: pack ? pack.image : light ? "#8fd0a3" : "#b4dcc0"
+    readonly property color file: pack ? pack.file : light ? "#f094ad" : "#f5b5c6"
     readonly property color quiet: over(0.13)
     readonly property color hover: over(0.08)
     // What stands out most, such as what is chosen, and what is written on it.
-    readonly property color strong: light ? "#15191f" : "#ffffff"
-    readonly property color strongInk: light ? "#ffffff" : dark
-    readonly property color strongHover: light ? fade("#ffffff", 0.14) : fade(dark, 0.1)
+    readonly property color strong: pack ? pack.main : light ? "#15191f" : "#ffffff"
+    readonly property color strongInk: pack ? pack.glass : light ? "#ffffff" : dark
+    readonly property color strongHover: pack ? fade(pack.glass, 0.12) : light ? fade("#ffffff", 0.14) : fade(dark, 0.1)
     // Behind something that slides or fills up.
     readonly property color well: light ? fade(dark, 0.1) : fade("#000000", 0.28)
-    readonly property color focus: light ? "#1f6fb5" : link
+    readonly property color focus: pack ? pack.linkInk : light ? "#1f6fb5" : link
     // The same colours as text, which has to be darker on a light panel.
-    readonly property color codeInk: light ? "#745600" : code
-    readonly property color linkInk: light ? "#1c5c93" : link
-    readonly property color imageInk: light ? "#1f6a3a" : image
-    readonly property color fileInk: light ? "#a42f55" : file
+    readonly property color codeInk: pack ? pack.codeInk : light ? "#745600" : code
+    readonly property color linkInk: pack ? pack.linkInk : light ? "#1c5c93" : link
+    readonly property color imageInk: pack ? pack.imageInk : light ? "#1f6a3a" : image
+    readonly property color fileInk: pack ? pack.fileInk : light ? "#a42f55" : file
     // The parts of code, by the names that face.rs gives them.
     readonly property var syntax:({
             keyword: fileInk,
             "function": linkInk,
             text: imageInk,
             number: codeInk,
-            comment: light ? hint : "#aab4c0"
+            comment: light || pack ? hint : "#aab4c0"
         })
+    // The numbers of the lines of code, and what is behind them, where the code goes under them.
+    readonly property color lineInk: light || pack ? hint : "#aab4c0"
+    readonly property color lineBack: pack ? Packs.mix(pack.glass, pack.main, 0.07) : light ? "#e7eaee" : "#20242a"
+    readonly property color lineChosen: pack ? Packs.mix(pack.glass, pack.code, light ? 0.34 : 0.25) : light ? "#f1e2a0" : "#4b4838"
     readonly property string sans: "Inter Variable"
     readonly property string mono: "JetBrains Mono"
 

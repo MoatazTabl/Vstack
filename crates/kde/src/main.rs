@@ -1,6 +1,5 @@
 //! Vstack for KDE Plasma on Wayland. What it does is in `vstack-app`, and the interface is in `ui/`.
 
-mod apps;
 mod bus;
 mod clipboard;
 mod desktop;
@@ -8,10 +7,8 @@ mod graphics;
 mod paste;
 mod pointer;
 mod shortcut;
-mod speed;
 mod state;
 mod stop;
-mod traffic;
 mod tray;
 
 use std::fs::File;
@@ -27,7 +24,10 @@ use vstack_app::modules::Module;
 use vstack_app::network::Meter;
 use vstack_app::pause::Pause;
 use vstack_app::settings::Settings;
+use vstack_app::system::Identify;
 use vstack_app::{App, Folders, Mailbox, Order, Request, Start, System, lock};
+
+use vstack_linux::{apps, session, speed, traffic};
 
 use stop::Stop;
 
@@ -127,11 +127,11 @@ impl System for Kde {
     }
 
     fn notify(&self, text: &str) {
-        bus::notify(text);
+        session::notify(text);
     }
 
     fn open_link(&self, address: String, token: String) {
-        bus::open_link(address, token);
+        session::open_link(address, token);
     }
 
     fn ask_shortcut(&self) {
@@ -176,6 +176,10 @@ impl System for Kde {
 
     fn meter(&self) -> Option<Box<dyn Meter>> {
         Some(Box::new(traffic::Traffic::start()))
+    }
+
+    fn identify(&self) -> Identify {
+        vstack_linux::identify()
     }
 
     fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {

@@ -1,0 +1,23 @@
+[package]
+name = "vstack-monitor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vstack-logic = { path = "../logic" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Reads processors, memory, disks and programs on every system, each of which has its own way. The last version for
+# the Rust that Vstack needs.
+sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk", "component", "user"] }
+
+[target.'cfg(unix)'.dependencies]
+# Signals and priorities, and NVIDIA's library, which is only loaded where it is.
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Graphics cards, the battery and priorities.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_System_Performance", "Win32_System_Power", "Win32_System_Threading",
+] }

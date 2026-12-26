@@ -1,0 +1,37 @@
+[Unit]
+Description=Network use of each app, for Vstack
+CollectMode=inactive-or-failed
+
+[Service]
+# Ends when Vstack does, or when its network module is turned off.
+ExecStart=/usr/bin/vstack-traffic
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+# Not root. The only rights are to count in the kernel, and the only connection is the one it was started for.
+DynamicUser=yes
+AmbientCapabilities=CAP_BPF CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+MemoryMax=64M
+SystemCallArchitectures=native
+SystemCallFilter=@system-service bpf
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=bpf

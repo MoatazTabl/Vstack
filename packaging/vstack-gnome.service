@@ -1,0 +1,17 @@
+[Unit]
+Description=Vstack counts the use of the network on GNOME
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+# Ends at once if the network module is off.
+ExecStart=/usr/bin/vstack-gnome --background
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+# No network: only local sockets, for D-Bus and Wayland, and questions to the kernel about connections.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=graphical-session.target

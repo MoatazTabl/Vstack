@@ -374,14 +374,14 @@ Item {
                         }
                         // The numbers stay in view, so the code goes under them.
                         Rectangle {
-                            color: line.chosen ? (Theme.light ? "#f1e2a0" : "#4b4838") : Theme.light ? "#e7eaee" : "#20242a"
+                            color: line.chosen ? Theme.lineChosen : Theme.lineBack
                             height: 22
                             visible: code.contentX > 0
                             width: 34
                             x: code.contentX
                         }
                         Text {
-                            color: line.chosen ? Theme.codeInk : Theme.light ? Theme.hint : "#aab4c0"
+                            color: line.chosen ? Theme.codeInk : Theme.lineInk
                             font.family: Theme.mono
                             font.pixelSize: 12
                             font.weight: 500

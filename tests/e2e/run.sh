@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 if [ $# -lt 2 ]; then
     out="${1:-$(mktemp -d)}"
     glib-compile-schemas --strict extension/schemas
-    PATH="$PATH:$HOME/.cargo/bin" cargo build -q --release --locked -p vstack-daemon
+    PATH="$PATH:$HOME/.cargo/bin" cargo build -q --release --locked -p vstack-daemon -p vstack-gnome
     failed=0
     "$0" "$out" corners & a=$!
     "$0" "$out" behaviour & b=$!
@@ -14,12 +14,16 @@ if [ $# -lt 2 ]; then
     "$0" "$out" clipboard & d=$!
     "$0" "$out" daemon & e=$!
     "$0" "$out" order & f=$!
+    "$0" "$out" look & g=$!
+    "$0" "$out" window & h=$!
     wait $a || failed=1
     wait $b || failed=1
     wait $c || failed=1
     wait $d || failed=1
     wait $e || failed=1
     wait $f || failed=1
+    wait $g || failed=1
+    wait $h || failed=1
     "$0" "$out" latency || failed=1  # alone, so nothing else skews the timing
     echo "output: $out"
     exit $failed
@@ -44,6 +48,9 @@ ln -s "$PWD/tests/e2e" "$XDG_DATA_HOME/gnome-shell/extensions/vstack-e2e@local"
 dev/dbus-service.sh "$D/daemon"
 ln -s "$PWD/target/release/vstack-daemon" "$D/daemon"  # a test takes this link away to keep the daemon down
 export E2E_DAEMON="$D/daemon"
+mkdir -p "$XDG_DATA_HOME/applications"
+sed "s|/usr/bin|$PWD/target/release|" packaging/gnome/io.github.MoatazTabl.Vstack.desktop \
+    > "$XDG_DATA_HOME/applications/io.github.MoatazTabl.Vstack.desktop"
 dbus-run-session bash -c '
     gsettings set org.gnome.shell enabled-extensions "[\"vstack@moataztabl.github.io\", \"vstack-e2e@local\"]"
     gsettings set org.gnome.shell welcome-dialog-last-shown-version 999

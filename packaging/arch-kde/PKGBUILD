@@ -24,7 +24,7 @@ prepare() {
 
 build() {
     cd "$_root"
-    cargo build --frozen --release --target-dir "$srcdir/target" -p vstack-daemon -p vstack-kde -p vstack-net
+    cargo build --frozen --release --target-dir "$srcdir/target" -p vstack-daemon -p vstack-kde -p vstack-net -p vstack-traffic
 }
 
 check() {
@@ -34,7 +34,7 @@ check() {
 
 package() {
     cd "$_root"
-    install -Dm755 "$srcdir"/target/release/vstack-{daemon,kde,net} -t "$pkgdir/usr/bin"
+    install -Dm755 "$srcdir"/target/release/vstack-{daemon,kde,net,traffic} -t "$pkgdir/usr/bin"
     install -Dm644 packaging/io.github.MoatazTabl.Vstack.service -t "$pkgdir/usr/share/dbus-1/services"
     install -Dm644 packaging/io.github.MoatazTabl.Vstack.desktop -t "$pkgdir/usr/share/applications"
     local name=io.github.MoatazTabl.Vstack icons="$pkgdir/usr/share/icons/hicolor"
@@ -42,6 +42,10 @@ package() {
     install -Dm644 assets/icons/vstack-tray.svg "$icons/symbolic/apps/$name-symbolic.svg"
     install -Dm644 assets/icons/vstack-tray-paused.svg "$icons/symbolic/apps/$name-paused-symbolic.svg"
     install -Dm644 packaging/vstack-{daemon,kde,net}.service -t "$pkgdir/usr/lib/systemd/user"
+    # Counts for the network page. Only runs while Vstack is connected to its socket.
+    install -Dm644 packaging/vstack-traffic{.socket,@.service} -t "$pkgdir/usr/lib/systemd/system"
+    install -d "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
+    ln -s ../vstack-traffic.socket -t "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
     # Of the fonts that are inside the program.
     install -Dm644 ui/fonts/*-LICENSE.txt -t "$pkgdir/usr/share/licenses/$pkgname"
     # Starts with every KDE session.

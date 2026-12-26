@@ -14,7 +14,7 @@ use serde_json::Value;
 use vstack_logic::speed::{Step, Test};
 use vstack_logic::state;
 use vstack_logic::traffic::{Reading, Speeds};
-use vstack_logic::usage::Usage;
+use vstack_logic::usage::{Limits, Usage};
 
 use crate::{Mailbox, News, lock, system, ui};
 
@@ -35,8 +35,12 @@ pub trait Meter {
 enum Ask {
     /// Send speeds with this number, or none.
     Speeds(Option<u64>),
-    /// Send what was used in this many days.
-    Usage(i64),
+    /// Send what was used in this many days, or only on this one of them, with the graph of all or of an app.
+    Usage(i64, Option<i64>, Option<String>),
+    /// When to warn.
+    Limits(Limits),
+    /// Save everything as a table.
+    Table,
     Apps,
     Clear,
 }
@@ -54,10 +58,10 @@ pub struct Network {
 }
 
 impl Network {
-    pub fn new(mailbox: Mailbox) -> Self {
+    pub fn new(mailbox: Mailbox, limits: Limits) -> Self {
         let (asks, asked) = mpsc::channel();
         let news = mailbox.clone();
-        thread::spawn(move || measure(&news, &asked));
+        thread::spawn(move || measure(&news, &asked, limits));
         let kept = file("speed-test.json").and_then(|file| std::fs::read_to_string(file).ok());
         let test = kept.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         Self { mailbox, number: 0, is_visible: false, asks, test, cancelled: Arc::default() }
@@ -79,8 +83,16 @@ impl Network {
         self.ask(Ask::Apps);
     }
 
-    pub fn show_usage(&self, days: i64) {
-        self.ask(Ask::Usage(days.clamp(1, 366)));
+    pub fn show_usage(&self, days: i64, day: Option<i64>, app: Option<String>) {
+        self.ask(Ask::Usage(days.clamp(1, 366), day, app));
+    }
+
+    pub fn limit(&self, limits: Limits) {
+        self.ask(Ask::Limits(limits));
+    }
+
+    pub fn save_table(&self) {
+        self.ask(Ask::Table);
     }
 
     pub fn clear(&self) {
@@ -154,7 +166,7 @@ fn save(name: &str, text: &str) {
     }
 }
 
-fn measure(news: &Mailbox, asked: &Receiver<Ask>) {
+fn measure(news: &Mailbox, asked: &Receiver<Ask>, mut limits: Limits) {
     // If the module is turned on again quickly, the last thread may still have to save.
     static ONLY: Mutex<()> = Mutex::new(());
     let _only = lock(&ONLY);
@@ -165,7 +177,14 @@ fn measure(news: &Mailbox, asked: &Receiver<Ask>) {
     let mut shown: Option<(u64, Speeds)> = None;
     loop {
         if let Some(reading) = meter.read() {
-            is_new |= usage.add(ui::today(), &reading);
+            let today = ui::today();
+            if usage.add(today, &reading) {
+                is_new = true;
+                let (_, _, day) = date(today);
+                for text in usage.warn(limits, today, today - i64::from(day) + 1) {
+                    system().notify(&text);
+                }
+            }
             if let Some((number, speeds)) = &mut shown
                 && let Some(speeds) = speeds.add(reading)
             {
@@ -183,7 +202,11 @@ fn measure(news: &Mailbox, asked: &Receiver<Ask>) {
                     shown = number.map(|number| (number, Speeds::default()));
                     break;
                 }
-                Ok(Ask::Usage(days)) => news.send(News::Usage(usage.show(ui::today(), days))),
+                Ok(Ask::Usage(days, day, app)) => {
+                    news.send(News::Usage(usage.show(ui::today(), days, day, app.as_deref())));
+                }
+                Ok(Ask::Limits(new)) => limits = new,
+                Ok(Ask::Table) => save_table(&usage),
                 Ok(Ask::Apps) => {
                     meter.show_apps();
                     break;
@@ -203,6 +226,43 @@ fn measure(news: &Mailbox, asked: &Receiver<Ask>) {
             }
         }
     }
+}
+
+/// The year, month and day of the number of a day, which are those of the Julian calendar of astronomers.
+fn date(number: i64) -> (i64, u32, u32) {
+    // See "Julian day" in the Explanatory Supplement to the Astronomical Almanac.
+    let mut l = number + 68569;
+    let n = 4 * l / 146_097;
+    l -= (146_097 * n + 3) / 4;
+    let i = 4000 * (l + 1) / 1_461_001;
+    l = l - 1461 * i / 4 + 31;
+    let j = 80 * l / 2447;
+    let day = l - 2447 * j / 80;
+    l = j / 11;
+    (100 * (n - 49) + i + l, (j + 2 - 12 * l) as u32, day as u32)
+}
+
+/// As a file for other programs, beside what the user downloads.
+fn save_table(usage: &Usage) {
+    let written = |number| {
+        let (year, month, day) = date(number);
+        format!("{year}-{month:02}-{day:02}")
+    };
+    let saved =
+        system().folders().downloads.as_ref().ok_or("there is no folder for it".to_string()).and_then(
+            |folder| {
+                let name = format!("vstack-network-{}.csv", written(ui::today()));
+                let file = folder.join(name);
+                std::fs::create_dir_all(folder)
+                    .and_then(|()| std::fs::write(&file, usage.table(written)))
+                    .map(|()| file)
+                    .map_err(|error| error.to_string())
+            },
+        );
+    system().notify(&match saved {
+        Ok(file) => format!("Saved as {}", file.display()),
+        Err(error) => format!("The network use could not be saved: {error}"),
+    });
 }
 
 /// `vstack-net`, which is beside our own program.
@@ -226,4 +286,16 @@ pub fn run_tester(program: &Path, hear: &mut dyn FnMut(&str) -> bool) -> Result<
     }
     let _ = child.kill();
     child.wait().map(drop).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_have_dates() {
+        assert_eq!(date(2_440_588), (1970, 1, 1));
+        assert_eq!(date(2_460_370), (2024, 2, 29));
+        assert_eq!(date(2_461_401), (2026, 12, 26));
+    }
 }

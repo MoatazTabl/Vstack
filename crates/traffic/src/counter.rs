@@ -1,240 +1,241 @@
-//! The helper itself, which runs as an administrator.
+//! The helper itself, which runs as an administrator. Windows tells it about each packet: which program, and how long.
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
 
-use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
-use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetPerTcp6ConnectionEStats, GetPerTcpConnectionEStats, MIB_TCP_STATE_ESTAB,
-    MIB_TCP6ROW, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_LH, MIB_TCPROW_OWNER_PID, SetPerTcp6ConnectionEStats,
-    SetPerTcpConnectionEStats, TCP_ESTATS_DATA_ROD_v0, TCP_ESTATS_DATA_RW_v0,
-    TCP_TABLE_OWNER_PID_CONNECTIONS, TcpConnectionEstatsData,
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, WAIT_OBJECT_0};
+use windows_sys::Win32::Storage::FileSystem::{SECURITY_ANONYMOUS, SYNCHRONIZE};
+use windows_sys::Win32::System::Diagnostics::Etw::{
+    CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
+    EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
+    EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, ProcessTrace,
+    StartTraceW, TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
 };
-use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-use windows_sys::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject,
 };
+use windows_sys::core::GUID;
 
-use crate::Used;
+use crate::client::wide;
+use crate::{Used, event};
+
+/// Microsoft-Windows-Kernel-Network, and its events for IPv4 and IPv6.
+const NETWORK: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
+const BOTH: u64 = 0x10 | 0x20;
 
 /// Until the pipe ends.
 pub fn answer_questions(pipe: &str) -> io::Result<()> {
     // Without rights for the other side: it must never be able to act as an administrator.
     let mut pipe =
         OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_ANONYMOUS).open(pipe)?;
-    let mut counter = Counter::default();
+    let _trace = Trace::start()?;
     let mut question = [0];
     loop {
         pipe.read_exact(&mut question)?;
-        let mut answer = serde_json::to_vec(&counter.count())?;
+        let used = sums().count();
+        let mut answer = serde_json::to_vec(&used)?;
         answer.push(b'\n');
         pipe.write_all(&answer)?;
     }
 }
 
-/// A connection, the way Windows wants to hear about it.
-#[derive(Clone, Copy)]
-enum Row {
-    V4(MIB_TCPROW_LH),
-    V6(MIB_TCP6ROW),
-}
+static SUMS: LazyLock<Mutex<Sums>> = LazyLock::new(Mutex::default);
 
-/// Both ends, and the process.
-type Key = (IpAddr, u32, IpAddr, u32, u32);
-
-struct Known {
-    row: Row,
-    /// The path of its program, if that is known.
-    program: Option<String>,
-    down: u64,
-    up: u64,
-    /// Whether nobody counted this before.
-    is_ours: bool,
+fn sums() -> MutexGuard<'static, Sums> {
+    SUMS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Default)]
-struct Counter {
-    known: HashMap<Key, Known>,
-    /// By program, also over connections that are closed by now.
-    sums: HashMap<String, (u64, u64)>,
+struct Sums {
+    processes: HashMap<u32, Process>,
+    /// By program, also of those that have ended.
+    programs: HashMap<String, (u64, u64)>,
 }
 
-impl Counter {
+struct Process {
+    /// While this is open, Windows gives its number to no other.
+    handle: Option<OwnedHandle>,
+    program: Option<String>,
+    has_ended: bool,
+}
+
+impl Sums {
+    fn add(&mut self, packet: event::Packet) {
+        let process = self.processes.entry(packet.process).or_insert_with(|| {
+            let handle = open(packet.process);
+            let program = path(packet.process, handle.as_ref());
+            Process { handle, program, has_ended: false }
+        });
+        if let Some(program) = &process.program {
+            if !self.programs.contains_key(program) {
+                self.programs.insert(program.clone(), (0, 0));
+            }
+            if let Some(sum) = self.programs.get_mut(program) {
+                sum.0 += packet.down;
+                sum.1 += packet.up;
+            }
+        }
+    }
+
     fn count(&mut self) -> Vec<Used> {
-        let mut open = HashMap::new();
-        for (key, row) in rows() {
-            let known = self.known.remove(&key).or_else(|| begin(row, key.4));
-            let Some(mut known) = known else { continue };
-            if let Some((down, up)) = row.bytes()
-                && let Some(program) = &known.program
-            {
-                let sum = self.sums.entry(program.clone()).or_default();
-                sum.0 += down.saturating_sub(known.down);
-                sum.1 += up.saturating_sub(known.up);
-                (known.down, known.up) = (down, up);
-            }
-            open.insert(key, known);
-        }
-        self.known = open;
-        self.sums.iter().map(|(program, (down, up))| (program.clone(), *down, *up)).collect()
+        // Packets arrive up to a second late, so one that has ended stays until the next time.
+        self.processes.retain(|number, process| {
+            // SAFETY: the handle is open.
+            let is_over = |handle: &OwnedHandle| unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) };
+            let has_ended = match &process.handle {
+                Some(handle) => is_over(handle) == WAIT_OBJECT_0,
+                None => *number != SYSTEM, // unknown, so look again
+            };
+            !has_ended || !std::mem::replace(&mut process.has_ended, true)
+        });
+        self.programs.iter().map(|(program, (down, up))| (program.clone(), *down, *up)).collect()
     }
 }
 
-impl Drop for Counter {
+/// Windows sends the events as long as this lives.
+struct Trace {
+    name: Vec<u16>,
+    reader: Option<JoinHandle<()>>,
+}
+
+/// With room for the name, which Windows writes behind it.
+#[repr(C)]
+struct Settings {
+    properties: EVENT_TRACE_PROPERTIES,
+    name: [u16; 128],
+}
+
+impl Settings {
+    fn new() -> Self {
+        let mut properties = EVENT_TRACE_PROPERTIES::default();
+        properties.Wnode.BufferSize = size_of::<Self>() as u32;
+        properties.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+        properties.Wnode.ClientContext = 1; // the usual clock
+        properties.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+        properties.BufferSize = 64; // KB
+        properties.MinimumBuffers = 8;
+        properties.MaximumBuffers = 64;
+        properties.FlushTimer = 1; // second
+        properties.LoggerNameOffset = std::mem::offset_of!(Self, name) as u32;
+        Self { properties, name: [0; 128] }
+    }
+}
+
+fn check(result: u32) -> io::Result<()> {
+    if result == ERROR_SUCCESS { Ok(()) } else { Err(io::Error::from_raw_os_error(result as i32)) }
+}
+
+impl Trace {
+    fn start() -> io::Result<Self> {
+        let mut session = 0;
+        // SAFETY: only writes the number.
+        if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Each user who is logged in has another one.
+        let mut trace = Self { name: wide(format!("Vstack network use {session}")), reader: None };
+        // It goes on if a helper was killed.
+        trace.stop();
+        let (mut settings, mut handle) = (Settings::new(), CONTROLTRACE_HANDLE::default());
+        // SAFETY: the name ends with 0, and the settings tell their size, with the room for the name.
+        check(unsafe { StartTraceW(&mut handle, trace.name.as_ptr(), (&raw mut settings).cast()) })?;
+        // SAFETY: the trace was just started. If there is an error, it ends when `trace` is dropped.
+        check(unsafe {
+            let level = TRACE_LEVEL_INFORMATION as u8;
+            EnableTraceEx2(
+                handle,
+                &NETWORK,
+                EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                level,
+                BOTH,
+                0,
+                0,
+                ptr::null(),
+            )
+        })?;
+        let mut file = EVENT_TRACE_LOGFILEW { LoggerName: trace.name.as_mut_ptr(), ..Default::default() };
+        file.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        file.Anonymous2.EventRecordCallback = Some(hear);
+        // SAFETY: the name lives as long as the trace.
+        let reader = unsafe { OpenTraceW(&mut file) };
+        if reader.Value == u64::MAX {
+            return Err(io::Error::last_os_error());
+        }
+        trace.reader = Some(thread::spawn(move || {
+            // SAFETY: it is open, and closed once. This returns when the trace is stopped.
+            unsafe {
+                ProcessTrace(&reader, 1, ptr::null(), ptr::null());
+                CloseTrace(reader);
+            }
+        }));
+        Ok(trace)
+    }
+
+    fn stop(&self) {
+        let mut settings = Settings::new();
+        // SAFETY: as in `start`. An error means that there is none.
+        unsafe {
+            let any = CONTROLTRACE_HANDLE::default();
+            ControlTraceW(any, self.name.as_ptr(), (&raw mut settings).cast(), EVENT_TRACE_CONTROL_STOP);
+        }
+    }
+}
+
+impl Drop for Trace {
     fn drop(&mut self) {
-        for known in self.known.values().filter(|known| known.is_ours) {
-            known.row.set_counted(false);
+        self.stop();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
         }
     }
 }
 
-/// Windows only counts for a connection once somebody wants that.
-fn begin(row: Row, process: u32) -> Option<Known> {
-    let is_ours = !row.is_counted()?;
-    if is_ours && !row.set_counted(true) {
-        return None;
-    }
-    let (down, up) = row.bytes().unwrap_or_default();
-    Some(Known { row, program: program_of(process), down, up, is_ours })
-}
-
-fn size<T>() -> u32 {
-    size_of::<T>() as u32
-}
-
-impl Row {
-    fn is_counted(&self) -> Option<bool> {
-        let mut settings = TCP_ESTATS_DATA_RW_v0::default();
-        let to = (&raw mut settings).cast::<u8>();
-        let length = size::<TCP_ESTATS_DATA_RW_v0>();
-        let (none, kind) = (ptr::null_mut(), TcpConnectionEstatsData);
-        // SAFETY: the row is a whole one, and only as much is written as there is room for.
-        let result = unsafe {
-            match self {
-                Self::V4(row) => GetPerTcpConnectionEStats(row, kind, to, 0, length, none, 0, 0, none, 0, 0),
-                Self::V6(row) => GetPerTcp6ConnectionEStats(row, kind, to, 0, length, none, 0, 0, none, 0, 0),
-            }
-        };
-        (result == NO_ERROR).then_some(settings.EnableCollection as u8 != 0)
-    }
-
-    fn set_counted(&self, on: bool) -> bool {
-        let settings = TCP_ESTATS_DATA_RW_v0 { EnableCollection: on as _ };
-        let from = (&raw const settings).cast::<u8>();
-        let length = size::<TCP_ESTATS_DATA_RW_v0>();
-        // SAFETY: both are whole, and only read.
-        let result = unsafe {
-            match self {
-                Self::V4(row) => SetPerTcpConnectionEStats(row, TcpConnectionEstatsData, from, 0, length, 0),
-                Self::V6(row) => SetPerTcp6ConnectionEStats(row, TcpConnectionEstatsData, from, 0, length, 0),
-            }
-        };
-        result == NO_ERROR
-    }
-
-    /// Received and sent.
-    fn bytes(&self) -> Option<(u64, u64)> {
-        let mut data = TCP_ESTATS_DATA_ROD_v0::default();
-        let to = (&raw mut data).cast::<u8>();
-        let length = size::<TCP_ESTATS_DATA_ROD_v0>();
-        let (none, kind) = (ptr::null_mut(), TcpConnectionEstatsData);
-        // SAFETY: as in `is_counted`.
-        let result = unsafe {
-            match self {
-                Self::V4(row) => GetPerTcpConnectionEStats(row, kind, none, 0, 0, none, 0, 0, to, 0, length),
-                Self::V6(row) => GetPerTcp6ConnectionEStats(row, kind, none, 0, 0, none, 0, 0, to, 0, length),
-            }
-        };
-        (result == NO_ERROR).then_some((data.DataBytesIn, data.DataBytesOut))
-    }
-}
-
-/// All open connections to other computers.
-fn rows() -> Vec<(Key, Row)> {
-    let mut found = Vec::new();
-    for row in table::<MIB_TCPROW_OWNER_PID>(AF_INET.into()) {
-        // The bytes are in the order of the network already.
-        let address = |address: u32| IpAddr::from(Ipv4Addr::from(address.to_ne_bytes()));
-        let (own, other) = (address(row.dwLocalAddr), address(row.dwRemoteAddr));
-        if row.dwState != MIB_TCP_STATE_ESTAB as u32 || other.is_loopback() || own == other {
-            continue;
+unsafe extern "system" fn hear(record: *mut EVENT_RECORD) {
+    // SAFETY: Windows gives a whole one, whose data has this length.
+    let (number, data) = unsafe {
+        let record = &*record;
+        if record.UserData.is_null() {
+            return;
         }
-        let mut same = MIB_TCPROW_LH {
-            dwLocalAddr: row.dwLocalAddr,
-            dwLocalPort: row.dwLocalPort,
-            dwRemoteAddr: row.dwRemoteAddr,
-            dwRemotePort: row.dwRemotePort,
-            ..Default::default()
-        };
-        same.Anonymous.dwState = row.dwState;
-        found.push(((own, row.dwLocalPort, other, row.dwRemotePort, row.dwOwningPid), Row::V4(same)));
+        let data = std::slice::from_raw_parts(record.UserData.cast::<u8>(), record.UserDataLength.into());
+        (record.EventHeader.EventDescriptor.Id, data)
+    };
+    if let Some(packet) = event::read(number, data) {
+        sums().add(packet);
     }
-    for row in table::<MIB_TCP6ROW_OWNER_PID>(AF_INET6.into()) {
-        let (own, other) =
-            (Ipv6Addr::from(row.ucLocalAddr).to_canonical(), Ipv6Addr::from(row.ucRemoteAddr).to_canonical());
-        if row.dwState != MIB_TCP_STATE_ESTAB as u32 || other.is_loopback() || own == other {
-            continue;
-        }
-        let mut same = MIB_TCP6ROW {
-            State: MIB_TCP_STATE_ESTAB,
-            dwLocalScopeId: row.dwLocalScopeId,
-            dwLocalPort: row.dwLocalPort,
-            dwRemoteScopeId: row.dwRemoteScopeId,
-            dwRemotePort: row.dwRemotePort,
-            ..Default::default()
-        };
-        same.LocalAddr.u.Byte = row.ucLocalAddr;
-        same.RemoteAddr.u.Byte = row.ucRemoteAddr;
-        found.push(((own, row.dwLocalPort, other, row.dwRemotePort, row.dwOwningPid), Row::V6(same)));
-    }
-    found
 }
 
-/// `T` has to be the row that Windows uses for this family.
-fn table<T: Copy>(family: u32) -> Vec<T> {
-    let mut length = 0;
-    // For alignment. Starts with the number of rows.
-    let mut buffer: Vec<u32> = Vec::new();
-    loop {
-        let to = if buffer.is_empty() { ptr::null_mut() } else { buffer.as_mut_ptr().cast::<c_void>() };
-        // SAFETY: `length` is the size of the buffer, and is 0 for none.
-        let result =
-            unsafe { GetExtendedTcpTable(to, &mut length, 0, family, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) };
-        match result {
-            NO_ERROR if !buffer.is_empty() => break,
-            // There may be more the next time.
-            ERROR_INSUFFICIENT_BUFFER => buffer = vec![0; length as usize / 4 + 256],
-            _ => return Vec::new(),
-        }
-        length = (buffer.len() * 4) as u32;
+/// Windows itself, such as shared folders. It has no file.
+const SYSTEM: u32 = 4;
+
+fn open(process: u32) -> Option<OwnedHandle> {
+    // SAFETY: the handle is closed by its owner.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, process);
+        (!handle.is_null()).then(|| OwnedHandle::from_raw_handle(handle))
     }
-    let count = (buffer[0] as usize).min((buffer.len() - 1) * 4 / size_of::<T>());
-    // SAFETY: the rows come after their number, all their parts are aligned like that, and there is room for so many.
-    unsafe { std::slice::from_raw_parts(buffer.as_ptr().add(1).cast::<T>(), count) }.to_vec()
+}
+
+fn path(process: u32, handle: Option<&OwnedHandle>) -> Option<String> {
+    if process == SYSTEM {
+        return Some("System".into());
+    }
+    let mut path = vec![0; 32 << 10];
+    let mut length = path.len() as u32;
+    // SAFETY: the handle is open, and the length is that of the buffer.
+    let is_known =
+        unsafe { QueryFullProcessImageNameW(handle?.as_raw_handle(), 0, path.as_mut_ptr(), &mut length) }
+            != 0;
+    is_known.then(|| String::from_utf16_lossy(&path[..length as usize]))
 }
 
 pub(crate) fn program_of(process: u32) -> Option<String> {
-    if process == 4 {
-        return Some("System".into()); // Windows itself, such as shared folders. It has no file.
-    }
-    // SAFETY: the handle is closed by its owner, and the length is that of the buffer.
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
-        if handle.is_null() {
-            return None;
-        }
-        let handle = OwnedHandle::from_raw_handle(handle);
-        let mut path = vec![0; 32 << 10];
-        let mut length = path.len() as u32;
-        let is_known =
-            QueryFullProcessImageNameW(handle.as_raw_handle(), 0, path.as_mut_ptr(), &mut length) != 0;
-        is_known.then(|| String::from_utf16_lossy(&path[..length as usize]))
-    }
+    path(process, open(process).as_ref())
 }

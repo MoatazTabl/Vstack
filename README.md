@@ -12,8 +12,9 @@ Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 5
 | 2 | Real copy and paste, with or without formatting | Done |
 | 3 | Stored history, full search, automatic checks | Done |
 | 4 | A stable base: checks that pass, more secrets recognised, version 0.1 | Next |
-| 5 | The shell: every feature becomes a module that can be turned off | Works on KDE and macOS. Translations are planned |
-| 6 | Network: the speed and use of each app, and a speed test | Works on KDE. New on macOS and Windows, and not tried there yet |
+| 5 | The shell: every feature becomes a module that can be turned off | Works on KDE, GNOME and macOS. Translations are planned |
+| 6 | Network: the speed and use of each app, and a speed test | Works on KDE and GNOME. New on macOS and Windows, and not tried on real ones yet |
+| 6b | System: processor, memory, disks, graphics, battery and programs | Works on KDE and GNOME. New on macOS and Windows, and not tried on real ones yet |
 | 7 | File shelf | Planned |
 | 8 | Send and receive with LocalSend | Planned |
 | 9 | Flyouts for media, volume and lock keys | Planned |
@@ -44,10 +45,19 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **QR code:** "Show QR code" in the actions (Tab) lets a phone scan a link or a text of up to about 1,000 letters, or half of that in Arabic. Short ones have the logo in the middle. It is made on your computer, so it needs no network. Passwords and keys don't have it.
 - **Links:** open one in your browser from its actions, or paste it without the tracking codes that Vstack knows, such as `utm_source`. The saved copy stays as it was.
 - **Modules:** the settings have a page to turn the clipboard off. Nothing is saved then, and the shortcut is free for other programs. The history stays, but passwords and keys that aren't pinned are deleted at once.
-- **Network:** a page in Toolbelt shows how fast the network is used now, and how much each app and the whole computer used today and in the last 7 or 30 days. "Test speed" measures latency, download and upload. This module is off at first.
+- **Network:** a page in Toolbelt shows how fast the network is used now, and how much each app and the whole computer used today and in the last 7, 30 or 90 days. Click a day or an app in the graph to see only that. "Test speed" measures latency, also while the line is busy, download and upload. "Warnings and more" tells you when the computer or an app used more than you want, or when a new app uses the network, and saves everything as a CSV file. This module is off at first.
+- **System:** another page shows what the processor, memory, disks, graphics cards and battery do. Click one for details. Below are your apps with their processor, memory, disk and network use, or every program, also as a tree. Search and sort them, and click one to quit it, force it to quit, send it a signal, follow it, or change its priority. It only looks while the page is open, and is off at first too.
+- **What the system page can't show:** Linux only tells root how many watts the processor uses, and Windows only tells administrators the temperature. On Windows there are no signals.
 - **Tray icon:** a click opens Toolbelt, the window with every module. Its menu can open the clipboard history, pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
-- **Theme:** light, dark, or like KDE. You can pick one in the settings.
+- **Themes:** light, dark, or like the system, each in the colors of Vstack or of one of 11 packs: Catppuccin, Dracula, Everforest, Flexoki, Gruvbox, Kanagawa, Nord, Rosé Pine, Solarized, Tokyo Night and High contrast. Pick them on the page "Themes" of the settings, or on GNOME in the preferences of the extension.
+- **Your own theme:** put a file such as `~/.config/vstack/themes/mine.json` beside the settings (`themes` in Vstack's settings folder on Windows and macOS). It is listed after the others when you open the settings again:
+
+  ```json
+  {"name": "Mine", "dark": {"glass": "#102030", "main": "#ffffff", "code": "#ffee00", "link": "#00eeff", "image": "#00ff88", "file": "#ff66aa"}}
+  ```
+
+  `glass` is the background and `main` the text. `light` can be there too, with colors for light windows, and `second`, `hint` and `text` for the quieter text and for copies of text. Colors that would be hard to read as text are made lighter or darker.
 - **Settings:** the shortcut, the theme, how much history to keep, whether to hide passwords, keys and one-time codes, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
 - **Shortcut:** click "Change" and press the new keys. Vstack names what uses them already, and only takes them if you want that. Keys that are needed to type, copy or paste are refused.
 - **Excluded apps:** copies made in these apps are never saved. Wayland doesn't tell which app a copy comes from, so Vstack goes by the app that has the focus, or had it half a second before.
@@ -93,6 +103,7 @@ Log out and back in, then turn it on:
 gnome-extensions enable vstack@moataztabl.github.io
 ```
 
+- **Network and system:** open the app "Toolbelt", or press the button with the dots in the popup. It is the same window as on KDE, so the package needs Qt. Both pages are off at first.
 - **Update:** `git pull`, then `makepkg -si` again, and log out and back in.
 - **Remove:** `sudo pacman -R vstack`. Your history stays in `~/.local/share/vstack`, so delete that folder too if you don't want it.
 - **New GNOME version:** CachyOS gets new GNOME versions early. pacman won't update to GNOME 52 while this Vstack is installed, because it hasn't been tested there. Update Vstack first, or remove it.
@@ -173,11 +184,12 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
 - Deleted copies are overwritten in the file after about 10 seconds, so you can still undo it until then. If the background service stops before that, they are overwritten when it starts again. Backups and SSDs may still hold old data.
 - A damaged history file is kept as `history-damaged-1.db` in the same folder. Vstack never changes or deletes it, not even with "Clear all", so remove it yourself when you don't need it.
-- Vstack itself never uses the network. On Linux its services aren't allowed to: for the network page the popup's service may only ask the kernel how much each connection carried. Two separate small programs do, and they know nothing about your copies:
+- Vstack itself never uses the network. On Linux its services aren't allowed to: for the network page the popup's service may only ask how much each connection carried. Two separate small programs do, and they know nothing about your copies:
   - `vstack-net` runs only while you test the speed. It sends zeros to Cloudflare and loads zeros from there, up to about 1 GB on a fast network. Cloudflare sees your IP address.
   - `vstack-update`, only on Windows and macOS, gets new versions from GitHub. GitHub sees your IP address then. You can turn it off in the settings.
 - **Network use:** while that module is on, Vstack saves how many bytes each app used on each day, for 3 months, in a file that only you can read. Never where to, or what. The page has a button to delete it.
-- **On Windows** the names of the apps need an administrator. "Show apps" asks for that once, and starts the helper `vstack-traffic`, which only counts, and ends with Vstack. To start it later without a question, a copy is put into `C:\Program Files\Vstack helper`, and a task called "Vstack network use" into Windows' Task Scheduler. Other programs of yours could start it too, but only learn how much each app used. Delete the task and the folder to take the permission back. Without administrator rights of your own, Windows asks after each start.
+- **On KDE** counting all of an app's traffic, such as video in browsers, needs more rights than an app has. The package installs a small helper for that, `vstack-traffic`. systemd starts it when the network module is turned on, as a user of its own without any other rights, and it ends with that. It puts a counter into the kernel that adds up the lengths of packets for each app, and never looks at what is in them or where they go. Every program on your computer may ask it, but it tells nothing about other people. To turn it off: `sudo systemctl mask --now vstack-traffic.socket`. Then only TCP is counted for each app.
+- **On Windows** the names of the apps need an administrator. "Show apps" asks for that once, and starts the helper `vstack-traffic`, which only counts, and ends with Vstack. Windows tells it the program and the length of each packet, and also the addresses, which it only uses to leave out what stays inside your computer. To start it later without a question, a copy is put into `C:\Program Files\Vstack helper`, and a task called "Vstack network use" into Windows' Task Scheduler. Other programs of yours could start it too, but only learn how much each app used. Delete the task and the folder to take the permission back. Without administrator rights of your own, Windows asks after each start.
 - Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
 
 ## Known limits
@@ -210,6 +222,7 @@ gjs -m tests/position.test.js   # popup placement
 gjs -m tests/history.test.js    # history rules
 gjs -m tests/queue.test.js      # changes waiting for the daemon
 gjs -m tests/sequence.test.js   # paste order
+gjs -m tests/packs.test.js      # theme packs
 tests/daemon.sh                 # the extension's side of the daemon, against a real one
 cargo test                      # storage, search and the rules of the popup
 cargo test -p vstack-service    # also random histories; SEED=7 repeats one of them
@@ -222,6 +235,6 @@ cargo run -p vstack-desktop --example try -- path/to/vstack.exe   # the same on 
 
 The random histories copy, pin, remove, undo, clear and restart in any order, with the popup's own list against a real history file. They check that no pinned copy is lost and that nothing wiped comes back.
 
-The end-to-end test runs headless GNOME Shells with throwaway settings. It checks all screen corners on two monitors, 150% scaling, keyboard, mouse, search, latency, the daemon being killed and coming back, pasting in order, and real copying and pasting with US and Arabic layouts into a GTK app, Ptyxis and GNOME Terminal.
+The end-to-end test runs headless GNOME Shells with throwaway settings. It checks all screen corners on two monitors, 150% scaling, keyboard, mouse, search, latency, the daemon being killed and coming back, pasting in order, the window with the other modules, and real copying and pasting with US and Arabic layouts into a GTK app, Ptyxis and GNOME Terminal.
 
 Vstack logs each open as `Vstack: first paint … ms`, measured from the hotkey handler to the first paint.

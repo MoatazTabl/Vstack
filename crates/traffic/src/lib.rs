@@ -1,16 +1,25 @@
-//! Which apps use the network on Windows. That only tells administrators, so a small program asks for it:
-//! `vstack-traffic`, which Windows starts after the user allowed it. That is remembered, see `saved.rs`.
+//! Which apps use the network, on Windows and Linux. Both only tell that to programs with special rights, so a small one
+//! asks for it: `vstack-traffic`. It only counts, and ends with Vstack.
 //!
-//! Vstack makes a pipe, and the helper connects to it. Every line from Vstack is a question, and the answer is a line
-//! with the paths of all programs and what they received and sent. The helper takes nothing else, and ends when the
-//! pipe does. Only TCP: Windows doesn't count UDP for a program without watching every packet.
+//! **Windows** starts it after the user allowed that, which is remembered, see `saved.rs`. Vstack makes a pipe, and the
+//! helper connects to it. Every line from Vstack is a question, and the answer is a line with the paths of all programs
+//! and what they received and sent. The helper takes nothing else, and ends when the pipe does.
+//!
+//! **Linux:** systemd starts it when Vstack connects to its socket. It gets no more rights than it needs, and tells how
+//! much each socket carried, but nothing of other people. Vstack finds out by itself which app has a socket.
 
 #[cfg(windows)]
 mod client;
 #[cfg(windows)]
 mod counter;
+#[cfg(any(windows, test))]
+mod event;
+#[cfg(target_os = "linux")]
+mod kernel;
 #[cfg(windows)]
 mod name;
+#[cfg(target_os = "linux")]
+mod row;
 #[cfg(windows)]
 mod saved;
 #[cfg(any(windows, test))]
@@ -20,8 +29,12 @@ mod task;
 pub use client::Helper;
 #[cfg(windows)]
 pub use counter::answer_questions;
+#[cfg(target_os = "linux")]
+pub use kernel::Counter;
 #[cfg(windows)]
 pub use name::name_of;
+#[cfg(target_os = "linux")]
+pub use row::{Helper, Row, answer};
 #[cfg(windows)]
 pub use saved::{remember, saved_pipe};
 

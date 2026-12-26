@@ -7,8 +7,12 @@ rust-version.workspace = true
 [dependencies]
 vstack-app = { path = "../app" }
 vstack-ipc = { path = "../ipc" }
+vstack-linux = { path = "../linux" }
 futures-util = { version = "0.3", default-features = false }
 rustix = { version = "1", features = ["event", "net", "process"] }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 zbus = { version = "6.8", default-features = false, features = ["service", "proxy", "default-rt"] }
+
+[build-dependencies]
+cc = "1"

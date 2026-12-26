@@ -341,7 +341,7 @@ void startTraffic() {
 }
 
 /// Every network that is a device. What a VPN carries goes through one of them too.
-static void countDevices(quint64 &down, quint64 &up) {
+static void countDevices(quint64 &down, quint64 &up, QJsonArray &networks) {
     int what[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
     size_t size = 0;
     if (sysctl(what, 6, nullptr, &size, nullptr, 0))
@@ -359,6 +359,8 @@ static void countDevices(quint64 &down, quint64 &up) {
             const auto &data = reinterpret_cast<const if_msghdr2 *>(at)->ifm_data;
             down += data.ifi_ibytes;
             up += data.ifi_obytes;
+            if (data.ifi_ibytes + data.ifi_obytes)
+                networks << QJsonArray{QString::fromUtf8(name), qint64(data.ifi_ibytes), qint64(data.ifi_obytes)};
         }
         at += header->ifm_msglen;
     }
@@ -389,8 +391,9 @@ QJsonObject readTraffic() {
             });
         }
         quint64 down = 0, up = 0;
-        countDevices(down, up);
-        QJsonObject traffic{{QStringLiteral("down"), qint64(down)}, {QStringLiteral("up"), qint64(up)}};
+        QJsonArray networks;
+        countDevices(down, up, networks);
+        QJsonObject traffic{{QStringLiteral("down"), qint64(down)}, {QStringLiteral("up"), qint64(up)}, {QStringLiteral("networks"), networks}};
         if (!isKnown)
             return traffic;
         QJsonArray list;

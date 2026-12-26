@@ -23,7 +23,7 @@ jobs:
       - run: rustup update stable && rustup default stable
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq libarchive-tools # bsdtar, for the tests of the updater
-      - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service -p vstack-update -p vstack-net -p vstack-traffic
+      - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service -p vstack-update -p vstack-net -p vstack-traffic -p vstack-monitor
       - run: cargo bench --locked -p vstack-core
   linux:
     runs-on: ubuntu-latest
@@ -32,11 +32,11 @@ jobs:
       - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
       - run: cargo fmt --all --check
       # Ubuntu's Qt is too old for the interface. That is checked on Arch, below.
-      - run: cargo clippy --locked --workspace --exclude vstack-kde --exclude vstack-app --all-targets -- -D warnings
-      - run: cargo build --locked --workspace --exclude vstack-kde --exclude vstack-app
+      - run: cargo clippy --locked --workspace --exclude vstack-kde --exclude vstack-app --exclude vstack-gnome --exclude vstack-linux --all-targets -- -D warnings
+      - run: cargo build --locked --workspace --exclude vstack-kde --exclude vstack-app --exclude vstack-gnome --exclude vstack-linux
       - run: sudo apt-get update -q && sudo apt-get install -yq gjs
       - name: Try the rules of the extension
-        run: for test in position history queue sequence; do gjs -m "tests/$test.test.js"; done
+        run: for test in position history queue sequence packs; do gjs -m "tests/$test.test.js"; done
   desktop:
     # The versions for Windows and macOS. What they make can be downloaded from the page of the run.
     if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name) # a Mac costs ten times as many minutes
@@ -73,7 +73,7 @@ jobs:
           echo "QMAKE=$root/bin/qmake" >> "$GITHUB_ENV"
           [ "$RUNNER_OS" = macOS ] && echo "RUSTFLAGS=-C link-arg=-Wl,-rpath,$root/lib" >> "$GITHUB_ENV"
           true
-      - run: cargo clippy --locked -p vstack-app -p vstack-desktop -p vstack-update -p vstack-net -p vstack-traffic --all-targets -- -D warnings
+      - run: cargo clippy --locked -p vstack-app -p vstack-desktop -p vstack-update -p vstack-net -p vstack-traffic -p vstack-monitor --all-targets -- -D warnings
       - run: cargo test --locked -p vstack-app
       - run: cargo build --locked --release -p vstack-desktop -p vstack-update -p vstack-net -p vstack-traffic --bins --examples
       - name: Package it
@@ -148,7 +148,7 @@ jobs:
       - name: Try it in KDE on Wayland
         run: |
           pacman -Q kwin
-          runuser -u build -- cargo clippy --locked -p vstack-kde -p vstack-app --all-targets -- -D warnings
+          runuser -u build -- cargo clippy --locked -p vstack-kde -p vstack-gnome -p vstack-linux -p vstack-app --all-targets -- -D warnings
           runuser -u build -- cargo build --locked -p vstack-kde --example press --example slow
           runuser -u build -- tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env SCREENS=2 tests/kde/run.sh target/debug/examples/press
@@ -158,6 +158,7 @@ jobs:
           runuser -u build -- env PART=days tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env PART=slow tests/kde/run.sh target/debug/examples/press
           runuser -u build -- env PART=modules tests/kde/run.sh target/debug/examples/press
+          runuser -u build -- env PART=network tests/kde/run.sh target/debug/examples/press
           # A daemon of another build, for the update that leaves the old one running.
           runuser -u build -- env VSTACK_BUILD=old cargo build --locked -p vstack-daemon --target-dir target/old
           runuser -u build -- env PART=start OLD="$PWD/target/old/debug" tests/kde/run.sh target/debug/examples/press

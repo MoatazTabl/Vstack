@@ -2,6 +2,7 @@ import QtQuick
 import Vstack
 
 // How fast the network is, a speed test, and how much each app uses now or used in the last days.
+// Numbers of days are those of the Julian calendar, as in crates/logic/src/usage.rs.
 Item {
     id: root
 
@@ -16,6 +17,28 @@ Item {
             windows: "Windows only tells administrators which app it is"
         })[Qt.platform.os] ?? "This system doesn't tell which app it is"
     readonly property real most: past.reduce((most, one) => Math.max(most, one[0], one[1]), 1000)
+    // Only this day of them, or 0, and only this app in the graph.
+    property int day: 0
+    property string app
+    readonly property var graph: shown.graph ?? []
+    property string sort
+    property bool reversed: false
+    // Whether the warnings are shown instead of the list.
+    property bool options: false
+    property var limits: Ui.settings.chosen?.limits ?? ({})
+    readonly property var apps: {
+        const words = search.text.trim().toLowerCase();
+        let apps = shown.apps ?? [];
+        if (words)
+            apps = apps.filter(({name}) => name.toLowerCase().includes(words));
+        // As they come, the fastest or largest are first.
+        const part = ["down", "up", "used"].indexOf(sort);
+        if (sort === "name")
+            apps = [...apps].sort((a, b) => a.name.localeCompare(b.name));
+        else if (part >= 0)
+            apps = [...apps].sort((a, b) => b.bytes[part] - a.bytes[part]);
+        return reversed ? [...apps].reverse() : apps;
+    }
     // How many days are shown, or 0 for the speed of now.
     property int days: 0
     readonly property bool isUsage: days > 0
@@ -23,15 +46,40 @@ Item {
     property bool clearing: false
 
     function show(days: int): void {
+        if (days !== root.days) {
+            day = 0;
+            app = "";
+        }
         root.days = days;
         clearing = false;
+        options = false;
         list.place = 0;
         list.contentY = 0;
+        askUsage();
+    }
+    function askUsage(): void {
         if (days > 0)
             Ui.call({
                 do: "usage",
-                days: days
+                days: days,
+                day: day || null,
+                app: app || null
             });
+    }
+    function dateOf(day: int): string {
+        // At noon, which is the same day almost everywhere.
+        return new Date((day - 2440587.5) * 86400000).toLocaleDateString(Qt.locale("en_US"), "ddd, d MMM");
+    }
+    // As sizes are written elsewhere
+    function speed(bytes: real): string {
+        return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB/s" : bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + " MB/s" : Math.round(bytes / 1e3) + " KB/s";
+    }
+    function warn(name: string, value: var): void {
+        limits = Object.assign({}, limits, {[name]: value});
+        Ui.call({
+            do: "warn",
+            limits: limits
+        });
     }
 
     onMeasuresChanged: {
@@ -48,6 +96,15 @@ Item {
         }
 
         target: Ui
+    }
+
+    // What was used grows while it is shown.
+    Timer {
+        interval: 3000
+        repeat: true
+        running: root.measures && root.isUsage
+
+        onTriggered: root.askUsage()
     }
 
     component Speed: Item {
@@ -103,43 +160,33 @@ Item {
             x: 150
             y: 4
         }
-        Row {
-            id: graph
+        Bars {
+            id: live
 
             anchors.right: parent.right
             anchors.rightMargin: 16
-            height: 56
-            layoutDirection: Qt.RightToLeft
-            spacing: 1
-            y: 14
-
-            Repeater {
-                model: root.past.length
-
-                Item {
-                    required property int index
-                    readonly property var one: root.past[root.past.length - 1 - index] ?? [0, 0]
-
-                    height: graph.height
-                    width: 5
-
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        color: Theme.link
-                        height: Math.max(1, parent.height * parent.one[0] / root.most)
-                        radius: 1
-                        width: 2
-                    }
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        color: Theme.file
-                        height: Math.max(1, parent.height * parent.one[1] / root.most)
-                        radius: 1
-                        width: 2
-                        x: 2
-                    }
-                }
-            }
+            colors: [Theme.link, Theme.file]
+            height: 44
+            values: root.past.map(one => [one[0] / root.most, one[1] / root.most])
+            width: 300
+            y: 28
+        }
+        // What the full height of the graph is
+        Label {
+            anchors.right: live.right
+            color: Theme.hint
+            height: 14
+            size: 11
+            text: root.speed(root.most)
+            visible: root.past.length > 0
+            y: 9
+        }
+        Rectangle {
+            anchors.left: live.left
+            anchors.right: live.right
+            color: Theme.quiet
+            height: 1
+            y: 26
         }
     }
 
@@ -150,7 +197,7 @@ Item {
         property string value
 
         height: 64
-        width: 122
+        width: 104
 
         Label {
             color: Theme.second
@@ -172,9 +219,10 @@ Item {
     // The speed test
     Card {
         height: 64
+        visible: !root.isUsage && !root.options
         width: parent.width
         x: 0
-        y: 94
+        y: 132
 
         Row {
             id: results
@@ -187,12 +235,17 @@ Item {
             Result {
                 name: "Latency"
                 value: root.test.latency ?? ""
+                width: 70
+            }
+            Result {
+                name: "When busy"
+                value: root.test.loaded ?? ""
                 width: 82
             }
             Result {
                 name: "Jitter"
                 value: root.test.jitter ?? ""
-                width: 82
+                width: 66
             }
             Result {
                 name: "Download"
@@ -219,7 +272,7 @@ Item {
             height: 14
             horizontalAlignment: Text.AlignRight
             size: 10
-            text: root.test.at ? new Date(root.test.at * 1000).toLocaleString(Qt.locale(), "d MMM, hh:mm") : ""
+            text: (root.test.stalled ? `Stood still for ${root.test.stalled} · ` : "") + (root.test.at ? new Date(root.test.at * 1000).toLocaleString(Qt.locale("en_US"), "d MMM, h:mm AP") : "")
             visible: results.visible && !root.test.running
             y: 45
         }
@@ -239,42 +292,289 @@ Item {
         }
     }
 
+    // How much was used on each day. A click shows only that day.
+    Card {
+        height: 96
+        visible: root.days > 1 && !root.options
+        width: parent.width
+        x: 0
+        y: 132
+
+        Label {
+            readonly property var pointed: bars.pointed >= 0 ? root.graph[bars.pointed] : root.graph.find(one => one[0] === root.day)
+            readonly property string who: root.app ? (root.shown.apps ?? []).find(({id}) => id === root.app)?.name ?? "App" : "Whole computer"
+
+            color: Theme.second
+            height: 16
+            size: 12
+            text: pointed ? `${who}, ${root.dateOf(pointed[0])}: ${pointed[3]} down, ${pointed[4]} up` : `${who}. Click a day or an app to see only that`
+            width: 480
+            x: 16
+            y: 8
+        }
+        Pill {
+            back: Theme.quiet
+            height: 20
+            size: 11
+            text: "Show all"
+            visible: root.day > 0 || root.app !== ""
+            width: 66
+            x: parent.width - width - 14
+            y: 7
+
+            onClicked: {
+                root.day = 0;
+                root.app = "";
+                root.askUsage();
+            }
+        }
+        Row {
+            id: bars
+
+            readonly property real most: root.graph.reduce((most, one) => Math.max(most, one[1] + one[2]), 1)
+            readonly property real step: width / Math.max(1, root.graph.length)
+            property int pointed: -1
+
+            height: 56
+            width: parent.width - 32
+            x: 16
+            y: 32
+
+            Repeater {
+                model: root.graph.length
+
+                Item {
+                    id: bar
+
+                    required property int index
+                    readonly property var one: root.graph[index] ?? [0, 0, 0, "", ""]
+
+                    height: 56
+                    opacity: root.day === 0 || root.day === one[0] ? 1 : 0.4
+                    width: bars.step
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Theme.hover
+                        radius: 3
+                        visible: bars.pointed === bar.index
+                    }
+                    Rectangle {
+                        id: down
+
+                        anchors.bottom: parent.bottom
+                        color: Theme.link
+                        height: Math.max(1, 56 * bar.one[1] / bars.most)
+                        width: Math.max(2, Math.min(40, parent.width - 2))
+                        x: (parent.width - width) / 2
+                    }
+                    Rectangle {
+                        anchors.bottom: down.top
+                        color: Theme.file
+                        height: 56 * bar.one[2] / bars.most
+                        width: down.width
+                        x: down.x
+                    }
+                }
+            }
+        }
+        MouseArea {
+            anchors.fill: bars
+            hoverEnabled: true
+
+            onClicked: {
+                const day = root.graph[bars.pointed]?.[0] ?? 0;
+                root.day = day === root.day ? 0 : day;
+                list.place = 0;
+                root.askUsage();
+            }
+            onExited: bars.pointed = -1
+            onPositionChanged: mouse => bars.pointed = Math.min(root.graph.length - 1, Math.floor(mouse.x / bars.step))
+        }
+    }
+
     // Now, or the last days
     Row {
         spacing: 6
-        y: 168
+        y: 94
 
         Repeater {
-            model: [[0, "Now"], [1, "Today"], [7, "7 days"], [30, "30 days"]]
+            model: [[0, "Now"], [1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"]]
 
             Button {
                 required property var modelData
 
                 Accessible.checked: strong
                 Accessible.role: Accessible.PageTab
-                strong: root.days === modelData[0]
+                strong: root.days === modelData[0] && !root.options
                 text: modelData[1]
-                width: 74
+                width: 66
 
                 onClicked: root.show(modelData[0])
             }
         }
     }
-    // Asks once more, because nothing brings it back.
-    Button {
+    Row {
         anchors.right: parent.right
-        text: root.clearing ? "Really delete" : "Delete saved use"
-        visible: root.isUsage
-        width: 130
-        y: 168
+        spacing: 6
+        y: 94
 
-        onClicked: {
-            if (!root.clearing)
-                return root.clearing = true;
-            Ui.call({
-                do: "forget"
-            });
-            root.show(root.days);
+        Search {
+            id: search
+
+            hint: "Search apps"
+            visible: !root.options
+            width: 150
+
+            onTextChanged: list.place = 0
+        }
+        Button {
+            strong: root.options
+            text: "Warnings and more"
+            width: 134
+
+            onClicked: {
+                root.options = !root.options;
+                root.clearing = false;
+            }
+        }
+    }
+
+    component Limit: Item {
+        id: limit
+
+        property string name
+        property string title
+
+        height: 40
+        width: parent.width
+
+        Label {
+            height: 40
+            text: limit.title
+            x: 16
+        }
+        Rectangle {
+            border.color: Theme.focus
+            border.width: number.activeFocus ? 2 : 0
+            color: Theme.quiet
+            height: 28
+            radius: 14
+            width: 84
+            x: parent.width - 130
+            y: 6
+
+            TextInput {
+                id: number
+
+                Accessible.name: limit.title + ", in GB"
+                Accessible.role: Accessible.EditableText
+                activeFocusOnTab: true
+                color: Theme.main
+                font.family: Theme.sans
+                font.pixelSize: 12
+                height: 28
+                horizontalAlignment: TextInput.AlignRight
+                selectByMouse: true
+                selectedTextColor: Theme.dark
+                selectionColor: Theme.link
+                text: root.limits[limit.name] || ""
+                verticalAlignment: TextInput.AlignVCenter
+                width: 60
+                x: 12
+
+                validator: IntValidator {
+                    bottom: 0
+                    top: 100000
+                }
+
+                // At once, because the window may be closed next.
+                onTextEdited: root.warn(limit.name, Number(text) || 0)
+            }
+            Label {
+                color: Theme.hint
+                height: 28
+                size: 12
+                text: "never"
+                visible: !number.text && !number.activeFocus
+                x: 36
+            }
+        }
+        Label {
+            color: Theme.second
+            height: 40
+            size: 12
+            text: "GB"
+            x: parent.width - 38
+        }
+    }
+    // When to warn, and what can be done with everything that was saved
+    Card {
+        height: 246
+        visible: root.options
+        width: parent.width
+        x: 0
+        y: 132
+
+        Column {
+            width: parent.width
+            y: 6
+
+            Limit {
+                name: "day"
+                title: "Warn when the computer used more in a day than"
+            }
+            Limit {
+                name: "month"
+                title: "Warn when it used more in a month than"
+            }
+            Limit {
+                name: "app"
+                title: "Warn when one app used more in a day than"
+            }
+            Switch {
+                accent: Theme.link
+                more: "Once for each app that didn't use it in the last 3 months"
+                on: root.limits.new_apps ?? false
+                path: "M8 2v7M8 12.500v.5"
+                title: "Tell when a new app uses the network"
+
+                onFlipped: on => root.warn("new_apps", on)
+            }
+        }
+        Button {
+            text: "Save as CSV"
+            width: 104
+            x: 14
+            y: 200
+
+            onClicked: Ui.call({
+                do: "table"
+            })
+        }
+        // Asks once more, because nothing brings it back.
+        Button {
+            text: root.clearing ? "Really delete" : "Delete saved use"
+            width: 130
+            x: 126
+            y: 200
+
+            onClicked: {
+                if (!root.clearing)
+                    return root.clearing = true;
+                root.clearing = false;
+                Ui.call({
+                    do: "forget"
+                });
+            }
+        }
+        Label {
+            color: Theme.second
+            height: 28
+            size: 12
+            text: "The file goes into your folder for downloads"
+            x: 270
+            y: 200
         }
     }
 
@@ -305,23 +605,53 @@ Item {
     Card {
         clip: true
         height: parent.height - y
+        visible: !root.options
         width: parent.width
         x: 0
-        y: 206
+        y: root.days === 1 ? 132 : root.isUsage ? 236 : 204
 
-        Label {
-            color: Theme.hint
-            height: 36
-            size: 12
+        SortHead {
+            leads: true
+            name: "name"
+            reversed: root.reversed
+            sort: root.sort
             text: "App"
             visible: list.visible
+            width: 100
             x: 16
+            y: 6
+
+            onPicked: (sort, reversed) => heads.pick(sort, reversed)
         }
-        Numbers {
-            down: "Download"
-            up: "Upload"
-            used: root.isUsage ? "Together" : "Used since"
+        Row {
+            id: heads
+
+            function pick(sort: string, reversed: bool): void {
+                root.sort = sort;
+                root.reversed = reversed;
+                list.place = 0;
+            }
+
+            anchors.right: parent.right
+            anchors.rightMargin: 16
             visible: list.visible
+            y: 6
+
+            Repeater {
+                model: [["down", "Download"], ["up", "Upload"], ["used", root.isUsage ? "Together" : "Since opened"]]
+
+                SortHead {
+                    required property var modelData
+
+                    name: modelData[0]
+                    reversed: root.reversed
+                    sort: root.sort
+                    text: modelData[1]
+                    width: 100
+
+                    onPicked: (sort, reversed) => heads.pick(sort, reversed)
+                }
+            }
         }
         ListView {
             id: list
@@ -332,7 +662,7 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             height: parent.height - y - 8
-            model: root.shown.apps ?? []
+            model: root.apps
             visible: !!root.shown.apps
             width: parent.width
             y: 36
@@ -349,6 +679,28 @@ Item {
                 opacity: modelData.active ? 1 : 0.6
                 width: ListView.view.width
 
+                // Its graph
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    color: row.modelData.id === root.app ? Theme.over(0.14) : mouse.containsMouse ? Theme.hover : "transparent"
+                    radius: 10
+                    visible: root.days > 1
+                    z: -1
+
+                    MouseArea {
+                        id: mouse
+
+                        anchors.fill: parent
+                        hoverEnabled: true
+
+                        onClicked: {
+                            root.app = root.app === row.modelData.id ? "" : row.modelData.id;
+                            root.askUsage();
+                        }
+                    }
+                }
                 Numbers {
                     down: row.modelData.down
                     up: row.modelData.up
@@ -359,7 +711,8 @@ Item {
                 width: ListView.view.width
 
                 Repeater {
-                    model: root.isUsage ? [["Other", root.shown.other], ["Whole computer", root.shown.all]] : [["Other", root.shown.other]]
+                    // Now also each network, such as Wi-Fi and a VPN.
+                    model: search.text ? [] : root.isUsage ? [["Other", root.shown.other], ["Whole computer", root.shown.all]] : [["Other", root.shown.other]].concat((root.shown.networks ?? []).map(network => [network.name, network]))
 
                     Item {
                         id: sum
@@ -373,7 +726,7 @@ Item {
                             color: Theme.second
                             height: 36
                             text: sum.modelData[0]
-                            weight: sum.modelData[0] === "Other" ? 400 : 600
+                            weight: sum.modelData[0] === "Whole computer" ? 600 : 400
                             x: 46
                         }
                         Numbers {

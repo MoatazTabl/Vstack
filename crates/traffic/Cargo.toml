@@ -4,12 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Only for the system call `bpf`, which the standard library doesn't have.
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 serde_json = "1"
 # The functions of Windows, without anything of its own. Vstack's tests use it already.
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Security",
-    "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation",
+    "Win32_Foundation", "Win32_Security",
+    "Win32_Security_Authorization", "Win32_System_Diagnostics_Etw", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation",
     "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Registry",
-    "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }

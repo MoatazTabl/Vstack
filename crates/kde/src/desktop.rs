@@ -21,9 +21,9 @@ use vstack_app::focus::Step;
 use vstack_app::pause::Pause;
 use vstack_app::{Mailbox, News, Order};
 
-use crate::apps;
 use crate::clipboard::Clipboard;
 use crate::paste::Paster;
+use vstack_linux::apps;
 
 /// The popup is gone by then, for KDE too.
 const CLOSE_DELAY: Duration = Duration::from_millis(10);

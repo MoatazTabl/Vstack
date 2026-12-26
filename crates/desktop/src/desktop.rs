@@ -68,6 +68,7 @@ fn folders(folder: &std::path::Path) -> Folders {
         settings: Some(folder.join("settings.json")),
         // shortcut: a user who moved this folder on Windows gets a new one here, ask the system for it instead
         pictures: std::env::home_dir().map(|home| home.join("Pictures")),
+        downloads: std::env::home_dir().map(|home| home.join("Downloads")),
         session: Some(folder.join("session")),
     }
 }
@@ -367,6 +368,16 @@ impl System for Vstack {
 
     fn meter(&self) -> Option<Box<dyn Meter>> {
         Some(Box::new(Traffic::start()))
+    }
+
+    /// The same name as on the network page.
+    #[cfg(windows)]
+    fn identify(&self) -> vstack_app::system::Identify {
+        Box::new(|id, file, name| {
+            let app = vstack_app::system::app_of(id, file, name);
+            let name = file.to_str().filter(|file| !file.is_empty()).map(vstack_traffic::name_of);
+            vstack_app::system::App { name: name.unwrap_or_else(|| app.name.clone()), ..app }
+        })
     }
 
     fn has_updates(&self) -> bool {

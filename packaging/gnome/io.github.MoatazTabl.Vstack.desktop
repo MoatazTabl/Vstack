@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Toolbelt
+Comment=The network, and what the computer does
+Exec=/usr/bin/vstack-gnome
+Icon=io.github.MoatazTabl.Vstack
+Categories=Utility;System;Monitor;
+Keywords=Vstack;network;speed;processor;memory;task manager;
+StartupNotify=true

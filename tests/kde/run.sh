@@ -8,6 +8,7 @@
 # shortcut, excluded apps, and with OLD=folder also an update while the daemon of another build is running.
 # PART=modules turns the clipboard and the network off and on, in the window with all modules. With ONLINE=1 it also
 # runs a speed test on the internet.
+# PART=network looks at what was used in the last weeks, sets a warning, saves a table, and ends a program.
 # PART=speed opens the popup 50 times, and tells how long its first frame takes from the shortcut on.
 # PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`.
 # With BIN=target/debug it tries the programs in that folder instead of the installed ones.
@@ -92,6 +93,15 @@ klipper=(4 plasmashell show-on-mouse-pos plasmashell 'Show Clipboard Items at Mo
 accel doRegister as "${klipper[@]}" > /dev/null
 accel setShortcutKeys 'asa(ai)u' "${klipper[@]}" 1 4 $((0x10000056)) 0 0 0 2 > /dev/null
 klipper_before=$(accel shortcutKeys as "${klipper[@]}")
+if [ "${PART:-}" = network ]; then # as if it had been on for some weeks
+    mkdir -p ~/.config/vstack
+    echo '{"modules": {"clipboard": true, "network": true, "system": true}}' > ~/.config/vstack/settings.json
+    today=$(($(date +%s) / 86400 + 2440588)) days=''
+    for ago in $(seq 25 -1 1); do
+        days+="${days:+,}\"$((today - ago))\":{\"all\":[$((ago * 90000000)),$((ago * 9000000))],\"apps\":{\"web\":[$((ago * 60000000)),1000],\"mail\":[2000000,3000000]}}"
+    done
+    echo "{\"apps\":{\"web\":{\"name\":\"Web\",\"icon\":\"\"},\"mail\":{\"name\":\"Mail\",\"icon\":\"\"}},\"days\":{$days}}" > ~/.local/state/vstack/usage.json
+fi
 VSTACK_DEBUG=1 vstack-kde 2> ~/vstack.log &
 kde=$!
 echo start > "$note"
@@ -246,7 +256,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'and a copy after that is not' '2 1' "$(hidden)"
     busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
     sleep 0.6
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..5}) key 57 wait 600 key 1 wait 300 # the page before the last one
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 600 key 1 wait 300 # the page before the last one
     expect 'the settings turn that off' '0 0' "$(hidden)"
     printf 'Winter2023!' | wl-copy; sleep 0.6
     expect 'for new copies too' '0 0' "$(hidden)"
@@ -254,7 +264,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'codes to log in are shown' '0 0' "$(hidden)"
     busctl --user call org.kde.StatusNotifierItem-$kde-1 /MenuBar com.canonical.dbusmenu Event isvu 7 clicked s '' 0
     sleep 0.6
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 600 key 1 wait 300
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 600 key 1 wait 300
     printf 482914 | wl-copy; sleep 0.6
     expect 'the settings can hide them, without the other setting' '1 0' "$(hidden)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
@@ -432,7 +442,7 @@ if [ "${PART:-}" = days ]; then
     drops() { grep -c 'drop at' ~/vstack.log; }
     before=$(drops)
     pick 7
-    days7="wait 500 key 29+15 wait 200 key 15 key 15 key 15 key 15 key 15 key 57 wait 500" # the next page, and over the four pages
+    days7="wait 500 key 29+15 wait 200 key 29+15 wait 200 key 15 key 15 key 15 key 15 key 15 key 15 key 57 wait 500" # the third page, and over the five pages
     press $days7
     expect 'the settings change the limits' 'uuu 5000 7 500' "$(vstack Limits)"
     tabs=$(printf 'key 15 %.0s' {1..14})
@@ -442,12 +452,16 @@ if [ "${PART:-}" = days ]; then
     pick 7
     press $days7
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
-    # The page before, over the four pages and "Change" to the light theme, then over to the drop, and Esc
+    # The page before, over the five pages to the light theme, and over the dark one to the second pack
     press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 400
-    press key 15 key 15 key 15 key 57 wait 400 key 1 wait 500
+    press key 15 key 15 key 15 key 57 wait 400
+    [ -n "${PICTURES:-}" ] && spectacle -b -n -f -o "$PICTURES/themes.png" 2> /dev/null
+    # The page before that, over the pages and "Change" and the animations to the drop, and Esc
+    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 400 key 1 wait 500
     printf 'no drop' | wl-copy; sleep 0.6
     expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"
     expect 'the theme can be picked' '*"theme": "light"*' "$(cat ~/.config/vstack/settings.json)"
+    expect 'and a pack of colours' '*"pack": "catppuccin"*' "$(cat ~/.config/vstack/settings.json)"
     kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.5
     expect 'the limits are still there after a restart' 'uuu 5000 7 500' "$(vstack Limits)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
@@ -474,7 +488,7 @@ if [ "${PART:-}" = start ]; then
     printf three | wl-copy; sleep 0.4
 
     # Tab goes over the four pages to "Change".
-    record="wait 200 key 15 key 15 key 15 key 15 key 15 key 57 wait 400"
+    record="wait 200 key 15 key 15 key 15 key 15 key 15 key 15 key 57 wait 400" # over the five pages to "Change"
     settings
     press $record key 125+48 wait 800 key 1 wait 400 # Meta+B
     expect 'another shortcut can be picked' 'yes yes no' "$(has 0x10000042) $(has 0x1000fefb) $(has 0x10000056)"
@@ -494,7 +508,7 @@ if [ "${PART:-}" = start ]; then
     settings
     press $record key 125+21 wait 800
     expect 'keys that are in use are not taken at once' 'yes no yes' "$(has 0x10000042) $(has 0x10000059) $(klipper_has)"
-    press $(printf 'key 15 %.0s' {1..7}) key 57 wait 800 # over the other rows to "Use anyway"
+    press $(printf 'key 15 %.0s' {1..4}) key 57 wait 800 # over the other rows to "Use anyway"
     expect 'only if the user wants that' 'no yes no' "$(has 0x10000042) $(has 0x10000059) $(klipper_has)"
     press key 1 wait 300
     settings
@@ -513,7 +527,7 @@ if [ "${PART:-}" = start ]; then
 
     copy="$clean key 25 key 24 key 24 key 23" # p o o i
     settings
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 900 # "Add app" on the page before the last one
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 900 # "Add app" on the page before the last one
     press key 37 key 17 key 19 wait 200 key 28 wait 500 key 1 wait 400 # k w r
     expect 'an app can be excluded' '*"id": "org.kde.kwrite"*' "$(cat ~/.config/vstack/settings.json)"
     press move 640,360 click wait 200 $copy key 42+105 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
@@ -524,7 +538,7 @@ if [ "${PART:-}" = start ]; then
     press key 107 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
     expect 'not after a restart either' 'ooi 0' "$(wl-paste --no-newline) $(count ooi)"
     settings
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 500 key 1 wait 400 # "Remove"
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 500 key 1 wait 400 # "Remove"
     press move 640,360 click wait 200 key 107 key 42+105 key 42+105 key 29+46 wait 600
     expect 'until it is taken off the list' 'oi 1' "$(wl-paste --no-newline) $(count oi)"
 
@@ -573,6 +587,34 @@ if [ "${PART:-}" = start ]; then
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed
 fi
+if [ "${PART:-}" = network ]; then
+    look() { [ -z "${PICTURES:-}" ] || spectacle -b -n -f -o "$PICTURES/$1.png" > /dev/null 2>&1; }
+    busctl --user call "org.kde.StatusNotifierItem-$kde-1" /MenuBar com.canonical.dbusmenu Event isvu 10 clicked s '' 0
+    sleep 1
+    press key 29+15 wait 300 move 667,290 click wait 700
+    look network-days
+    press move 700,470 click wait 300 move 800,380 click wait 700 # an app and a day
+    look network-day
+    press move 1007,290 click wait 300 move 986,340 click wait 100 key 6 key 11 wait 200 move 1030,466 click wait 200
+    press move 484,528 click wait 800
+    look network-warnings
+    settings=$(tr -d ' \n' < ~/.config/vstack/settings.json)
+    expect 'a warning can be set' '*"limits":{"day":50,"month":0,"app":0,"new_apps":true}*' "$settings"
+    table=$(cat ~/Downloads/vstack-network-*.csv)
+    expect 'what was used can be saved as a table' '*"Web",60000000,1000*' "$table"
+
+    cp /usr/bin/sleep ~/victim; ~/victim 500 & victim=$!
+    press key 29+15 wait 2500 move 855,302 click wait 100 key 47 key 23 key 46 key 20 key 23 key 50 wait 2500
+    press move 560,372 click wait 2500
+    look system-search
+    press move 462,592 click wait 2500
+    kill -0 $victim 2> /dev/null; expect 'a program can be ended' 1 $?
+    press move 630,302 click wait 300 move 855,302 click key 29+30 key 111 wait 2500
+    look system-tree
+    expect 'no page has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
+    [ $failed = 1 ] && tail -n 40 ~/vstack.log
+    exit $failed
+fi
 if [ "${PART:-}" = modules ]; then
     clean='key 29+30 key 28 wait 200' # empty the editor
     shown() { grep -c "$1 shown" ~/vstack.log; }
@@ -585,7 +627,7 @@ if [ "${PART:-}" = modules ]; then
     chosen() { tr -d ' \n' < ~/.config/vstack/settings.json 2> /dev/null; }
     running() { busctl --user call org.freedesktop.DBus / org.freedesktop.DBus NameHasOwner s io.github.MoatazTabl.Vstack; }
     stop_daemon() { kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.4; }
-    flip='key 15 key 15 key 15 key 15 key 57' # over both modules and "Settings" to the switch
+    flip='key 15 key 15 key 15 key 15 key 15 key 57' # over the modules and "Settings" to the switch
     look() { [ -z "${PICTURES:-}" ] || spectacle -b -n -f -o "$PICTURES/$1.png" > /dev/null 2>&1; }
 
     panels=~/.config/plasma-org.kde.plasma.desktop-appletsrc
@@ -672,11 +714,24 @@ if [ "${PART:-}" = modules ]; then
         for _ in $(seq 40); do [ -e ~/.local/state/vstack/speed-test.json ] && break; sleep 1; done; sleep 0.5
         look speed-test
         expect 'a speed test measures everything' '{"latency":[[]*,"down":*,"up":*,"at":*}' "$(cat ~/.local/state/vstack/speed-test.json)"
-        press key 15 key 15 key 57 wait 600 # over "Now" to "Today"
+        press key 15 key 15 key 15 key 57 wait 600 # over "Now" and "Today" to "7 days"
         look usage
         sleep 1
         press key 1 wait 300
     fi
+    home
+    press key 29+15 wait 200 key 29+15 wait 200 $flip wait 3500
+    look system-on
+    expect 'the system page can be turned on' '*"system":true*' "$(chosen)"
+    busy=$(threads)
+    # The tiles, the modes and the search, which is on the left of the interval and "Pause".
+    press key 15 key 57 wait 2500
+    look system-processor
+    press key 57 wait 300 move 700,440 wait 200 click wait 2500 # a program in the list
+    look system-details
+    press key 1 wait 900
+    expect 'nothing looks at the system when its window is closed' 1 "$(($(threads) < busy))"
+    expect 'no page has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed
 fi

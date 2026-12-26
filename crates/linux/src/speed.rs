@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use vstack_app::network;
 use zbus::{Connection, block_on};
 
-use crate::bus::SystemdProxy;
+use crate::session::SystemdProxy;
 
 const UNIT: &str = "vstack-net.service";
 const LOOK: Duration = Duration::from_millis(200);
@@ -25,7 +25,7 @@ pub fn test(hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
         Ok(()) => {
             let result = follow(&file, hear);
             if let Err(error) = block_on(stop()) {
-                eprintln!("vstack-kde: the speed test may still run: {error}");
+                eprintln!("vstack: the speed test may still run: {error}");
             }
             let _ = fs::remove_file(&file);
             result

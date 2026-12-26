@@ -28,6 +28,8 @@ const KEYCODE_P = 33;
 const KEYCODE_Z = 52;
 const MARK = '<span background="#3584e4" background_alpha="45%">';
 
+const findTools = () => Shell.AppSystem.get_default().lookup_app('io.github.MoatazTabl.Vstack.desktop');
+
 /** Marked with a background: other styles would change the width, or break up joined letters. */
 function markup(text, marks, skipped) {
     const chars = [...text];
@@ -201,7 +203,7 @@ export class Popup {
      * @param {Function} onLoad called with an item, resolves to the same with its whole text, or null
      * @param {Function} onEdited called with that item and what the user made of its text
      */
-    constructor(history, sequence, onActivate, onSearch, onLoad, onEdited) {
+    constructor(look, history, sequence, onActivate, onSearch, onLoad, onEdited) {
         this._history = history;
         this._sequence = sequence;
         this._onActivate = onActivate;
@@ -249,6 +251,16 @@ export class Popup {
         this._entry.clutter_text.connect('text-changed', () => this._onSearchChanged());
         this._header.add_child(this._title);
         this._header.add_child(this._entry);
+        // The window with the other modules, if the package has it.
+        this._tools = new St.Button({
+            icon_name: 'view-app-grid-symbolic', style_class: 'vstack-clear', can_focus: false,
+            accessible_name: 'Network and system', visible: false,
+        });
+        this._tools.connect('clicked', () => {
+            this.close();
+            findTools()?.activate();
+        });
+        this._header.add_child(this._tools);
         this._clear = new St.Button({label: 'Clear all', style_class: 'vstack-clear', can_focus: false});
         this._clear.connect('clicked', () => this._clearAll());
         this._header.add_child(this._clear);
@@ -282,9 +294,9 @@ export class Popup {
         this.panel.connect('scroll-event', (_actor, event) => this._onScroll(event));
 
         this._stSettings = St.Settings.get();
-        this._stSettings.connectObject(
-            'notify::color-scheme', () => this._syncStyle(),
-            'notify::font-name', () => this._syncStyle(), this.panel);
+        this._stSettings.connectObject('notify::font-name', () => this._syncStyle(), this.panel);
+        this._look = look;
+        look.add(this._frame);
         this._themeContext = St.ThemeContext.get_for_stage(global.stage);
         this._themeContext.connectObject('notify::scale-factor', () => this._layout(), this.panel);
         this._syncStyle();
@@ -590,11 +602,6 @@ export class Popup {
     }
 
     _syncStyle() {
-        if (this._stSettings.color_scheme === St.SystemColorScheme.PREFER_DARK)
-            this._frame.remove_style_class_name('light');
-        else
-            this._frame.add_style_class_name('light');
-
         const font = Pango.FontDescription.from_string(this._stSettings.font_name);
         this._frame.style = `font-family: "${font.get_family()}"; font-size: ${font.get_size() / Pango.SCALE}pt;`;
         this._layout();
@@ -636,6 +643,7 @@ export class Popup {
         const clearable = this._history.items.some(item => !item.pinned);
         this._clear.opacity = clearable ? 255 : 0;
         this._clear.reactive = clearable;
+        this._tools.visible = findTools() !== null;
 
         let height = this._draw(this._top);
         // At the end of the list, fill the gap from above and align to the bottom.
