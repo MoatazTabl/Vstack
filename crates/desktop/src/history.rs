@@ -1,4 +1,4 @@
-//! The history, in this program. On Linux it is one of its own, because the extension for GNOME can't store it.
+//! The history, in this program. On Linux it is one of its own, which the versions for KDE and GNOME share.
 
 use std::fs::File;
 use std::path::PathBuf;

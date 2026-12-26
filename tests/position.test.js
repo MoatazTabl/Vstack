@@ -1,5 +1,5 @@
 // Run: gjs -m tests/position.test.js
-import {placePopup} from '../extension/position.js';
+import {placePopup} from '../ui/position.mjs';
 
 const size = {width: 360, height: 420};
 const gap = 12;
@@ -32,4 +32,4 @@ const at = (x, y) => JSON.stringify(placePopup({x, y}, size, areas[0], gap));
 check(at(500, 300) === '{"x":512,"y":300}', 'opens right of the pointer');
 check(at(1900, 300) === '{"x":1528,"y":300}', 'flips left near the right edge');
 check(at(500, 1070) === '{"x":512,"y":660}', 'moves up near the bottom edge');
-print('position: ok');
+console.log('position: ok');

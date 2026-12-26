@@ -1,6 +1,6 @@
 //! Changes on their way to the daemon, in order. While it is down they wait here, and removals also
-//! on disk, or removed copies would come back after a logout. Same rules and the same file as in
-//! `extension/queue.js` and `extension/daemon.js`.
+//! on disk, or removed copies would come back after a logout. The file is the same in every
+//! version.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -477,7 +477,7 @@ mod tests {
             .into_iter()
             .for_each(|change| queue.push(change));
         queue.save();
-        // What the GNOME version writes and reads, except for the number, which it skips.
+        // Older versions wrote it without the number.
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
             r#"[{"type":"remove","id":"a"},{"type":"pin","id":"b","pinned":true},{"type":"clear","number":7}]"#

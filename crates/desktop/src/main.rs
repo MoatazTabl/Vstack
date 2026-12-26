@@ -26,5 +26,5 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn main() {
-    eprintln!("This is the version for Windows and macOS. Use vstack-kde, or the extension for GNOME.");
+    eprintln!("This is the version for Windows and macOS. Use vstack-kde or vstack-gnome.");
 }

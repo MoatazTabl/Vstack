@@ -1,16 +1,17 @@
 [Unit]
-Description=Vstack counts the use of the network on GNOME
+Description=Vstack popup for GNOME
 PartOf=graphical-session.target
-After=graphical-session.target
+# The daemon stops last, so it still hears about the latest changes.
+After=graphical-session.target vstack-daemon.service
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
-# Ends at once if the network module is off.
+# Ends at once if the clipboard and the network are both turned off.
 ExecStart=/usr/bin/vstack-gnome --background
 Restart=on-failure
-RestartSec=5
+RestartSec=1
 NoNewPrivileges=yes
-# No network: only local sockets, for D-Bus and Wayland, and questions to the kernel about connections.
+# No network: only local sockets, for D-Bus, Wayland and Xwayland, and questions to the kernel about connections.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 
 [Install]

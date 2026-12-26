@@ -4,6 +4,7 @@ editor_id=org.kde.kwrite editor_name=KWrite editor_keys='key 37 key 17 key 19'
 # Where the windows are. The places in run.sh are those of KDE.
 settings_cross=938,181
 at() { echo "$1"; }
+between=
 without_shortcut=vx # what Meta+V and x write then
 state_files='shortcut-taken welcomed'
 export XDG_CURRENT_DESKTOP=KDE
@@ -72,3 +73,4 @@ check_later() {
     expect "KDE's own keeps Meta+V if the user wants that" "$meta_v" "$(accel shortcutKeys as "${klipper[@]}")"
     expect 'and Vstack keeps the shortcut that was picked' "$meta_y" "$(accel shortcutKeys as 4 vstack open Vstack 'Open clipboard history')"
 }
+check_terminals() { :; }

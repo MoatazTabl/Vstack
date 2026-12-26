@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use vstack_ipc::{Item, LARGE, MAX_BYTES};
 use vstack_logic::files::{self, GNOME_FILES, URI_LIST};
+use vstack_logic::html;
 
 use crate::large::{self, Files, is_image};
 use crate::system;
@@ -141,10 +142,10 @@ pub fn read(offer: &impl Offer) -> io::Result<Option<(Item, Files)>> {
             return Ok(None);
         }
     }
+    copy.add_text()?;
     let text = copy.text()?;
     // Office apps offer a picture of what is copied too, and browsers the address of an image.
     let Some(image) = image.filter(|_| text.is_empty() || is_address(&text)) else {
-        // shortcut: copies without plain text are skipped, convert HTML like the GNOME version does
         return if text.is_empty() { Ok(None) } else { item(text, copy.formats, copy.files) };
     };
     copy.formats.retain(|(mime, _)| mime == HTML);
@@ -223,6 +224,34 @@ impl Copy {
         Ok(self.bytes <= MAX_BYTES)
     }
 
+    /// Some apps only copy HTML. Then its text is saved beside it, to show, find and paste it.
+    fn add_text(&mut self) -> io::Result<()> {
+        let is_text = |mime: &str| mime == TEXT;
+        if self.formats.iter().any(|(mime, _)| is_text(mime))
+            || self.files.iter().any(|(mime, _)| is_text(mime))
+        {
+            return Ok(());
+        }
+        let text = if let Some((_, bytes)) = self.formats.iter().find(|(mime, _)| mime == HTML) {
+            html::to_text(&String::from_utf8_lossy(bytes))
+        } else if let Some((_, file)) = self.files.iter().find(|(mime, _)| mime == HTML) {
+            html::to_text(&large::text(file, MAX_BYTES)?)
+        } else {
+            return Ok(());
+        };
+        if text.trim().is_empty() {
+            return Ok(());
+        }
+        if text.len() <= LARGE {
+            self.formats.push((TEXT.into(), text.into()));
+        } else {
+            let mut file = large::unnamed()?;
+            file.write_all(text.as_bytes())?;
+            self.files.push((TEXT.into(), Arc::new(file)));
+        }
+        Ok(())
+    }
+
     /// Enough of the text to show and search it.
     fn text(&self) -> io::Result<String> {
         if let Some((_, bytes)) = self.formats.iter().find(|(mime, _)| mime == TEXT) {
@@ -274,6 +303,22 @@ mod tests {
         assert_eq!(offered(&image, "Image 1 × 1", true).len(), 2);
         assert!(is_address("https://example.com/a.png\n") && is_address("/tmp/a.png"));
         assert!(!is_address("A1\tB1") && !is_address("word"));
+    }
+
+    #[test]
+    fn a_copy_with_only_html_has_its_text_too() {
+        let html = |text: &str| Copy { formats: vec![(HTML.into(), text.into())], ..Copy::default() };
+        let mut copy = html("<p>a <b>bold</b> word</p>");
+        copy.add_text().unwrap();
+        assert_eq!(copy.text().unwrap(), "a bold word");
+        assert_eq!(copy.formats[0].1, b"<p>a <b>bold</b> word</p>");
+        let mut long = html(&"<p>word</p>".repeat(20_000));
+        long.add_text().unwrap();
+        assert!(long.formats.len() == 1 && long.text().unwrap().starts_with("word\nword"));
+        // The address of an image, from a browser.
+        let mut image = html("<img src=\"https://example.com/a.png\">");
+        image.add_text().unwrap();
+        assert!(image.text().unwrap().is_empty());
     }
 
     #[test]

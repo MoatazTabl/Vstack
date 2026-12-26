@@ -23,7 +23,7 @@ Every module can be turned off, and works without the others.
 | System | Processor, memory, disks, temperatures, battery and programs, as in btop | Works on KDE and GNOME. Not tried on real Windows and macOS |
 | Panel widget | Media, the visualizer and the network speed in the taskbar, panel or menu bar | Milestone 10 |
 
-Every feature is for KDE, GNOME, Windows and macOS. On GNOME an extension has the clipboard, because only that can show something beside the pointer. The other modules are in the same window as elsewhere (`vstack-gnome`), so each is built once.
+Every feature is for KDE, GNOME, Windows and macOS. All of them show the same windows, so each feature is built once. On GNOME (`vstack-gnome`) a small extension does what no other program may: see copies, place a window beside the pointer, and press keys.
 
 ## Low use of processor and memory
 
@@ -147,7 +147,7 @@ The smallest new module, so it also proves that the three states work.
 
 ## Themes (done)
 
-- 11 packs of colours, each for light and dark windows, and files of the user. All are in `extension/packs.js`, for `ui/` too.
+- 11 packs of colours, each for light and dark windows, and files of the user. All are in `ui/packs.mjs`.
 - Tried on KDE and in GNOME Shell 51. On Windows and macOS the interface is the same as on KDE, but it wasn't run there.
 
 ## Milestone 6b: the system (done, not tried on real Windows and macOS)
@@ -254,13 +254,10 @@ One interface for every system, made with Qt, in `ui/`. Each system only gets it
 
 ## Clipboard
 
-What the module can do, and what is left. Unless it says otherwise, KDE is the version that is worked on.
+What the module can do, and what is left. It is the same on every system; what can't be is in the table "What differs" of the README.
 
 **Still to do**
-- Popup on GNOME: only 5 one-line copies fit at once, because the icons are stacked. Put them side by side, so about 8 fit.
-- Popup on GNOME: a small search icon in the header, Home, End, Page Up and Page Down, and a search box that keeps its height when typing Arabic.
 - Skip blank lines in the preview, and label copies that contain only spaces. Pasting stays exact.
-- Copies that carry only HTML.
 - Try input methods such as Chinese in the search field.
 - The shortcut in keyboard layouts where the V key gives neither V nor ر, which is what Arabic gives.
 - Test in a real session, and paste into browsers, VS Code, Files and LibreOffice.
@@ -268,19 +265,17 @@ What the module can do, and what is left. Unless it says otherwise, KDE is the v
 - The first open after start sometimes takes more than 16 ms. Measure it in a real session and fix it if it happens there.
 
 **GNOME, when there is time**
-- Pause, excluded apps, and more settings: its page only has the switches for hiding passwords, keys and one-time codes.
 - Notice when another extension uses Super+V too, and say so.
-- Top bar icon: pause capture, clear history, settings.
 - A `.deb` package for Ubuntu.
-- Check whether the extension can show the same popup instead of its own. GNOME doesn't let other programs place a window beside the pointer.
+- GNOME 50 and 51 lose the end of a large copy that a program hands over in parts, so Vstack hands it over whole. Report that to GNOME.
 
 ### Privacy and limits
 
-**Pause capture** (done on KDE, still to do on GNOME)
+**Pause capture** (done)
 - Pause for 10 minutes, or until turned back on. The popup shows when capture is paused.
 - Copies made while paused are never saved, not even after resuming.
 
-**Excluded apps** (done on KDE, still to do on GNOME)
+**Excluded apps** (done)
 - Copies made in these apps are not saved. The list starts empty: password managers are recognised anyway, and what comes from them is hidden and deleted after a minute.
 - Needed because Vstack can only skip passwords that the app marks.
 - First step: check how reliably the shell can tell which app a copy came from. The focused window may not be the source.
@@ -373,9 +368,9 @@ What the module can do, and what is left. Unless it says otherwise, KDE is the v
 
 ### The design
 
-Tinted glass, one color per kind of copy, and a preview that drips out of the list like honey. KDE comes first; GNOME keeps its current look until then.
+Tinted glass, one color per kind of copy, and a preview that drips out of the list like honey. GNOME can't blur what is behind a window, so the glass is solid there.
 
-**Done on KDE:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
+**Done:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
 
 **Timeline** (done on KDE)
 - Scroll back through the history by day, with a heading for each day.

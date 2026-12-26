@@ -6,6 +6,7 @@ pub use vstack_kind::Rank;
 pub mod arrivals;
 pub mod face;
 pub mod files;
+pub mod html;
 pub mod kind;
 pub mod large;
 pub mod links;

@@ -156,8 +156,7 @@ pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
 /// The image of an item and its type, from the daemon.
 pub fn image(id: &str) -> Option<(String, File)> {
     let opened = block_on(async { images().await?.open_large(id).await });
-    let files =
-        opened.inspect_err(|error| eprintln!("vstack: an image can't be loaded: {error}")).ok()?;
+    let files = opened.inspect_err(|error| eprintln!("vstack: an image can't be loaded: {error}")).ok()?;
     files.into_iter().find(|(mime, _)| large::is_image(mime)).map(|(mime, file)| (mime, file_of(file)))
 }
 

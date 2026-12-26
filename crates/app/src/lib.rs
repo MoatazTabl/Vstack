@@ -80,7 +80,7 @@ pub trait System: Send + Sync {
     fn identify(&self) -> system::Identify {
         Box::new(vstack_monitor::app_of)
     }
-    /// Whether the clipboard is up to this program. On GNOME an extension does that.
+    /// Whether this program can have the clipboard. On GNOME that needs our extension.
     fn has_clipboard(&self) -> bool {
         true
     }

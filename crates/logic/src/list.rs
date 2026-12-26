@@ -1,4 +1,4 @@
-//! The latest items, and which of them the popup shows. Same rules as `extension/history.js`.
+//! The latest items, and which of them the popup shows.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

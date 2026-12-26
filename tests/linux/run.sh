@@ -32,6 +32,10 @@ if [ -z "${VSTACK_TEST_HOME:-}" ]; then
             > "$VSTACK_TEST_HOME/run/dbus-1/services/io.github.MoatazTabl.Vstack.service"
         sed "s|/usr/bin|$BIN|" "$here/../../packaging/io.github.MoatazTabl.Vstack.desktop" \
             > "$VSTACK_TEST_HOME/.local/share/applications/io.github.MoatazTabl.Vstack.desktop"
+        icons=$VSTACK_TEST_HOME/.local/share/icons/hicolor/symbolic/apps
+        mkdir -p "$icons"
+        cp "$here/../../assets/icons/vstack-symbolic.svg" "$icons/io.github.MoatazTabl.Vstack-symbolic.svg"
+        cp "$here/../../assets/icons/vstack-tray-paused.svg" "$icons/io.github.MoatazTabl.Vstack-paused-symbolic.svg"
     fi
     env -u WAYLAND_DISPLAY -u DISPLAY -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
         VSTACK_TEST_HOME="$VSTACK_TEST_HOME" HOME="$VSTACK_TEST_HOME" XDG_RUNTIME_DIR="$VSTACK_TEST_HOME/run" \
@@ -190,6 +194,7 @@ if [ "${PART:-}" = order ]; then
     press key 28 wait 500
     check 'or of what the preview shows' fresh
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    check_terminals
     exit $failed
 fi
 if [ "${PART:-}" = edit ]; then
@@ -335,6 +340,11 @@ if [ "${PART:-}" = images ]; then
     press key 29+42+111 wait 300 key 1 wait 12500
     expect 'which is deleted with it' '0 0' "$(small) $(saved)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    press key 29+30 key 28 wait 200
+    if [ $desktop = kde ]; then echo "SKIP HTML without text: wl-copy always adds text"; exit $failed; fi
+    printf '<p>only <b>HTML</b> &amp; more</p>' | wl-copy --type text/html; sleep 0.6
+    press $open wait 500 down 42 key 28 up 42 wait 600
+    check 'a copy with only HTML has its text too' 'only HTML & more'
     exit $failed
 fi
 if [ "${PART:-}" = slow ]; then
@@ -667,7 +677,7 @@ if [ "${PART:-}" = modules ]; then
     # clipboard after that. The next copy still is a new one, once the login is over.
     sleep $((begun + 17 > SECONDS ? begun + 17 - SECONDS : 0))
     home
-    press $flip key 57 key 57 key 57 wait 2500 key 1 wait 400
+    press $flip $between key 57 $between key 57 $between key 57 wait 2500 key 1 wait 400
     expect 'off and on twice, quickly' '*"clipboard":true*' "$(chosen)"
     printf six | wl-copy; sleep 0.6
     press move 640,360 click wait 200 $clean $open wait 600 key 28 wait 600

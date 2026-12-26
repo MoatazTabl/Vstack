@@ -519,7 +519,7 @@ impl App {
             "used": used,
             "full": full,
             "chosen": self.settings,
-            // Not on GNOME, where an extension has it.
+            // Not on GNOME without our extension.
             "hasClipboard": system().has_clipboard(),
             "excluded": excluded,
             // Nothing if that isn't up to Vstack here.

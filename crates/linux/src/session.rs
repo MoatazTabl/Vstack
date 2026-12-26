@@ -31,7 +31,7 @@ pub fn notify(text: impl Into<String>) {
             Connection::session().await?.call_method(Some(name), path, Some(name), "Notify", &body).await
         });
         if sent.is_err() {
-            eprintln!("vstack: {text}");
+            eprintln!("vstack: a notice can't be shown: {text}");
         }
     });
 }

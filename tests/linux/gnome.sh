@@ -3,6 +3,7 @@ program='vstack-gnome --background'
 editor_id=io.github.MoatazTabl.Vstack.Editor editor_name=Editor editor_keys='key 18 key 32 key 23'
 settings_cross=884,156
 at() { echo "${1%,*},$((${1#*,} + 32))"; } # below the top bar
+between='wait 120' # GNOME loses a key while it gives a shortcut away
 without_shortcut=x # Meta+V opens GNOME's list of messages again
 state_files=welcomed
 export XDG_CURRENT_DESKTOP=GNOME
@@ -90,4 +91,23 @@ check_later() {
     expect 'it gets that back without Vstack' "*'<Super>v'*" "$(messages)"
     gnome-extensions enable $ours; sleep 1
     expect 'and Vstack works again after that' "[[]'<Super>m']" "$(messages)"
+}
+check_terminals() { # they need other keys
+    local text=$'first line\nsecond "line"' name
+    for name in ptyxis gnome-terminal; do
+        command -v $name > /dev/null || { echo "SKIP pasting into $name: it isn't installed"; continue; }
+        local typed=~/typed-$name run="stty raw -echo; cat > ~/typed-$name"
+        if [ $name = ptyxis ]; then ptyxis -s -- sh -c "$run" & else gnome-terminal -- sh -c "$run" & fi 2>> ~/editor.log
+        for _ in $(seq 40); do [ -e "$typed" ] && break; sleep 0.2; done
+        [ -e "$typed" ] || { echo "SKIP pasting into $name: it doesn't start here, maybe because it needs systemd"; continue; }
+        sleep 1
+        printf %s "$text" | wl-copy; sleep 0.5
+        press $open wait 500 key 28 wait 900
+        # A terminal passes on what Enter sends.
+        expect "pasting into $name" "${text//$'\n'/$'\r'}" "$(cat "$typed")"
+        layout 1; sleep 0.3
+        press $open wait 500 key 28 wait 900
+        expect 'also with the Arabic layout' "${text//$'\n'/$'\r'}${text//$'\n'/$'\r'}" "$(cat "$typed")"
+        layout 0
+    done
 }

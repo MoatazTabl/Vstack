@@ -79,7 +79,14 @@ impl Kde {
         let stop = Stop::default();
         klipper::watch(self.news.clone(), stop.clone());
         let threads = Threads {
-            history: history::start(requested, self.searches.clone(), self.news.clone(), &stop, history, SERVICE),
+            history: history::start(
+                requested,
+                self.searches.clone(),
+                self.news.clone(),
+                &stop,
+                history,
+                SERVICE,
+            ),
             shortcut: shortcut::watch(self.news.clone(), stop.clone(), shortcut),
         };
         Ok(Clipboard::On { orders, requests, pointer: pointer::start(self.news.clone()), stop, threads })
