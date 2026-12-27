@@ -1,5 +1,5 @@
 // Run: gjs -m tests/packs.test.js
-import {brightness, complete, contrast, css, find, fromFile, isLight, mix, packs, readable} from '../extension/packs.js';
+import {brightness, complete, contrast, find, fromFile, isLight, mix, packs, readable} from '../ui/packs.mjs';
 
 const check = (ok, message) => {
     if (!ok)
@@ -24,7 +24,7 @@ for (const {id, dark, light} of packs) {
         check(contrast(all.main, all.glass) >= contrast(all.hint, all.glass), `${id}: main stands out`);
         // What is chosen has the glass written on the main colour, so that is covered too.
         check(new Set(['code', 'link', 'image', 'file'].map(name => palette[name])).size === 4, `${id}: four colours`);
-        check(!/undefined|NaN/.test(css(all)), `${id}: styles for GNOME`);
+        check(!/undefined|NaN/.test(Object.values(all).join()), `${id}: nothing is missing`);
     }
 }
 

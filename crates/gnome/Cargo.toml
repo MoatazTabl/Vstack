@@ -6,5 +6,9 @@ rust-version.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 vstack-app = { path = "../app" }
+vstack-ipc = { path = "../ipc" }
 vstack-linux = { path = "../linux" }
+futures-util = { version = "0.3", default-features = false }
+rustix = { version = "1", features = ["fs"] }
+x11rb = { version = "0.13", features = ["xfixes"] }
 zbus = { version = "6.8", default-features = false, features = ["service", "proxy", "default-rt"] }

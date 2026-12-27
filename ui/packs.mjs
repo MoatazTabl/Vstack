@@ -1,5 +1,5 @@
 // The packs of colours, each for dark and light windows, for every system. "vstack" is the design itself: in
-// Theme.qml, and on GNOME in stylesheet.css.
+// Theme.qml.
 //
 // glass is the panel, main, second and hint are what is written on it, and the others are the colours of
 // the kinds of copies, which charts and switches use too. A pack only has to pick those: whatever is
@@ -121,33 +121,3 @@ export function find(id, own, isLight) {
 
 // Whether a palette is one for dark windows. A file may have only one of them for both.
 export const isLight = palette => brightness(palette.glass) > 0.3;
-
-// The same for GNOME, whose styles are in files: what stylesheet.css has for its own light design.
-export function css({glass, main, second, hint, code}) {
-    const over = amount => mix(glass, main, amount);
-    const ink = readable(glass, code);
-    return `.vstack-panel.packed, .vstack-pill.packed { background-color: ${glass}; color: ${main}; border-color: ${over(0.18)}; }
-.packed .vstack-clear:hover { background-color: ${over(0.12)}; }
-.packed .vstack-clear:active { background-color: ${over(0.2)}; }
-.packed .vstack-empty, .packed .vstack-pill-title { color: ${hint}; }
-.packed .vstack-card { background-color: ${over(0.06)}; }
-.packed .vstack-card:hover { background-color: ${over(0.12)}; }
-.packed .vstack-card.selected { background-color: ${over(0.12)}; border-color: ${code}; }
-.packed .vstack-card:active { background-color: ${over(0.18)}; }
-.packed .vstack-thumbnail, .packed .vstack-file-icon, .packed .vstack-action, .packed .vstack-order { color: ${second}; }
-.packed .vstack-action:hover, .packed .vstack-order:hover { background-color: ${over(0.2)}; }
-.packed .vstack-action:active { background-color: ${over(0.28)}; }
-.packed .vstack-action.pinned { color: ${readable(code, over(0.16), 3)}; background-color: ${over(0.16)}; }
-.packed .vstack-order.placed, .packed .vstack-start { background-color: ${main}; color: ${glass}; }
-.packed .vstack-order.placed:hover, .packed .vstack-start:hover { background-color: ${mix(main, glass, 0.12)}; }
-.packed .vstack-start:active { background-color: ${mix(main, glass, 0.2)}; }
-.packed .vstack-forget { background-color: ${over(0.12)}; }
-.packed .vstack-forget:hover { background-color: ${over(0.2)}; }
-.packed .vstack-forget:active { background-color: ${over(0.28)}; }
-.packed .vstack-search { background-color: ${over(0.06)}; color: ${main}; border-color: ${over(0.3)}; caret-color: ${main}; selected-color: ${ink}; selection-background-color: ${code}; }
-.packed .vstack-search:focus { border-color: ${over(0.55)}; }
-.packed .vstack-editor { background-color: ${over(0.06)}; }
-.packed .vstack-field { color: ${main}; caret-color: ${main}; selected-color: ${ink}; selection-background-color: ${code}; }
-.packed .vstack-pill-bar { background-color: ${code}; }
-`;
-}

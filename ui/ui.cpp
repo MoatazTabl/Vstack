@@ -326,6 +326,10 @@ public:
 
     /// Draw once, without keys or clicks. The first time takes long, and nobody should wait for it.
     Q_INVOKABLE void warmUp() {
+        if (!canCover()) {
+            QMetaObject::invokeMethod(this, &Ui::warm, Qt::QueuedConnection);
+            return;
+        }
         takeKeys(m_view, false);
         m_view->setFlag(Qt::WindowTransparentForInput, true);
         moveToScreen(m_view, nullptr);
@@ -370,8 +374,7 @@ public:
     Q_INVOKABLE void hide() {
         m_shown = false;
         m_view->hide();
-        qDeleteAll(m_others);
-        m_others.clear();
+        forgetOthers();
     }
 
     /// Show the popup on the screen with this name, or on the one that is in use.
@@ -388,6 +391,12 @@ public:
         m_view->resize((screen ? screen : m_view->screen())->size());
         m_view->show();
         m_moving = false;
+        if (!coversOthers)
+            return;
+        forgetOthers();
+        for (QScreen *other : QGuiApplication::screens())
+            if (other != m_view->screen())
+                watch(other);
     }
     Q_INVOKABLE bool isVisible() const { return m_view->isVisible(); }
 
@@ -407,6 +416,7 @@ public:
 
     /// Show beside the mouse that something was copied. `place` is on the whole desktop.
     Q_INVOKABLE void showDrop(QPointF place) {
+        place = mousePlace().value_or(place.toPoint());
         QScreen *screen = QGuiApplication::screenAt(place.toPoint());
         if (!screen)
             return;
@@ -651,6 +661,12 @@ private:
         return isNew;
     }
 
+    void forgetOthers() {
+        for (OtherScreen *other : std::exchange(m_others, {})) {
+            other->hide();
+            other->deleteLater(); // it may be the one that called us
+        }
+    }
     void watch(QScreen *screen) {
         auto *other = new OtherScreen;
         QSurfaceFormat format;

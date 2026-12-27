@@ -36,6 +36,9 @@ QGuiApplication *startSystem(int &argc, char **argv) {
 
 std::optional<QPoint> mousePlace() { return QCursor::pos(); }
 
+bool canCover() { return true; }
+const bool coversOthers = false;
+
 void coverScreen(QWindow *window, bool keys) {
     window->setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint);
     takeKeys(window, keys);

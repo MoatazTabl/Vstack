@@ -1,8 +1,8 @@
 # Vstack
 
-Clipboard history in a compact popup beside the mouse pointer. For GNOME Shell 50 and 51 on Wayland, with early versions for KDE Plasma, Windows and macOS.
+Clipboard history in a compact popup beside the mouse pointer. The same on KDE Plasma, GNOME Shell 50 and 51 (both on Wayland), Windows and macOS.
 
-**Status: milestone 3.** Copies text and formatted text (HTML, RTF), stores it, and pastes it back exactly, with or without formatting. The other versions also do this with images and files.
+**Status: milestone 3.** Copies text, formatted text (HTML, RTF), images and files, stores them, and pastes them back exactly, with or without formatting. Every system has the same popup, settings and features. What still differs is under [What differs](#what-differs).
 
 ## Milestones
 
@@ -50,7 +50,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **What the system page can't show:** Linux only tells root how many watts the processor uses, and Windows only tells administrators the temperature. On Windows there are no signals.
 - **Tray icon:** a click opens Toolbelt, the window with every module. Its menu can open the clipboard history, pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
-- **Themes:** light, dark, or like the system, each in the colors of Vstack or of one of 11 packs: Catppuccin, Dracula, Everforest, Flexoki, Gruvbox, Kanagawa, Nord, Rosé Pine, Solarized, Tokyo Night and High contrast. Pick them on the page "Themes" of the settings, or on GNOME in the preferences of the extension.
+- **Themes:** light, dark, or like the system, each in the colors of Vstack or of one of 11 packs: Catppuccin, Dracula, Everforest, Flexoki, Gruvbox, Kanagawa, Nord, Rosé Pine, Solarized, Tokyo Night and High contrast. Pick them on the page "Themes" of the settings.
 - **Your own theme:** put a file such as `~/.config/vstack/themes/mine.json` beside the settings (`themes` in Vstack's settings folder on Windows and macOS). It is listed after the others when you open the settings again:
 
   ```json
@@ -65,7 +65,6 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Preview:** shows the whole copy beside the list. In code, click lines to paste only those. In a color, pick how to write it. Images can be shown in their real size.
 - **App names:** each copy shows the app that had the focus when it was made, which isn't always the right one. The name is saved with the copy.
 - **Pause:** the button next to "Clear all" stops saving copies for 10 minutes. "Keep paused" makes it last until you resume, also after a logout, and a notice reminds you at login. Copies made while paused are never saved. KDE's own clipboard history still keeps them.
-- **Differences from GNOME:** copies that carry only HTML are skipped.
 - **Permission:** the package's desktop file lets Vstack press the paste keys and see which app is focused. KDE doesn't ask you about it.
 - **Turn off:** `systemctl --user stop vstack-kde`. **Remove:** `sudo pacman -R vstack-kde`. Your history stays in `~/.local/share/vstack`.
 
@@ -83,8 +82,21 @@ Both show the same popup, list, search and settings as on KDE. Download them fro
 - **Start by itself:** choose "Open at login" in the menu of the icon, in the tray or the menu bar.
 - **Updates:** once a day Vstack asks GitHub for a new version, downloads it, and tells you when it is ready. It is installed when Vstack starts again, or at once with "Restart to update" in the menu of the icon. In the settings you can choose "Only tell me" or "Off". Vstack only takes versions that are signed with its own key. If a new one can't start on Windows, the old one comes back. macOS may ask for the Accessibility permission again after an update.
 - **Your history** is in `%LOCALAPPDATA%\Vstack` on Windows, and in `~/Library/Application Support/Vstack` on macOS.
-- **Different from KDE:** the glass isn't see-through. Images are saved as PNG, not byte for byte. Apps can only be excluded while they run. Images pasted as a file are deleted when Vstack starts again, not at logout.
 - **Windows:** Vstack can't paste into a program that runs as administrator. The copy waits on the clipboard then.
+
+## What differs
+
+Everything not in this table is the same everywhere.
+
+| | KDE Plasma | GNOME | Windows, macOS |
+|---|---|---|---|
+| Glass | See-through from Plasma 6.7 on | Solid: GNOME has no blur for windows | Solid |
+| Images | Byte for byte | Byte for byte | Saved as PNG |
+| Images pasted as a file | Deleted at logout | Deleted at logout | Deleted at the next start |
+| Excluding an app | Any installed app | Any installed app | Only while it runs |
+| Icon | System tray | Top bar | Tray or menu bar |
+| Needs | Nothing else | The extension in the package, turned on | Accessibility permission on macOS |
+| New versions | With the system's updates | With the system's updates | Vstack finds them itself |
 
 ## Install on CachyOS or Arch Linux: GNOME
 
@@ -103,11 +115,15 @@ Log out and back in, then turn it on:
 gnome-extensions enable vstack@moataztabl.github.io
 ```
 
-- **Network and system:** open the app "Toolbelt", or press the button with the dots in the popup. It is the same window as on KDE, so the package needs Qt. Both pages are off at first.
+Then press Super+V. Everything in the list for KDE above works here too, with the same popup, preview, tabs, actions and settings.
+
+- **The extension is needed:** GNOME lets no other program see what you copy, open a window beside the pointer, or press the paste keys. It only does that. The rest is the program `vstack-gnome`, which starts at login. If the extension is off, a notice tells you.
+- **Icon:** it is in the top bar. A click opens its menu, with "Open Vstack", "Open Toolbelt", pause, "Clear all" and the settings.
+- **Coming from an older Vstack:** your history, shortcut, theme and colors stay. The page for the extension in GNOME's Extensions app is gone; its switches are in Vstack's settings.
 - **Update:** `git pull`, then `makepkg -si` again, and log out and back in.
 - **Remove:** `sudo pacman -R vstack`. Your history stays in `~/.local/share/vstack`, so delete that folder too if you don't want it.
 - **New GNOME version:** CachyOS gets new GNOME versions early. pacman won't update to GNOME 52 while this Vstack is installed, because it hasn't been tested there. Update Vstack first, or remove it.
-- **Shortcut does nothing:** another extension may use Super+V too. GNOME's own message list also did. Vstack leaves it Super+M, and gives Super+V back when you turn Vstack off.
+- **Shortcut does nothing:** another extension may use Super+V too. GNOME's own message list also did. Vstack leaves it Super+M, and gives Super+V back when you turn Vstack off. You can pick other keys in Vstack's settings, which name what uses them already.
 
 ## Try it safely
 
@@ -127,30 +143,31 @@ Press Super+V inside that window.
 | Up, Down, mouse wheel | Move through the list |
 | Enter or click | Paste with formatting |
 | Shift+Enter or Shift+click | Paste as plain text |
-| Any letter | Search. On KDE you can also move the cursor, select and correct what you typed |
-| Right, Left | Open or close the preview, while the search is empty (KDE only) |
-| Ctrl+Down, Ctrl+Up | Go to the next or previous day (KDE only) |
-| Ctrl+O | Open the selected link in the browser (KDE only) |
-| Ctrl+comma | Open the settings (KDE only) |
-| Tab | Actions, such as pasting code on one line (KDE only) |
-| Ctrl+Tab | Next tab (KDE only) |
+| Any letter | Search. You can also move the cursor, select and correct what you typed |
+| Right, Left | Open or close the preview, while the search is empty |
+| Ctrl+Down, Ctrl+Up | Go to the next or previous day |
+| Ctrl+O | Open the selected link in the browser |
+| Ctrl+comma | Open the settings |
+| Tab | Actions, such as pasting code on one line |
+| Ctrl+Tab | Next tab |
 | Ctrl+E | Change the text before pasting it. Enter pastes, Shift+Enter starts a new line, Esc goes back. The changed text is saved as a copy of its own; the original stays |
 | Ctrl+P | Pin |
-| Ctrl+Shift+P | Pause for 10 minutes, or resume (KDE only) |
-| Delete | Remove. On KDE only while the cursor is at the end of the search |
+| Ctrl+Shift+P | Pause for 10 minutes, or resume |
+| Delete | Remove, while the cursor is at the end of the search |
 | Ctrl+Z | Bring back what you removed in the last 10 seconds, also after "Clear all" |
 | Ctrl+Shift+Delete | "Clear all" |
-| Ctrl+Enter, or a click on the icon (the + on GNOME) | Add the copy to the paste order, or take it out. Enter then starts: each Ctrl+V gives the next copy |
+| Ctrl+Enter, or a click on its icon | Add the copy to the paste order, or take it out. Enter then starts: each Ctrl+V gives the next copy |
 | Esc or click outside | Close |
 
 ## How it works
 
-- **Extension** (`extension/`): notices copies, shows the popup, pastes. Keeps the latest 200 copies and all pinned ones in memory, so opening never waits.
 - **Daemon** (`crates/daemon`): owns the full history. D-Bus starts it when needed. If it is down, changes wait and are sent in order later.
-- **App** (`crates/app`): what the popup and the settings do on KDE, Windows and macOS. `app.rs` is the shell, and `clipboard.rs` is the clipboard, a module that can be turned off. Each of them only adds what the system does differently.
-- **KDE version** (`crates/kde`): the clipboard, the shortcut and pasting on KDE Plasma. `tests/kde/run.sh` tries it in a hidden KDE session.
+- **App** (`crates/app`): what the popup and the settings do, on every system. `app.rs` is the shell, and `clipboard.rs` is the clipboard, a module that can be turned off. Each of them only adds what the system does differently.
+- **KDE version** (`crates/kde`): the clipboard, the shortcut and pasting on KDE Plasma. `tests/linux/run.sh kde` tries it in a hidden KDE session.
+- **GNOME version** (`crates/gnome`): the same for GNOME, together with the extension (`extension/`). The extension tells it about new copies, places its windows and presses the keys. What is pasted goes on the clipboard through Xwayland. `tests/linux/run.sh gnome` tries it in a hidden GNOME session.
+- **Linux** (`crates/linux`): what these two share.
 - **Windows and macOS version** (`crates/desktop`): the same for these two, with the history in the same program.
-- **Interface** (`ui`): the popup, made with Qt, the same everywhere. `kde.cpp`, `windows.cpp` and `mac.mm` are what each system needs. `desktop.cpp` is for both Windows and macOS.
+- **Interface** (`ui`): the popup, made with Qt, the same everywhere. `kde.cpp`, `gnome.cpp`, `windows.cpp` and `mac.mm` are what each system needs. `desktop.cpp` is for both Windows and macOS.
 - **Kinds** (`crates/kind`): tells links, code, colors, images and files apart, for the history and the popup.
 - **Core** (`crates/core`): SQLite storage and search, for every platform.
 
@@ -176,9 +193,9 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - Something that only looks like a password is shown as dots too, but **never deleted**, because that is a guess. That includes an address with a password in it (`postgres://user:pass@host/db`), a token or password in a header or variable, and the numbers of payment cards.
 - A longer text, a command or code is never hidden because of a password in it. Nor are placeholders, such as `${TOKEN}`.
 - **One-time codes:** the settings can also hide copies of only 6 to 8 digits, and delete them five minutes after you last used them. This is off at first, because dates and order numbers look the same.
-- **You decide:** "It's a password" and "Not a password" are in the actions (Tab) on KDE, and in the editor (Ctrl+E) on GNOME. "Not a password" stays, also if you copy the same thing again.
+- **You decide:** "It's a password" and "Not a password" are in the actions (Tab). "Not a password" stays, also if you copy the same thing again.
 - **What Vstack can't know:** a simple password, such as `sunshine`, that you copy from a note, from an extension in Firefox, or from a password field after making it visible. Say that it's a password, or pause Vstack first. While a password field shows dots, browsers copy nothing from it, and the password managers built into Chromium and Firefox mark what they copy.
-- To turn all this off, use the settings on KDE, or `gnome-extensions prefs vstack@moataztabl.github.io` on GNOME.
+- To turn all this off, use the page "Privacy" of the settings.
 - **After going back to an older Vstack:** it doesn't open a history that a newer one made, and doesn't change it either. It tells you once to update. Versions from before this was added can't tell.
 - **The search index** is only in memory. An update from a version that kept it in the history file removes it from there once, which needs some free space on the disk.
 - Deleting a password from Vstack doesn't take it off the clipboard, or out of KDE's own clipboard history.
@@ -188,23 +205,22 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
   - `vstack-net` runs only while you test the speed. It sends zeros to Cloudflare and loads zeros from there, up to about 1 GB on a fast network. Cloudflare sees your IP address.
   - `vstack-update`, only on Windows and macOS, gets new versions from GitHub. GitHub sees your IP address then. You can turn it off in the settings.
 - **Network use:** while that module is on, Vstack saves how many bytes each app used on each day, for 3 months, in a file that only you can read. Never where to, or what. The page has a button to delete it.
-- **On KDE** counting all of an app's traffic, such as video in browsers, needs more rights than an app has. The package installs a small helper for that, `vstack-traffic`. systemd starts it when the network module is turned on, as a user of its own without any other rights, and it ends with that. It puts a counter into the kernel that adds up the lengths of packets for each app, and never looks at what is in them or where they go. Every program on your computer may ask it, but it tells nothing about other people. To turn it off: `sudo systemctl mask --now vstack-traffic.socket`. Then only TCP is counted for each app.
+- **On Linux** counting all of an app's traffic, such as video in browsers, needs more rights than an app has. The package installs a small helper for that, `vstack-traffic`. systemd starts it when the network module is turned on, as a user of its own without any other rights, and it ends with that. It puts a counter into the kernel that adds up the lengths of packets for each app, and never looks at what is in them or where they go. Every program on your computer may ask it, but it tells nothing about other people. To turn it off: `sudo systemctl mask --now vstack-traffic.socket`. Then only TCP is counted for each app.
 - **On Windows** the names of the apps need an administrator. "Show apps" asks for that once, and starts the helper `vstack-traffic`, which only counts, and ends with Vstack. Windows tells it the program and the length of each packet, and also the addresses, which it only uses to leave out what stays inside your computer. To start it later without a question, a copy is put into `C:\Program Files\Vstack helper`, and a task called "Vstack network use" into Windows' Task Scheduler. Other programs of yours could start it too, but only learn how much each app used. Delete the task and the folder to take the permission back. Without administrator rights of your own, Windows asks after each start.
-- Opening a link asks KDE to start your browser, only when you choose it. Logs never contain what you copied.
+- Opening a link asks your desktop to start your browser, only when you choose it. Logs never contain what you copied.
 
 ## Known limits
 
-- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. On KDE you can change the limits in the settings; lowering one deletes older copies after a minute. The choice is in `~/.local/share/vstack/limits`.
-- On GNOME, the popup lists the latest 200 copies and every pinned one; search finds the rest.
+- **History limits:** 5,000 copies, 15 days since a copy was last copied or pasted, and 500 MB on disk. The oldest unpinned copies are removed first, for good. Pinned ones never are. The latest 200 copies only go when they are too old. You can change the limits in the settings; lowering one deletes older copies after a minute. The choice is in `~/.local/share/vstack/limits`.
 - The heading of a day, and its place in the list, come from when a copy was last copied or pasted.
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.
 - Text over 64 KB can't be edited before pasting.
-- A copy over 50 MB (100 KB on GNOME) is not saved, and you get a notice.
+- A copy over 50 MB is not saved, and you get a notice.
 - Anything over 64 KB, and every image, is a file of its own in `~/.local/share/vstack/history.files`. It is passed on as an open file, so it never has to fit in the memory of Vstack. It is overwritten and deleted together with its copy. A large image also has a small picture for the list beside it, which is deleted with it, or as soon as the image is hidden.
-- GNOME doesn't show images and long text that the KDE version saved.
-- Formatted pastes need Xwayland and a small helper process, started with the first formatted copy. Without it, Vstack pastes plain text.
+- On GNOME, pasting anything but plain text needs Xwayland, which the package brings.
+- A copy that has only HTML gets its text from that, without the exact look of tables and lists.
 - VS Code's built-in terminal can't be told apart from its editor.
 - App-private formats are not saved, so spreadsheet formulas may paste as values. Copies with RTF only are skipped.
 
@@ -219,22 +235,19 @@ GitHub then runs every check on every system. Only if all of them pass, it signs
 
 ```sh
 gjs -m tests/position.test.js   # popup placement
-gjs -m tests/history.test.js    # history rules
-gjs -m tests/queue.test.js      # changes waiting for the daemon
-gjs -m tests/sequence.test.js   # paste order
 gjs -m tests/packs.test.js      # theme packs
-tests/daemon.sh                 # the extension's side of the daemon, against a real one
 cargo test                      # storage, search and the rules of the popup
 cargo test -p vstack-service    # also random histories; SEED=7 repeats one of them
 cargo bench -p vstack-core      # search over 5,000 items, and the index with up to 100,000
-tests/e2e/run.sh [folder]       # real shell, no window; saves screenshots and logs
-tests/measure.sh path/to/vstack  # processor time and memory while nothing is visible, on macOS and KDE
+tests/linux/run.sh kde          # the installed version, in a hidden KDE session; its parts are explained in the file
+tests/linux/run.sh gnome        # the same in a hidden GNOME session
+tests/measure.sh path/to/vstack  # processor time and memory while nothing is visible, on macOS and Linux
 tests/desktop/mac.sh Toolbelt.app pictures                          # on a Mac; fills the clipboard and presses keys
 cargo run -p vstack-desktop --example try -- path/to/vstack.exe   # the same on Windows
 ```
 
 The random histories copy, pin, remove, undo, clear and restart in any order, with the popup's own list against a real history file. They check that no pinned copy is lost and that nothing wiped comes back.
 
-The end-to-end test runs headless GNOME Shells with throwaway settings. It checks all screen corners on two monitors, 150% scaling, keyboard, mouse, search, latency, the daemon being killed and coming back, pasting in order, the window with the other modules, and real copying and pasting with US and Arabic layouts into a GTK app, Ptyxis and GNOME Terminal.
+The tests for KDE and GNOME are the same ones, against real compositors with throwaway settings: the popup, two screens, keyboard, mouse, search, both layouts, pasting in order, images and files, editing, links, the first start, the shortcut, excluded apps, the modules, the daemon being killed and coming back, and a damaged history. On GNOME they also paste into GNOME Terminal, and Ptyxis where systemd runs.
 
-Vstack logs each open as `Vstack: first paint … ms`, measured from the hotkey handler to the first paint.
+With `VSTACK_DEBUG=1` Vstack logs how long each opening takes, from the shortcut to the first frame.

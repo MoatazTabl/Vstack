@@ -22,6 +22,7 @@ The first version of Vstack: everything you copied, beside your pointer, on Linu
 - **QR codes.** Scan a link or a text with your phone, without a network.
 - **Pins, undo and paste in order.** Keep what you need often, bring back what you deleted, and paste several copies one after the other.
 - **Light and dark.** Or like the rest of your system.
+- **The same everywhere.** KDE Plasma, GNOME, Windows and macOS have the same popup, settings and features.
 
 ### Private
 

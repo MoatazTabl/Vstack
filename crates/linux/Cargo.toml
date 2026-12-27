@@ -8,5 +8,6 @@ rust-version.workspace = true
 vstack-app = { path = "../app" }
 vstack-ipc = { path = "../ipc" }
 vstack-traffic = { path = "../traffic" }
-rustix = { version = "1", features = ["net", "process"] }
+futures-util = { version = "0.3", default-features = false }
+rustix = { version = "1", features = ["event", "fs", "net", "process"] }
 zbus = { version = "6.8", default-features = false, features = ["proxy", "default-rt"] }

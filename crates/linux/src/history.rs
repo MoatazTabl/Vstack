@@ -1,5 +1,4 @@
-//! The daemon with the full history, and other programs on the session bus. In threads of their own, so the
-//! popup never waits for them.
+//! The daemon with the full history, on the session bus. In threads of their own, so the popup never waits for it.
 
 use std::fs::File;
 use std::sync::atomic::AtomicU64;
@@ -19,9 +18,9 @@ use vstack_app::large::{self, Files};
 use vstack_app::list::{Origin, Secrets};
 use vstack_app::queue::{Change, Lasting, Queue};
 use vstack_app::{Hides, Limits, Mailbox, News, Request, lock};
-use vstack_linux::session::{SystemdProxy, notify};
 
-use crate::state;
+use crate::folders;
+use crate::session::{SystemdProxy, notify};
 use crate::stop::Stop;
 
 /// How long a new daemon may need to start.
@@ -82,24 +81,19 @@ trait Daemon {
 }
 
 /// Until nobody sends requests any more, and until `stop`. Begins once the thread from `before` has ended. Returns
-/// the one that ends last.
+/// the one that ends last. `service` is ours, to be started again after an update.
 pub fn start(
     requests: Receiver<Request>,
     latest_search: Arc<AtomicU64>,
     news: Mailbox,
     stop: &Stop,
     before: Option<JoinHandle<()>>,
+    service: &'static str,
 ) -> JoinHandle<()> {
-    let (klipper, expired) = (news.clone(), news.clone());
-    let (stop_klipper, stop_expired) = (stop.clone(), stop.clone());
+    let (expired, stop_expired) = (news.clone(), stop.clone());
     thread::spawn(move || {
         if let Err(error) = block_on(stop_expired.unless(watch_expired(expired))).unwrap_or(Ok(())) {
-            eprintln!("vstack-kde: removed copies stay in the list until the next login: {error}");
-        }
-    });
-    thread::spawn(move || {
-        if let Err(error) = block_on(stop_klipper.unless(watch_klipper(klipper))).unwrap_or(Ok(())) {
-            eprintln!("vstack-kde: a restart of Plasma won't be noticed: {error}");
+            eprintln!("vstack: removed copies stay in the list until the next login: {error}");
         }
     });
     thread::spawn(move || {
@@ -107,8 +101,8 @@ pub fn start(
         if let Some(before) = before {
             let _ = before.join();
         }
-        if let Err(error) = sync(&requests, &latest_search, &news) {
-            eprintln!("vstack-kde: no saved history: {error}");
+        if let Err(error) = sync(&requests, &latest_search, &news, service) {
+            eprintln!("vstack: no saved history: {error}");
             notify("The history can't be saved. Log out and back in to try again.");
         }
     })
@@ -121,18 +115,6 @@ async fn watch_expired(news: Mailbox) -> zbus::Result<()> {
     while let Some(signal) = signals.next().await {
         if let Ok(args) = signal.args() {
             news.send(News::Expired(args.ids));
-        }
-    }
-    Ok(())
-}
-
-async fn watch_klipper(news: Mailbox) -> zbus::Result<()> {
-    let bus = Connection::session().await?;
-    let names = fdo::DBusProxy::new(&bus).await?;
-    let mut changes = names.receive_name_owner_changed_with_args(&[(0, "org.kde.klipper")]).await?;
-    while let Some(change) = changes.next().await {
-        if change.args().is_ok_and(|args| args.old_owner.is_some()) {
-            news.send(News::KlipperGone);
         }
     }
     Ok(())
@@ -174,23 +156,27 @@ pub fn thumbnail(id: &str) -> Option<Vec<u8>> {
 /// The image of an item and its type, from the daemon.
 pub fn image(id: &str) -> Option<(String, File)> {
     let opened = block_on(async { images().await?.open_large(id).await });
-    let files =
-        opened.inspect_err(|error| eprintln!("vstack-kde: an image can't be loaded: {error}")).ok()?;
+    let files = opened.inspect_err(|error| eprintln!("vstack: an image can't be loaded: {error}")).ok()?;
     files.into_iter().find(|(mime, _)| large::is_image(mime)).map(|(mime, file)| (mime, file_of(file)))
 }
 
-fn sync(requests: &Receiver<Request>, latest_search: &AtomicU64, news: &Mailbox) -> zbus::Result<()> {
+fn sync(
+    requests: &Receiver<Request>,
+    latest_search: &AtomicU64,
+    news: &Mailbox,
+    service: &'static str,
+) -> zbus::Result<()> {
     let bus = block_on(Connection::session())?;
     let proxy = block_on(DaemonProxy::builder(&bus).destination(APP_ID).path(OBJECT_PATH).build())?;
-    let queue = Queue::open(state::file("pending.json"));
-    history::run(Daemon { bus: &bus, proxy }, queue, requests, latest_search, news);
+    let queue = Queue::open(folders::file("pending.json"));
+    history::run(Daemon { bus: &bus, proxy, service }, queue, requests, latest_search, news);
     // The module is off, so nobody needs the daemon. D-Bus starts it again.
     *lock(&IMAGES) = None;
     let stopped = block_on(async {
         SystemdProxy::new(&bus).await?.stop_unit("vstack-daemon.service", "replace").await
     });
     if let Err(error) = stopped {
-        eprintln!("vstack-kde: the daemon still runs: {error}");
+        eprintln!("vstack: the daemon still runs: {error}");
     }
     Ok(())
 }
@@ -198,6 +184,7 @@ fn sync(requests: &Receiver<Request>, latest_search: &AtomicU64, news: &Mailbox)
 struct Daemon<'a> {
     bus: &'a Connection,
     proxy: DaemonProxy<'a>,
+    service: &'static str,
 }
 
 fn ask<T>(answer: impl Future<Output = zbus::Result<T>>) -> Result<T> {
@@ -320,7 +307,7 @@ impl History for Daemon<'_> {
 
     fn restart_us(&self) -> std::result::Result<(), String> {
         let restart =
-            async { SystemdProxy::new(self.bus).await?.restart_unit("vstack-kde.service", "replace").await };
+            async { SystemdProxy::new(self.bus).await?.restart_unit(self.service, "replace").await };
         block_on(restart).map(drop).map_err(|error| error.to_string())
     }
 }

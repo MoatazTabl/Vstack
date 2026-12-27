@@ -35,7 +35,7 @@ pub enum Updates {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
-    /// The colours: the name of a pack in `extension/packs.js`, or `own:` and the name of a file of the user.
+    /// The colours: the name of a pack in `ui/packs.mjs`, or `own:` and the name of a file of the user.
     pub pack: String,
     pub animations: bool,
     /// Show a drop beside the pointer when something is copied.

@@ -15,8 +15,6 @@ fn main() {
     let ui = Path::new("../../ui");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=QMAKE");
-    println!("cargo:rerun-if-changed=../../extension/position.js");
-    println!("cargo:rerun-if-changed=../../extension/packs.js");
     println!("cargo:rerun-if-changed={}", ui.display());
 
     let qmake = env::var_os("QMAKE").map_or("qmake6".into(), PathBuf::from);

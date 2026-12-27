@@ -10,7 +10,7 @@ post_install() {
     cat <<'EOF'
 Log out and back in, then turn Vstack on:
     gnome-extensions enable vstack@moataztabl.github.io
-The network and system pages are in the app "Toolbelt".
+Then press Super+V. Until then, GNOME lets no program see what you copy.
 EOF
 }
 

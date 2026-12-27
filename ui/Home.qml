@@ -9,7 +9,7 @@ Item {
     readonly property rect area: Qt.rect(panel.x, panel.y, panel.width, panel.height)
     readonly property int radius: Theme.radius
     readonly property var modules: Ui.settings.chosen?.modules ?? ({})
-    // On GNOME an extension has the clipboard.
+    // Not on GNOME without our extension.
     readonly property var pages: known.filter(({id}) => id !== "clipboard" || (Ui.settings.hasClipboard ?? true))
     readonly property var known: [
         {

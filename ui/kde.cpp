@@ -52,6 +52,9 @@ QGuiApplication *startSystem(int &argc, char **argv) {
     return app;
 }
 
+bool canCover() { return true; }
+const bool coversOthers = false;
+
 void coverScreen(QWindow *window, bool keys) {
     auto *layer = Layer::get(window);
     layer->setAnchors({Layer::AnchorTop, Layer::AnchorBottom, Layer::AnchorLeft, Layer::AnchorRight});

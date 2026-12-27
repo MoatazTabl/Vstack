@@ -17,7 +17,7 @@ SigLevel = Optional TrustAll
 Server = https://github.com/MoatazTabl/Vstack/releases/latest/download
 ```
 
-Then run `sudo pacman -Syu vstack-kde` on KDE Plasma, or `sudo pacman -Syu vstack` on GNOME.
+Then run `sudo pacman -Syu vstack-kde` on KDE Plasma, or `sudo pacman -Syu vstack` on GNOME. On GNOME, log out and back in, run `gnome-extensions enable vstack@moataztabl.github.io` once, and press Super+V.
 
 ### Updates
 

@@ -1,14 +1,13 @@
 //! Vstack for KDE Plasma on Wayland. What it does is in `vstack-app`, and the interface is in `ui/`.
 
-mod bus;
 mod clipboard;
 mod desktop;
 mod graphics;
+mod klipper;
 mod paste;
 mod pointer;
 mod shortcut;
 mod state;
-mod stop;
 mod tray;
 
 use std::fs::File;
@@ -27,9 +26,11 @@ use vstack_app::settings::Settings;
 use vstack_app::system::Identify;
 use vstack_app::{App, Folders, Mailbox, Order, Request, Start, System, lock};
 
-use vstack_linux::{apps, session, speed, traffic};
+use vstack_linux::stop::Stop;
+use vstack_linux::{apps, history, session, speed, traffic};
 
-use stop::Stop;
+/// Starts us, also after an update.
+const SERVICE: &str = "vstack-kde.service";
 
 struct Kde {
     begun: Instant,
@@ -76,8 +77,16 @@ impl Kde {
         let (history, shortcut) = before.map(|before| (before.history, before.shortcut)).unzip();
         let (requests, requested) = mpsc::channel();
         let stop = Stop::default();
+        klipper::watch(self.news.clone(), stop.clone());
         let threads = Threads {
-            history: bus::start(requested, self.searches.clone(), self.news.clone(), &stop, history),
+            history: history::start(
+                requested,
+                self.searches.clone(),
+                self.news.clone(),
+                &stop,
+                history,
+                SERVICE,
+            ),
             shortcut: shortcut::watch(self.news.clone(), stop.clone(), shortcut),
         };
         Ok(Clipboard::On { orders, requests, pointer: pointer::start(self.news.clone()), stop, threads })
@@ -163,11 +172,11 @@ impl System for Kde {
     }
 
     fn image(&self, id: &str) -> Option<(String, File)> {
-        self.has_clipboard.load(Ordering::Relaxed).then(|| bus::image(id))?
+        self.has_clipboard.load(Ordering::Relaxed).then(|| history::image(id))?
     }
 
     fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
-        self.has_clipboard.load(Ordering::Relaxed).then(|| bus::thumbnail(id))?
+        self.has_clipboard.load(Ordering::Relaxed).then(|| history::thumbnail(id))?
     }
 
     fn folders(&self) -> &Folders {

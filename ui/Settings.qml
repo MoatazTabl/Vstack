@@ -508,7 +508,7 @@ Sheet {
         Card {
             id: modules
 
-            // On GNOME an extension has it, with a switch of its own.
+            // Not on GNOME without our extension.
             readonly property bool offersClipboard: Ui.settings.hasClipboard ?? true
 
             height: offersClipboard ? 176 : 124

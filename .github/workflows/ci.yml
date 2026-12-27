@@ -35,8 +35,8 @@ jobs:
       - run: cargo clippy --locked --workspace --exclude vstack-kde --exclude vstack-app --exclude vstack-gnome --exclude vstack-linux --all-targets -- -D warnings
       - run: cargo build --locked --workspace --exclude vstack-kde --exclude vstack-app --exclude vstack-gnome --exclude vstack-linux
       - run: sudo apt-get update -q && sudo apt-get install -yq gjs
-      - name: Try the rules of the extension
-        run: for test in position history queue sequence packs; do gjs -m "tests/$test.test.js"; done
+      - name: Try the rules of the interface
+        run: for test in position packs; do gjs -m "tests/$test.test.js"; done
   desktop:
     # The versions for Windows and macOS. What they make can be downloaded from the page of the run.
     if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name) # a Mac costs ten times as many minutes
@@ -103,13 +103,14 @@ jobs:
     # Rolling release: this also shows whether today's packages still work.
     if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name)
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    container:
+      image: archlinux:base-devel
+      options: --cap-add SYS_NICE  # GNOME Shell does not start without it
     steps:
       - run: pacman -Syu --noconfirm --needed git rust
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # the version has the number of commits
-      - run: pacman -Si gnome-shell mutter-devkit | grep -E '^(Name|Version)'
       - name: Build, test and install the package
         run: |
           useradd -m build
@@ -122,6 +123,21 @@ jobs:
         with:
           name: Vstack-gnome
           path: packaging/arch/*.pkg.tar.zst
+      - name: Try it in GNOME on Wayland
+        run: |
+          pacman -Q gnome-shell
+          pacman -S --noconfirm --needed gjs gtk4 gnome-terminal python python-dbusmock ttf-dejavu
+          # What systemd does elsewhere.
+          mkdir -p /run/dbus /tmp/.X11-unix
+          chmod 1777 /tmp/.X11-unix
+          dbus-daemon --system --fork
+          python -m dbusmock --system --template logind > /dev/null 2>&1 &
+          sleep 1
+          for part in main order images edit days start modules network; do
+              echo "== $part"
+              runuser -u build -- env PART=$part tests/linux/run.sh gnome
+          done
+          runuser -u build -- env SCREENS=2 tests/linux/run.sh gnome
   arch-kde:
     if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name)
     runs-on: ubuntu-latest
@@ -150,15 +166,16 @@ jobs:
           pacman -Q kwin
           runuser -u build -- cargo clippy --locked -p vstack-kde -p vstack-gnome -p vstack-linux -p vstack-app --all-targets -- -D warnings
           runuser -u build -- cargo build --locked -p vstack-kde --example press --example slow
-          runuser -u build -- tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env SCREENS=2 tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env PART=order tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env PART=images tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env PART=edit tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env PART=days tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env PART=slow tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env PART=modules tests/kde/run.sh target/debug/examples/press
-          runuser -u build -- env PART=network tests/kde/run.sh target/debug/examples/press
+          export PRESS="$PWD/target/debug/examples"
+          runuser -u build -- tests/linux/run.sh kde
+          runuser -u build -- env SCREENS=2 tests/linux/run.sh kde
+          runuser -u build -- env PART=order tests/linux/run.sh kde
+          runuser -u build -- env PART=images tests/linux/run.sh kde
+          runuser -u build -- env PART=edit tests/linux/run.sh kde
+          runuser -u build -- env PART=days tests/linux/run.sh kde
+          runuser -u build -- env PART=slow tests/linux/run.sh kde
+          runuser -u build -- env PART=modules tests/linux/run.sh kde
+          runuser -u build -- env PART=network tests/linux/run.sh kde
           # A daemon of another build, for the update that leaves the old one running.
           runuser -u build -- env VSTACK_BUILD=old cargo build --locked -p vstack-daemon --target-dir target/old
-          runuser -u build -- env PART=start OLD="$PWD/target/old/debug" tests/kde/run.sh target/debug/examples/press
+          runuser -u build -- env PART=start OLD="$PWD/target/old/debug" tests/linux/run.sh kde
