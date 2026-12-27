@@ -94,6 +94,7 @@ Item {
                 else
                     placeInMiddle();
             } else {
+                noMouse.isDrawn = false;
                 noMouse.restart();
             }
             return;
@@ -418,6 +419,9 @@ Item {
     Connections {
         // The system still has to tell where the mouse is. This takes no longer than that.
         function onWaiting(): void {
+            noMouse.isDrawn = true;
+            if (root.open && !root.placed)
+                noMouse.restart();
             root.tell("times");
         }
         function onDismissed(): void {
@@ -585,10 +589,13 @@ Item {
     Timer {
         id: noMouse
 
+        // The first picture can take longer than this on a slow computer, and only then the window is there.
+        property bool isDrawn: false
+
         interval: 100
 
         onTriggered: {
-            if (!root.open || root.placed)
+            if (!root.open || root.placed || (Ui.isVisible() && !isDrawn))
                 return;
             if (!Ui.isVisible())
                 Ui.showOn("");

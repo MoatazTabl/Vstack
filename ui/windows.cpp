@@ -6,10 +6,12 @@
 #include <QAbstractNativeEventFilter>
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QSettings>
+#include <QThread>
 #include <QTimer>
 
 #include <winsock2.h>
@@ -95,10 +97,24 @@ void markSecret(QMimeData *data) {
 }
 
 void prepareSystem(std::function<void()>) {
-    // Our fonts don't have these letters. Qt would look through every font of the system for them, which can take
-    // seconds, while nothing else goes on.
-    for (const auto script : {QChar::Script_Arabic, QChar::Script_Hebrew})
-        QFontDatabase::addApplicationFallbackFontFamily(script, QStringLiteral("Segoe UI"));
+    // The first letter that our fonts don't have, such as an Arabic one, makes Qt read every font of the system. That
+    // can take seconds, and nothing else goes on. So read them now, one by one, while nobody waits for it.
+    QThread *reader = QThread::create([] {
+        for (const QString &family : QFontDatabase::families()) {
+            if (QThread::currentThread()->isInterruptionRequested())
+                return;
+            QFontDatabase::styles(family);
+            QThread::msleep(1); // the interface may need them too
+        }
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack: fonts read at %lld", QDateTime::currentMSecsSinceEpoch());
+    });
+    reader->setParent(qApp);
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, reader, [reader] {
+        reader->requestInterruption();
+        reader->wait();
+    });
+    reader->start(QThread::LowPriority);
 }
 
 void attachMenu(QSystemTrayIcon *tray, QMenu *menu, std::function<void()> clicked) {

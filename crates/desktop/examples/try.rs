@@ -296,10 +296,14 @@ mod windows {
         };
         let field = Field::open("Another program");
         let vstack = Vstack::start(&program, &folder);
+        let start = Instant::now();
+        let has_fonts = wait(30_000, || vstack.says("fonts read at ") > 0);
+        println!("The fonts were read {} ms after that", start.elapsed().as_millis());
+        check("it reads the fonts by itself", has_fonts, "");
         for text in ["first copy", "zebra", "مرحبا بالعالم", "last copy"] {
             copy_text(&field, text);
         }
-        // The first Arabic letters are new to it too.
+        // Its own fonts don't have these letters.
         let is_quick = wait(1000, || vstack.says(" listed at ") >= 4);
         check("Arabic doesn't hold it up", is_quick, "");
 
