@@ -8,11 +8,18 @@ on:
   # schedule:
   #   - cron: '17 4 * * 1' # Monday
   workflow_dispatch:
+    inputs:
+      only:
+        description: What to build and check
+        type: choice
+        options: [everything, windows]
+        default: everything
   workflow_call: # by a release, with everything
 permissions:
   contents: read
 jobs:
   core:
+    if: inputs.only != 'windows'
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +33,7 @@ jobs:
       - run: cargo test --locked -p vstack-kind -p vstack-core -p vstack-logic -p vstack-service -p vstack-update -p vstack-net -p vstack-traffic -p vstack-monitor
       - run: cargo bench --locked -p vstack-core
   linux:
+    if: inputs.only != 'windows'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,11 +53,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, host: windows, arch: win64_msvc2022_64, folder: msvc2022_64 }
-          - { os: macos-latest, host: mac, arch: clang_64, folder: macos }
-    runs-on: ${{ matrix.os }}
+        host: ${{ fromJSON(inputs.only == 'windows' && '["windows"]' || '["windows", "mac"]') }}
+    runs-on: ${{ matrix.host == 'windows' && 'windows-latest' || 'macos-latest' }}
     env:
+      ARCH: ${{ matrix.host == 'windows' && 'win64_msvc2022_64' || 'clang_64' }}
+      FOLDER: ${{ matrix.host == 'windows' && 'msvc2022_64' || 'macos' }}
       QT: 6.10.3 # the latest that aqtinstall can get for Windows
     defaults:
       run:
@@ -60,16 +68,16 @@ jobs:
         id: qt
         with:
           path: qt
-          key: qt-${{ env.QT }}-${{ matrix.arch }}
+          key: qt-${{ env.QT }}-${{ env.ARCH }}
       - if: steps.qt.outputs.cache-hit != 'true'
         run: |
           python3 -m venv aqt || python -m venv aqt
           PATH="$PWD/aqt/bin:$PWD/aqt/Scripts:$PATH"
           pip install aqtinstall==3.3.0
-          aqt install-qt ${{ matrix.host }} desktop "$QT" ${{ matrix.arch }} --archives qtbase qtdeclarative qtsvg -O qt
+          aqt install-qt ${{ matrix.host }} desktop "$QT" "$ARCH" --archives qtbase qtdeclarative qtsvg -O qt
       - run: |
           rustup update stable && rustup default stable && rustup component add clippy
-          root="$PWD/qt/$QT/${{ matrix.folder }}"
+          root="$PWD/qt/$QT/$FOLDER"
           [ "$RUNNER_OS" = Windows ] && root=$(cygpath -m "$root")
           echo "$root/bin" >> "$GITHUB_PATH"
           echo "QMAKE=$root/bin/qmake" >> "$GITHUB_ENV"
@@ -105,7 +113,7 @@ jobs:
           if-no-files-found: ignore
   arch:
     # Rolling release: this also shows whether today's packages still work.
-    if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name)
+    if: inputs.only != 'windows' && (github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name))
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
@@ -143,7 +151,7 @@ jobs:
           done
           runuser -u build -- env SCREENS=2 tests/linux/run.sh gnome
   arch-kde:
-    if: github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name)
+    if: inputs.only != 'windows' && (github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name))
     runs-on: ubuntu-latest
     container:
       image: archlinux:base-devel
