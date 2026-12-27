@@ -91,6 +91,8 @@ pub enum Paste {
 pub enum Call {
     /// The popup is about to open.
     Open,
+    /// The times in the list have changed since it was sent.
+    Times,
     /// The popup was closed: no search, and the first tab. `restore` if nothing else took the focus.
     Reset {
         restore: bool,
@@ -354,7 +356,6 @@ impl Clipboard {
     pub fn open(&mut self, calm: bool, light: bool) {
         trace("shortcut heard");
         self.look();
-        self.show(false); // the times have changed
         // 0 if it was opened in another way.
         let pressed = PRESSED.swap(0, Ordering::Relaxed);
         self.messages.push(json!({"toggle": true, "calm": calm, "light": light, "pressed": pressed}));
@@ -431,6 +432,7 @@ impl Clipboard {
     pub fn call(&mut self, call: Call) -> Value {
         match call {
             Call::Open => system().order(Order::Remember),
+            Call::Times => self.show(false),
             Call::Reset { restore } => {
                 if restore {
                     system().order(Order::Restore);

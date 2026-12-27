@@ -364,7 +364,8 @@ What the module can do, and what is left. It is the same on every system; what c
 - 50 MB per copy, instead of 100 KB.
 
 **Less memory**
-- On KDE and GNOME everything is drawn without the graphics card, and what is as large as the screen is given back a second after the popup closed. Vstack needs 54 MB instead of 207 MB then, or instead of 905 MB with a 4K screen, without the daemon and measured where the processor also does the work of a graphics card. It opens as fast. Done.
+- On KDE and GNOME everything is drawn without the graphics card, and what is as large as the screen is given back a second after the popup closed. Vstack needs 54 MB instead of 207 MB then, or instead of 905 MB with a 4K screen, without the daemon and measured where the processor also does the work of a graphics card. Done.
+- From the shortcut to the first picture of the popup it takes about 11 ms on KDE, after 17 ms before. The popup is drawn as soon as its place is known, without waiting for the screen, and the times in the list are updated while KDE looks for the mouse. Done.
 - Windows and macOS still use the graphics card. Windows sends clicks through a window where that is see-through, if the program draws it.
 - The daemon takes over formatted pasting from the separate helper process, which uses about 21 MB.
 

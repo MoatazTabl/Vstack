@@ -86,6 +86,7 @@ Item {
             Ui.show(wantedScreen);
             const mouse = Ui.mouse();
             if (mouse) {
+                tell("times");
                 const screen = wantedScreen || mouse.screen;
                 Ui.showOn(screen);
                 if (screen === mouse.screen)
@@ -415,6 +416,10 @@ Item {
     }
 
     Connections {
+        // The system still has to tell where the mouse is. This takes no longer than that.
+        function onWaiting(): void {
+            root.tell("times");
+        }
         function onDismissed(): void {
             root.close(false);
         }

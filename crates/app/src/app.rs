@@ -685,6 +685,11 @@ mod tests {
         assert_eq!(rows(&app.take_messages()).last(), Some(&1));
         assert!(app.clipboard.is_some() && app.settings.modules.clipboard);
 
+        // The popup doesn't wait for the history: a change that comes next could get stuck behind that.
+        let asked = ASKED.load(Ordering::Relaxed);
+        app.call(&json!({"do": "times"}));
+        assert_eq!((rows(&app.take_messages()).len(), ASKED.load(Ordering::Relaxed)), (1, asked));
+
         app.call(&json!({"do": "module", "module": "clipboard", "on": false}));
         assert!(app.clipboard.is_none() && !app.settings.modules.clipboard);
         let gone = app.take_messages();

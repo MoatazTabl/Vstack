@@ -595,6 +595,9 @@ public:
         m_active = false;
         m_shown = true;
         m_rest.stop();
+        if (!mousePlace())
+            connect(m_view, &QQuickWindow::frameSwapped, this, &Ui::waiting,
+                    Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
         const auto screens = QGuiApplication::screens();
         if (mousePlace()) {
             // `showOn` comes next.
@@ -829,10 +832,18 @@ public:
         QTimer::singleShot(300, this, [answer] { answer({}); });
     }
 
-    /// The next picture is the first one with the popup. Tells when, for tests.
+    /// The popup is in its place, so draw it now. Qt would wait until the system has shown the last picture, which has
+    /// nothing on it.
     Q_INVOKABLE void placed() {
-        if (!qEnvironmentVariableIsSet("VSTACK_DEBUG"))
-            return;
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            measure();
+        if (drawsItself) {
+            QExposeEvent now(QRegion(QRect(QPoint(), m_view->size())));
+            QCoreApplication::sendEvent(m_view, &now);
+        }
+    }
+    /// Tell when the next picture is drawn, for tests.
+    void measure() {
         qInfo("vstack: days: %s", qPrintable(m_rows.days().join(u'|')));
         connect(m_view, &QQuickWindow::beforeSynchronizing, this, [] {
             qInfo("vstack: popup placed at %lld", QDateTime::currentMSecsSinceEpoch());
@@ -876,6 +887,8 @@ public:
 
 signals:
     void warm();
+    /// The window is there, but not yet the place of the mouse.
+    void waiting();
     void blursChanged();
     void behindChanged();
     void settingsChanged();
