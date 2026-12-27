@@ -20,6 +20,7 @@ check() { # name, what it should be, what it is
 saved() { sqlite3 "$folder/history.db" "SELECT $1 FROM items ${2:-}"; }
 key() { osascript -e "tell application \"System Events\" to key code $1 ${2:-}" 2>&1; }
 
+can_press=
 start
 check "it runs" yes "$(kill -0 $vstack 2> /dev/null && echo yes)"
 for text in "first copy" zebra "مرحبا" "last copy"; do
@@ -37,6 +38,7 @@ sleep 2
 check "a picture is saved" "Image 1024 × 1024" "$(saved text "WHERE text LIKE 'Image%'")"
 
 if answer=$(key 63) && [ -z "$answer" ]; then
+    can_press=yes
     open -a TextEdit
     sleep 3
     key 45 "using command down" # a new document
@@ -70,13 +72,13 @@ start
 check "the history is still there after a restart" "1" "$(saved 'count(*)' "WHERE text = 'first copy'")"
 # Every design has drawings of its own, that this Qt has to understand.
 opened=$(grep -c 'popup drawn' "$log")
-for design in liquid minimal retro terminal edgerunner paper bold vstack; do
+for design in ${can_press:+liquid minimal retro terminal edgerunner paper bold vstack}; do
     kill $vstack
     wait $vstack 2> /dev/null
     echo "{\"design\": \"$design\", \"theme\": \"light\"}" > "$folder/settings.json"
     start
     before=$(grep -c 'popup drawn' "$log")
-    [ -z "$(key 9 "using {control down, command down}")" ] || break
+    key 9 "using {control down, command down}"
     sleep 1.5
     screencapture -x "$pictures/$design.png"
     check "the design $design opens" $((before + 1)) "$(grep -c 'popup drawn' "$log")"

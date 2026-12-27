@@ -4,7 +4,6 @@ import QtQuick
 Look {
     component Small: Label {
         color: Theme.linkInk
-        flips: false
         font.letterSpacing: 1.2
         height: 10
         size: 8

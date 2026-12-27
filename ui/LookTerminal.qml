@@ -82,6 +82,8 @@ Look {
             id: caption
 
             Label {
+                id: name
+
                 height: 22
                 size: 14
                 text: `~/${(caption.parent?.title ?? "").toLowerCase()} $`
@@ -93,7 +95,7 @@ Look {
                 color: Theme.main
                 height: 15
                 width: 8
-                x: 28 + Theme.px(14) * 0.6 * ((caption.parent?.title ?? "").length + 4)
+                x: 28 + name.implicitWidth
                 y: 21
 
                 SequentialAnimation on opacity {

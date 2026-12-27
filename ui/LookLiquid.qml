@@ -87,7 +87,7 @@ Look {
             bezel: 12
             radius: 16
             shine: Theme.light ? 1 : 0.7
-            tint: Theme.light ? "#a6ffffff" : "#38ffffff"
+            tint: Theme.light ? "#24304a70" : "#38ffffff"
         }
     }
     // Like the icon of an app.

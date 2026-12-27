@@ -795,7 +795,8 @@ fi
 printf secret | wl-copy --type x-kde-passwordManagerHint; sleep 0.3
 press move 640,360 click wait 300 $open wait 500 key 28 wait 500
 check 'Enter pastes the latest copy, not a password' three
-expect 'what Plasma put back at login is not saved' 'a(ssa(uu)bas) 0' "$(vstack Search su restored 9)"
+# GNOME puts nothing back, and may have started Vstack before that copy.
+[ $desktop = gnome ] || expect 'what Plasma put back at login is not saved' 'a(ssa(uu)bas) 0' "$(vstack Search su restored 9)"
 check_shortcut
 press $open wait 400 key 108 wait 100 key 28 wait 500
 check 'Down and Enter paste an older copy' threetwo
