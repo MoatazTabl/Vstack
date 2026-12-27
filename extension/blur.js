@@ -27,7 +27,7 @@ const BENT = `
         : seen * min(1.0, 0.36 / max(max(gray, 0.62 * max(seen.r, max(seen.g, seen.b))), 0.001));
     cogl_color_out = vec4(clamp(seen, 0.0, 1.0), 1.0);`;
 
-/** Cuts off the corners, and makes glass with a thick edge of it. The same as ui/shaders/glass.frag. */
+/** Cuts off the corners, and makes glass with a thick edge of it. The same as `GlassPane` in ui/ui.cpp. */
 const Corners = GObject.registerClass(class VstackCorners extends Clutter.OffscreenEffect {
     _init(width, height, radius, bend) {
         super._init();
