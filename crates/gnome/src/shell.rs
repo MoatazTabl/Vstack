@@ -1,8 +1,7 @@
 //! Our extension of GNOME Shell. It does what GNOME allows no other program: see every copy, know which window has the
 //! focus and where the mouse is, open the popup with a shortcut, and press the paste keys. See `extension/extension.js`.
 
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{CStr, CString, c_char, c_double, c_int};
 use std::io::{self, Read};
 use std::os::fd::AsFd;
@@ -32,6 +31,8 @@ pub const NAME: &str = "io.github.MoatazTabl.Vstack.Shell";
 /// GNOME may have to start Xwayland first.
 const ARRIVAL: Duration = Duration::from_secs(3);
 
+type Area = (i32, i32, i32, i32, i32);
+
 /// Its signals are read in `State::hear`.
 #[proxy(
     interface = "io.github.MoatazTabl.Vstack.Shell1",
@@ -56,6 +57,11 @@ pub trait Shell {
     fn covered(&self) -> zbus::Result<bool>;
     /// The texts of the icon in the top bar in another language, by those in English.
     fn show_words(&self, words: HashMap<&str, &str>) -> zbus::Result<()>;
+    /// Whether it can blur what is behind our windows.
+    fn can_blur(&self) -> zbus::Result<bool>;
+    /// Blur what is behind these parts of the window with this title: x, y, width, height and the radius of the corners.
+    /// The popup has no title here.
+    fn blur(&self, title: &str, areas: &[Area]) -> zbus::Result<()>;
     /// Give the focus back to the window from before the popup.
     fn restore(&self) -> zbus::Result<()>;
     /// The same, and then press the paste keys. Returns whether that worked.
@@ -75,6 +81,7 @@ pub trait Shell {
 // See ui/gnome.cpp.
 unsafe extern "C" {
     fn vstack_gnome_connect(ask: Option<unsafe extern "C" fn(*const c_char)>);
+    fn vstack_gnome_blurs(blurs: bool);
     fn vstack_gnome_mouse(screen: *const c_char, x: c_double, y: c_double);
     fn vstack_gnome_token(token: *const c_char);
     fn vstack_gnome_recorded(key: c_int);
@@ -201,6 +208,9 @@ fn disconnect() {
 unsafe extern "C" fn ask(what: *const c_char) {
     // SAFETY: Qt gives us a text.
     let what = unsafe { CStr::from_ptr(what) }.to_bytes().to_vec();
+    if let Some(order) = what.strip_prefix(b"blur\n") {
+        return blur(&String::from_utf8_lossy(order));
+    }
     thread::spawn(move || {
         block_on(async {
             match what.as_slice() {
@@ -221,6 +231,48 @@ unsafe extern "C" fn ask(what: *const c_char) {
             }
         });
     });
+}
+
+/// What to blur, by the title of the window. The extension forgets it whenever GNOME turns that off.
+static AREAS: Mutex<BTreeMap<String, Vec<Area>>> = Mutex::new(BTreeMap::new());
+
+/// Tell the extension, one after the other: the popup may close again right after it opened.
+fn blur(order: &str) {
+    static CHANGED: OnceLock<Sender<String>> = OnceLock::new();
+    let mut lines = order.split('\n');
+    let title = lines.next().unwrap_or_default().to_owned();
+    lock(&AREAS).insert(title.clone(), lines.filter_map(area).collect());
+    let changed = CHANGED.get_or_init(|| {
+        let (changed, changes) = mpsc::channel::<String>();
+        thread::spawn(move || {
+            while let Ok(title) = changes.recv() {
+                let areas = lock(&AREAS).get(&title).cloned().unwrap_or_default();
+                let _ = block_on(async { shell().await?.blur(&title, &areas).await });
+            }
+        });
+        changed
+    });
+    let _ = changed.send(title);
+}
+
+fn area(line: &str) -> Option<Area> {
+    let mut values = line.split(',').map(|value| value.parse().ok());
+    let mut next = || values.next().flatten();
+    Some((next()?, next()?, next()?, next()?, next()?))
+}
+
+/// The extension is new, or on again.
+async fn start_blur(shell: &ShellProxy<'_>) {
+    // The one from before an update can't do that.
+    let blurs = shell.can_blur().await.unwrap_or_default();
+    if blurs {
+        let all = lock(&AREAS).clone();
+        for (title, areas) in all {
+            let _ = shell.blur(&title, &areas).await;
+        }
+    }
+    // SAFETY: only a value.
+    unsafe { vstack_gnome_blurs(blurs) }
 }
 
 fn set_mouse(screen: &str, x: f64, y: f64) {
@@ -304,6 +356,7 @@ impl State {
         match shell.attach(seconds(&self.pause)).await {
             Ok((calm, light)) => {
                 self.looks.set(calm, light);
+                start_blur(shell).await;
                 connect();
                 let _ = show_words(shell).await;
                 self.news.send(News::Shortcut(shortcut::current(shell).await));

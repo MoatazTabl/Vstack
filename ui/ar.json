@@ -370,5 +370,14 @@
 "There is no such signal.":"لا توجد إشارة كهذه.",
 "Only an administrator may do that.":"لا يُسمح بذلك إلا للمسؤول.",
 "Windows has no signals.":"لا توجد إشارات في Windows.",
-"This history was made by a newer Vstack. Update Vstack to open it.":"أُنشئ هذا السجل بإصدار أحدث من Vstack. حدّث Vstack لفتحه."
+"This history was made by a newer Vstack. Update Vstack to open it.":"أُنشئ هذا السجل بإصدار أحدث من Vstack. حدّث Vstack لفتحه.",
+"Design": "التصميم",
+"Vstack": "Vstack",
+"Liquid glass": "زجاج سائل",
+"Minimal": "بسيط",
+"Retro": "كلاسيكي قديم",
+"Terminal": "الطرفية",
+"Edgerunner": "نيون المستقبل",
+"Paper": "ورق",
+"Bold": "جريء"
 }

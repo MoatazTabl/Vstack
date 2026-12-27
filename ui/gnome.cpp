@@ -28,6 +28,7 @@ int keyPlace(const QKeyEvent &event) { return event.nativeScanCode(); }
 
 static QMutex s_lock;
 static void (*s_ask)(const char *) = nullptr;
+static bool s_blurs = false;
 static QString s_mouseScreen;
 static QPointF s_mousePlace;
 /// Only on the thread of Qt.
@@ -39,6 +40,11 @@ extern "C" {
 void vstack_gnome_connect(void (*ask)(const char *)) {
     const QMutexLocker lock(&s_lock);
     s_ask = ask;
+}
+/// Whether the extension can blur what is behind our windows.
+void vstack_gnome_blurs(bool blurs) {
+    const QMutexLocker lock(&s_lock);
+    s_blurs = blurs;
 }
 /// Where the mouse is on the screen with this name.
 void vstack_gnome_mouse(const char *screen, double x, double y) {
@@ -179,5 +185,15 @@ void languageChanged() {}
 
 void comeToFront(QWindow *window) { window->requestActivate(); }
 
-bool canBlur() { return false; }
-void blurBehind(QWindow *, const QRegion &) {}
+bool canBlur() {
+    const QMutexLocker lock(&s_lock);
+    return s_ask && s_blurs;
+}
+
+void blurBehind(QWindow *window, const QList<Panel> &panels) {
+    // The popup changes its title, so the extension knows it by an empty one.
+    QString order = QStringLiteral("blur\n") + (window->title().startsWith(QStringLiteral("Vstack:")) ? QString() : window->title());
+    for (const auto &[area, radius] : panels)
+        order += QStringLiteral("\n%1,%2,%3,%4,%5").arg(area.x()).arg(area.y()).arg(area.width()).arg(area.height()).arg(radius);
+    ask(order.toUtf8().constData());
+}

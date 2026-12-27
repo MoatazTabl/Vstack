@@ -106,7 +106,7 @@ Item {
         clip: true
         height: Theme.panelHeight + 40
         // Not in the colour of the drop: that is also the mask of what is on it.
-        opacity: Ui.blurs ? 1 - (1 - Theme.glassOpacity) * preview.settled : 1
+        opacity: 1 - (1 - Theme.glassOpacity) * preview.settled
         visible: !preview.done
         width: Theme.previewGap + Theme.previewWidth + 24
         x: (preview.mirrored ? -width : 0) - preview.windowX
@@ -193,7 +193,8 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                border.color: Theme.over(0.13)
+                border.color: Theme.edge
+                border.width: Theme.design.edge
                 color: "transparent"
                 radius: Theme.radius
                 visible: !preview.done
@@ -216,7 +217,7 @@ Item {
             Rectangle {
                 color: preview.accent
                 height: 24
-                radius: 4
+                radius: Theme.round(4)
                 width: 8
                 x: 18
                 y: 14
@@ -261,7 +262,7 @@ Item {
 
                 color: kind === "color" ? preview.accent : Theme.over(0.06)
                 height: Theme.panelHeight - 108
-                radius: 15
+                radius: Theme.round(15)
                 width: Theme.previewWidth - 20
                 x: 10
                 y: 52
@@ -282,7 +283,7 @@ Item {
 
                         color: Theme.main
                         font.family: Theme.sans
-                        font.pixelSize: rtl ? 16 : 14
+                        font.pixelSize: Theme.px(rtl ? 16 : 14)
                         lineHeight: rtl ? 27 : 22
                         lineHeightMode: Text.FixedHeight
                         text: prose.visible ? preview.shown.text : ""
@@ -313,7 +314,7 @@ Item {
                         Keys.forwardTo: [preview.keyTarget]
                         color: Theme.main
                         font.family: preview.copy?.kind === "code" ? Theme.mono : Theme.sans
-                        font.pixelSize: preview.copy?.kind === "code" ? 12 : preview.copy?.rtl ? 16 : 14
+                        font.pixelSize: preview.copy?.kind === "code" ? 12 : Theme.px(preview.copy?.rtl ? 16 : 14)
                         height: Math.max(implicitHeight, field.height - 32)
                         selectByMouse: true
                         selectedTextColor: Theme.dark
@@ -528,7 +529,7 @@ Item {
 
                     color: Theme.over(0.45)
                     height: Math.max(30, box.height * box.height / (box.height + extent))
-                    radius: 2
+                    radius: Theme.round(2)
                     visible: !["color", "secret", "qr"].includes(box.kind) && !gallery.visible && extent > 1
                     width: 4
                     x: box.width - 9
@@ -547,7 +548,7 @@ Item {
                         Accessible.role: Accessible.Button
                         color: Qt.rgba(0.051, 0.118, 0.196, valueMouse.containsMouse ? 0.7 : 0.55)
                         height: 40
-                        radius: 12
+                        radius: Theme.round(12)
                         width: box.width - 28
                         x: 14
                         y: box.height - 144 + 45 * index
@@ -556,7 +557,7 @@ Item {
                             anchors.fill: parent
                             anchors.leftMargin: 16
                             color: "#f3f5f7"
-                            font.family: Theme.mono
+                            isCode: true
                             size: 13
                             text: value.modelData
                             weight: 500

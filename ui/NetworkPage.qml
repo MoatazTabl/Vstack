@@ -118,7 +118,7 @@ Item {
         Rectangle {
             color: parent.accent
             height: 8
-            radius: 4
+            radius: Theme.round(4)
             width: 8
             x: 16
             y: 18
@@ -356,7 +356,7 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         color: Theme.hover
-                        radius: 3
+                        radius: Theme.round(3)
                         visible: bars.pointed === bar.index
                     }
                     Rectangle {
@@ -459,7 +459,7 @@ Item {
             border.width: number.activeFocus ? 2 : 0
             color: Theme.quiet
             height: 28
-            radius: 14
+            radius: Theme.round(14)
             width: 84
             x: parent.width - 130
             y: 6
@@ -472,7 +472,7 @@ Item {
                 activeFocusOnTab: true
                 color: Theme.main
                 font.family: Theme.sans
-                font.pixelSize: 12
+                font.pixelSize: Theme.px(12)
                 height: 28
                 horizontalAlignment: Theme.end
                 selectByMouse: true
@@ -688,7 +688,7 @@ Item {
                     anchors.leftMargin: 6
                     anchors.rightMargin: 6
                     color: row.modelData.id === root.app ? Theme.over(0.14) : mouse.containsMouse ? Theme.hover : "transparent"
-                    radius: 10
+                    radius: Theme.round(10)
                     visible: root.days > 1
                     z: -1
 

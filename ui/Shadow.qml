@@ -10,6 +10,6 @@ BorderImage {
     border.left: 200
     border.right: 200
     border.top: 114
-    source: "image://vstack/shadow"
+    source: visible ? "image://vstack/shadow/" + Theme.radius : ""
     visible: opacity > 0
 }

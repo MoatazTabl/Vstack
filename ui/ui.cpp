@@ -292,18 +292,6 @@ protected:
     }
 };
 
-/// Regions only have straight edges, so the corners are made of thin strips.
-static QRegion rounded(const QRect &area, int r) {
-    QRegion region = area.adjusted(0, r, 0, -r);
-    for (int row = 0; row < r; ++row) {
-        const qreal up = r - row - 0.5;
-        const int inset = std::ceil(r - std::sqrt(r * r - up * up));
-        region += QRect(area.x() + inset, area.y() + row, area.width() - 2 * inset, 1);
-        region += QRect(area.x() + inset, area.bottom() - row, area.width() - 2 * inset, 1);
-    }
-    return region;
-}
-
 /// Tell when something happened, for tests that ask for it. Rust does the same.
 static void trace(const char *what) {
     if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
@@ -479,15 +467,15 @@ public:
 
     /// Blur what is behind these panels: x, y, width, height and radius of each.
     Q_INVOKABLE void blur(const QVariantList &panels) {
-        QRegion region;
+        QList<Panel> areas;
         for (const QVariant &panel : panels) {
             const QVariantList values = panel.toList();
             const auto number = [&](int index) { return qRound(values.value(index).toReal()); };
-            region += rounded(QRect(number(0), number(1), number(2), number(3)), number(4));
+            areas << Panel{QRect(number(0), number(1), number(2), number(3)), number(4)};
         }
-        if (region != m_region) {
-            m_region = region;
-            blurBehind(m_view, region);
+        if (areas != m_blurred) {
+            m_blurred = areas;
+            blurBehind(m_view, areas);
         }
     }
 
@@ -549,6 +537,20 @@ public:
         m_next->hide();
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
             qInfo("vstack: pill hidden");
+    }
+
+    /// Read fonts that only one design has.
+    Q_INVOKABLE void loadFonts(const QStringList &names) {
+        for (const QString &name : names)
+            if (!std::exchange(m_fonts[name], true))
+                QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/%1.ttf").arg(name));
+    }
+    /// Whether windows are see-through. The popup does that by itself, because its panels change.
+    Q_INVOKABLE void blurWindows(bool seeThrough) {
+        m_seeThrough = seeThrough;
+        for (QQuickView *window : {m_settings.data(), m_home.data(), m_welcome.data()})
+            if (window)
+                blurWindow(window);
     }
 
     /// Open the settings if there is a token, which lets them come to the front. Otherwise only update them.
@@ -728,7 +730,7 @@ private:
             if (const auto *root = window->rootObject()) {
                 const QRect panel = root->property("area").toRectF().toRect();
                 window->setMask(panel);
-                blurBehind(window, rounded(panel, root->property("radius").toInt()));
+                blurWindow(window);
             }
             connect(window, &QQuickWindow::closing, window, &QObject::deleteLater);
         }
@@ -740,6 +742,14 @@ private:
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
             qInfo("vstack: %s shown", file);
         return isNew;
+    }
+
+    void blurWindow(QQuickView *window) {
+        const auto *root = window->rootObject();
+        QList<Panel> panels;
+        if (root && m_seeThrough)
+            panels << Panel{root->property("area").toRectF().toRect(), root->property("radius").toInt()};
+        blurBehind(window, panels);
     }
 
     void forgetOthers() {
@@ -780,13 +790,14 @@ private:
     Words m_words;
     bool m_isArabic = false;
     QList<OtherScreen *> m_others;
-    QRegion m_region;
+    QList<Panel> m_blurred;
+    QHash<QString, bool> m_fonts;
     QSet<int> m_held;
     QElapsedTimer m_clock;
     /// When the shortcut was pressed, in microseconds since 1970, or 0.
     qint64 m_pressed = 0;
     int m_repeats = 0, m_tokens = 0, m_place = 0;
-    bool m_recording = false, m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
+    bool m_recording = false, m_seeThrough = false, m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
 };
 
 /// The soft shadow of a panel, with a hole where the panel is: that is see-through. The picture is
@@ -794,7 +805,18 @@ private:
 class Shadow : public QQuickImageProvider {
 public:
     Shadow() : QQuickImageProvider(Image) {}
-    QImage requestImage(const QString &, QSize *size, const QSize &) override {
+    QImage requestImage(const QString &id, QSize *size, const QSize &) override {
+        // The lines of an old screen: one of three rows.
+        if (id.startsWith(u"lines")) {
+            QImage lines(8, 3, QImage::Format_ARGB32_Premultiplied);
+            lines.fill(Qt::transparent);
+            for (int x = 0; x < lines.width(); ++x)
+                lines.setPixelColor(x, 0, id.endsWith(u"dark") ? Qt::black : Qt::white);
+            if (size)
+                *size = lines.size();
+            return lines;
+        }
+        const qreal radius = qMax(0.0, id.section(u'/', 1).toDouble() - 0.5);
         const int left = 60, top = 34, bottom = 92, panel = 400;
         QImage image(panel + 2 * left, panel + top + bottom, QImage::Format_ARGB32_Premultiplied);
         const auto covered = [](qreal at) { return 1 / (1 + std::exp(-1.7 * at / 30)); }; // almost a bell curve's
@@ -810,7 +832,7 @@ public:
         painter.setCompositionMode(QPainter::CompositionMode_DestinationOut);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Qt::black);
-        painter.drawRoundedRect(QRectF(left + 0.5, top + 0.5, panel - 1, panel - 1), 23.5, 23.5);
+        painter.drawRoundedRect(QRectF(left + 0.5, top + 0.5, panel - 1, panel - 1), radius, radius);
         painter.end();
         if (size)
             *size = image.size();

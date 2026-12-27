@@ -270,7 +270,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'and a copy after that is not' '2 1' "$(hidden)"
     pick settings
     sleep 0.6
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 600 key 1 wait 300 # the page before the last one
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 600 key 1 wait 300 # the page before the last one
     expect 'the settings turn that off' '0 0' "$(hidden)"
     printf 'Winter2023!' | wl-copy; sleep 0.6
     expect 'for new copies too' '0 0' "$(hidden)"
@@ -278,7 +278,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'codes to log in are shown' '0 0' "$(hidden)"
     pick settings
     sleep 0.6
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 600 key 1 wait 300
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 600 key 1 wait 300
     printf 482914 | wl-copy; sleep 0.6
     expect 'the settings can hide them, without the other setting' '1 0' "$(hidden)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
@@ -468,11 +468,11 @@ if [ "${PART:-}" = days ]; then
     press $days7
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
     # The second page, over the six pages to the light theme, and over the dark one to the second pack
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 400
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 400
     press key 15 key 15 key 15 key 57 wait 400
     [ -n "${PICTURES:-}" ] && photo "$PICTURES/themes.png"
     # The page after that, over the pages and "Change" to the drop, and Esc
-    press key 29+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 400 key 1 wait 500
+    press key 29+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 400 key 1 wait 500
     printf 'no drop' | wl-copy; sleep 0.6
     expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"
     expect 'the theme can be picked' '*"theme": "light"*' "$(cat ~/.config/vstack/settings.json)"
@@ -498,7 +498,7 @@ if [ "${PART:-}" = basics ]; then
 
     expect 'the menu is in English at first' '*Settings*' "$(menu)"
     pick settings; sleep 0.6
-    press $(printf 'key 15 %.0s' {1..9}) key 57 wait 900 # over the six pages and two languages to Arabic
+    press $(printf 'key 15 %.0s' {1..10}) key 57 wait 900 # over the seven pages and two languages to Arabic
     [ -n "${PICTURES:-}" ] && photo "$PICTURES/arabic.png"
     expect 'Arabic can be picked' '*"language": "arabic"*' "$(cat ~/.config/vstack/settings.json)"
     arabic='*\\330\\247\\331\\204\\330\\245\\330\\271\\330\\257\\330\\247\\330\\257\\330\\247\\330\\252*' # the settings, as busctl writes it
@@ -510,6 +510,21 @@ if [ "${PART:-}" = basics ]; then
     [ -n "${PICTURES:-}" ] && photo "$PICTURES/arabic-popup.png"
     press key 106 wait 500 key 28 wait 500
     check 'with the preview at the other side' 'in a game'
+    # The design after the first one, on the page after the first one.
+    design() { grep -oP '"(design|pack)": "\K[^"]*' ~/.config/vstack/settings.json | xargs; }
+    pick settings; sleep 0.6
+    press key 29+15 wait 300 $(printf 'key 15 %.0s' {1..9}) key 57 wait 900
+    [ -n "${PICTURES:-}" ] && photo "$PICTURES/design.png"
+    expect 'another design can be picked' 'vstack liquid' "$(design)"
+    if [ $desktop = gnome ]; then
+        expect 'GNOME blurs what is behind the settings' 1 "$(blurred)"
+        press key 15 key 15 key 57 wait 900
+        expect 'but not for a design that is never see-through' 'vstack retro 0' "$(design) $(blurred)"
+    fi
+    press key 1 wait 400
+    [ $desktop = gnome ] && expect 'nothing is blurred when all is closed' 0 "$(blurred)"
+    press move 640,360 click wait 200 $clean $open wait 500 key 108 wait 100 key 28 wait 500
+    check 'the popup pastes with another design too' 'in a game'
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi

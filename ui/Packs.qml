@@ -49,7 +49,7 @@ Flickable {
                 border.width: activeFocus || isChosen ? 2 : 1
                 color: colors[0]
                 height: 66
-                radius: 14
+                radius: Theme.round(14)
                 width: root.part
 
                 Keys.onReturnPressed: pick()
@@ -81,7 +81,7 @@ Flickable {
 
                             color: modelData
                             height: 14
-                            radius: 7
+                            radius: Theme.round(7)
                             width: 14
                         }
                     }

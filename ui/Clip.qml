@@ -13,7 +13,9 @@ Item {
     property bool plain: false
     readonly property real textWidth: plain ? width - 45 - 130 : 202
     readonly property color solid: Theme.solid(copy)
-    readonly property color ink: chosen ? Theme.inkOn(solid) : Theme.strong
+    readonly property color ink: chosen ? Theme.chosenInk(copy) : Theme.strong
+    // Whether the icon is on a field in its colour.
+    readonly property bool hasChip: Theme.design.chips || isColor
     readonly property bool isColor: copy.kind === "color"
 
     Accessible.description: copy.details
@@ -27,21 +29,21 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: Theme.tint(root.copy)
-        radius: 12
+        radius: Theme.round(12)
         visible: !root.chosen
     }
     Rectangle {
         border.color: Theme.fade(root.chosen ? root.ink : Theme.strong, 0.8)
         border.width: root.isColor ? 2 : 0
-        color: root.chosen && !root.isColor ? Theme.fade(root.ink, 0.13) : root.solid
+        color: root.chosen && !root.isColor && Theme.design.chosen !== "quiet" ? Theme.fade(root.ink, 0.13) : root.hasChip ? root.solid : "transparent"
         height: 28
-        radius: 9
+        radius: Theme.round(9)
         width: 28
         x: 6
         y: 6
 
         Icon {
-            color: root.chosen ? root.ink : Theme.inkOn(root.solid)
+            color: root.chosen && Theme.design.chosen !== "quiet" ? root.ink : root.hasChip ? Theme.inkOn(root.solid) : Theme.solidInk(root.copy)
             path: root.copy.secret ? "M7.500 5.500a2.750 2.750 0 1 1-5.500 0a2.750 2.750 0 0 1 5.500 0zM6.700 7.450 13.500 14.250M10.500 11.250 12.500 9.250" : ({
                     code: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
                     image: "M2.5 3.5h11v9h-11zM2.5 10.5 6 7.5l2.5 2.200 2-1.700 3 2.500",
@@ -98,7 +100,7 @@ Item {
         border.width: 2
         color: "#ffffff"
         height: 32
-        radius: 16
+        radius: Theme.round(16)
         visible: root.copy.place > 0 || root.adding
         width: 32
         x: 4
@@ -116,7 +118,7 @@ Item {
     Label {
         color: root.ink
         font.strikeout: root.copy.gone === true
-        font.family: root.copy.kind === "code" ? Theme.mono : Theme.sans
+        isCode: root.copy.kind === "code"
         height: 16
         // What matched the search has a line under it.
         text: !root.copy.styled ? root.copy.title : root.chosen ? root.copy.styled : root.copy.styled.split("<u>").join(`<font color="${Theme.codeInk}"><u>`).split("</u>").join("</u></font>")
@@ -127,7 +129,7 @@ Item {
         y: 4.5
     }
     Label {
-        color: !root.chosen ? (Theme.light || Theme.pack ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
+        color: !root.chosen || Theme.design.chosen === "quiet" && !root.isColor ? (Theme.light || Theme.pack ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
         height: 14
         // On the same side as the title.
         horizontalAlignment: Theme.rtl ? Text.AlignRight : root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft
@@ -148,10 +150,10 @@ Item {
         y: 11.5
     }
     Rectangle {
-        bottomRightRadius: 2.5
+        bottomRightRadius: Theme.round(2.5)
         color: root.ink
         height: 11.7
-        topRightRadius: 2.5
+        topRightRadius: Theme.round(2.5)
         visible: root.previewed && !root.plain
         width: 5.3
         x: 267.6
@@ -165,7 +167,7 @@ Item {
 
             color: root.ink
             height: 2.8
-            radius: 1.4
+            radius: Theme.round(1.4)
             visible: !root.plain
             width: 2.8
             x: 290.6 + 5 * index

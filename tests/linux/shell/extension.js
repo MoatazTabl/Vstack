@@ -28,6 +28,7 @@ const INTERFACE = `
     <method name="Menu"><arg type="as" direction="out"/></method>
     <method name="Layout"><arg type="u" direction="in"/></method>
     <method name="Focus"><arg type="s" direction="out"/></method>
+    <method name="Blurred"><arg type="u" direction="out"/></method>
   </interface>
 </node>`;
 
@@ -159,5 +160,12 @@ export default class Test extends Extension {
 
     FocusAsync(_values, invocation) {
         this._answer(invocation, '(s)', () => global.display.focus_window?.title ?? '');
+    }
+
+    // How many panels of windows have a blur behind them.
+    BlurredAsync(_values, invocation) {
+        const blurs = actor => actor.get_effects().some(effect => effect instanceof Shell.BlurEffect) || actor.get_children().some(blurs);
+        this._answer(invocation, '(u)', () => global.get_window_actors().filter(actor => actor.visible)
+            .flatMap(actor => actor.get_children()).filter(blurs).length);
     }
 }

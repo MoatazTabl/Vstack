@@ -551,7 +551,7 @@ impl App {
 
     /// What the interface needs at once, besides the colours.
     fn shown(&self) -> Value {
-        json!({"arabic": words::is_arabic(), "glass": self.settings.glass, "screen": self.settings.screen})
+        json!({"arabic": words::is_arabic(), "design": self.settings.design, "glass": self.settings.glass, "screen": self.settings.screen})
     }
 
     fn is_light(&self) -> bool {

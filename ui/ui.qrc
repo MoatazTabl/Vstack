@@ -34,6 +34,9 @@
     <file>ShortcutNote.qml</file>
     <file>ExcludedApps.qml</file>
     <file>AppRow.qml</file>
+    <file>Bevel.qml</file>
+    <file>Designs.qml</file>
+    <file alias="designs.mjs">designs.mjs</file>
     <file>Label.qml</file>
     <file>Icon.qml</file>
     <file>Pill.qml</file>
@@ -45,6 +48,10 @@
     <file>honey.mjs</file>
     <file alias="packs.mjs">packs.mjs</file>
     <file alias="position.mjs">position.mjs</file>
+    <file>fonts/Rajdhani-Medium.ttf</file>
+    <file>fonts/Rajdhani-Bold.ttf</file>
+    <file>fonts/VT323-Regular.ttf</file>
+    <file>fonts/LoraVariable.ttf</file>
     <file>fonts/InterVariable.ttf</file>
     <file>fonts/JetBrainsMono-Medium.ttf</file>
     <file>fonts/NotoSansArabic-Regular.ttf</file>

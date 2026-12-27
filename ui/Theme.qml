@@ -1,31 +1,32 @@
 pragma Singleton
 import QtQuick
+import Vstack
+import "designs.mjs" as Designs
 import "packs.mjs" as Packs
 
 // Sizes and colours of the design. All sizes are logical pixels.
 QtObject {
+    id: theme
+
     // Light or dark, as the user or KDE has it.
     property bool wantsLight: false
     // The colours that the user picked, and those from files of the user.
     property string packId: "vstack"
     property var ownPacks: []
-    // Null for the design itself, whose colours are here.
-    readonly property var pack: Packs.find(packId, ownPacks, wantsLight)
+    // The shapes, the font, and what else makes the look. See designs.mjs.
+    property string designId: "vstack"
+    readonly property var design: Designs.find(designId)
+    readonly property var designs: Designs.designs
+    // Null for the first design with its own colours, which are here. "vstack" is the design itself in all of them.
+    readonly property var pack: Packs.find(packId, ownPacks, wantsLight) ?? Packs.of(Designs.packOf(design), wantsLight)
     // A pack of the user may have only one of the two.
     readonly property bool light: pack ? Packs.isLight(pack) : wantsLight
     // All that can be picked, with the five colours that tell them apart.
-    readonly property var packs: [{
+    readonly property var packs: [design.dark ? shownOf(Designs.packOf(design), "vstack") : {
             id: "vstack",
             name: "Vstack",
             shown: wantsLight ? ["#f3f5f8", "#15191f", "#f2cf3f", "#84bdea", "#8fd0a3", "#f094ad"] : ["#11151b", "#f3f5f7", "#f6dc6b", "#a9d0ee", "#b4dcc0", "#f5b5c6"]
-        }].concat(Packs.packs.concat(ownPacks).map(({id, name, light, dark}) => {
-            const colors = wantsLight ? light : dark;
-            return {
-                id: id,
-                name: name,
-                shown: [colors.glass, colors.main, colors.code, colors.link, colors.image, colors.file]
-            };
-        }))
+        }].concat(Packs.packs.concat(ownPacks).map(pack => shownOf(pack, pack.id)))
 
     // Whether everything is written from the right, as in Arabic. See Flip.qml.
     property bool rtl: false
@@ -42,12 +43,16 @@ QtObject {
     readonly property color glass: pack ? pack.glass : light ? "#f3f5f8" : "#11151b"
     // How see-through it is, where what is behind it is blurred: "clear", "normal" or "solid".
     property string glassKind: "normal"
-    readonly property real glassOpacity: ({clear: light ? 0.76 : 0.66, solid: 1})[glassKind] ?? (light ? 0.9 : 0.84)
+    readonly property bool seeThrough: Ui.blurs && !design.solid && glassKind !== "solid"
+    readonly property real glassOpacity: seeThrough ? design.glass[light ? "light" : "dark"][glassKind === "clear" ? 1 : 0] : 1
     readonly property color code: pack ? pack.code : light ? "#f2cf3f" : "#f6dc6b"
     readonly property color link: pack ? pack.link : light ? "#84bdea" : "#a9d0ee"
     readonly property color text: pack ? pack.text : light ? "#2a313b" : "#f8f9fc"
     readonly property color image: pack ? pack.image : light ? "#8fd0a3" : "#b4dcc0"
     readonly property color file: pack ? pack.file : light ? "#f094ad" : "#f5b5c6"
+    // The lines around a panel, and around what is on it.
+    readonly property color edge: ({cut: code, lines: fade(main, 0.6), bevel: "#000000"})[design.extra] ?? (design.edge > 1 ? main : over(0.13))
+    readonly property color line: design.line > 1 ? main : fade(design.extra === "cut" ? link : main, 0.45)
     readonly property color quiet: over(0.13)
     readonly property color hover: over(0.08)
     // What stands out most, such as what is chosen, and what is written on it.
@@ -74,7 +79,7 @@ QtObject {
     readonly property color lineInk: light || pack ? hint : "#aab4c0"
     readonly property color lineBack: pack ? Packs.mix(pack.glass, pack.main, 0.07) : light ? "#e7eaee" : "#20242a"
     readonly property color lineChosen: pack ? Packs.mix(pack.glass, pack.code, light ? 0.34 : 0.25) : light ? "#f1e2a0" : "#4b4838"
-    readonly property string sans: "Inter Variable"
+    readonly property string sans: design.sans
     readonly property string mono: "JetBrains Mono"
 
     // Smaller than in the design, with the same proportions.
@@ -82,7 +87,7 @@ QtObject {
     readonly property int previewWidth: 360
     readonly property int previewGap: 16
     readonly property int panelHeight: clipsY + clipsHeight + footerHeight  // with all clips
-    readonly property int radius: 24
+    readonly property int radius: design.radius
     readonly property int visibleClips: 7
     readonly property int clipHeight: 40
     readonly property int clipWidth: panelWidth - 16
@@ -111,6 +116,24 @@ QtObject {
     function paint(line: string): string {
         return line.replace(/<font color="(\w+)">/g, (_, part) => `<font color="${syntax[part]}">`);
     }
+    function px(size: real): int {
+        return Math.round(size * design.textScale);
+    }
+    function weight(wanted: int): int {
+        return wanted > 600 && design.weights[2] === 600 ? wanted : design.weights[wanted >= 600 ? 2 : wanted >= 500 ? 1 : 0];
+    }
+    // Corners that are round in the first design.
+    function round(radius: real): real {
+        return radius * design.round;
+    }
+    function shownOf(pack: var, id: string): var {
+        const colors = wantsLight ? pack.light : pack.dark;
+        return {
+            id: id,
+            name: pack.name,
+            shown: [colors.glass, colors.main, colors.code, colors.link, colors.image, colors.file]
+        };
+    }
     function time(milliseconds: int): int {
         return calm ? 0 : milliseconds;
     }
@@ -124,7 +147,20 @@ QtObject {
         }
         return text;
     }
+    // The same colours, for lines on the panel.
+    function solidInk(clip: var): color {
+        return ({code: codeInk, link: linkInk, image: imageInk, file: fileInk})[clip?.kind] ?? main;
+    }
+    // Behind the clip that is chosen, and what is written on that.
+    function chosen(clip: var): color {
+        return design.chosen === "kind" || clip?.kind === "color" ? solid(clip) : design.chosen === "accent" ? theme[design.accent] : over(0.14);
+    }
+    function chosenInk(clip: var): color {
+        return design.chosen === "quiet" && clip?.kind !== "color" ? strong : inkOn(chosen(clip));
+    }
     function tint(clip: var): color {
+        if (!design.rows)
+            return "transparent";
         const amount = light ? {text: 0.07, code: 0.34, link: 0.34, color: 0.36, image: 0.36, file: 0.32} : {text: 0.12, code: 0.2, link: 0.22, color: 0.5, image: 0.22, file: 0.22};
         return fade(solid(clip), amount[clip?.kind] ?? 0.12);
     }

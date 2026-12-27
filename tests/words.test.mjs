@@ -1,6 +1,8 @@
 // Every text has to be in ui/ar.json, with the same values, and nothing else is there.
 import {readFileSync, readdirSync} from 'node:fs';
 
+import {designs} from '../ui/designs.mjs';
+
 const arabic = JSON.parse(readFileSync('ui/ar.json', 'utf8'));
 const english = JSON.parse(readFileSync('ui/en.json', 'utf8'));
 const problems = [];
@@ -29,7 +31,9 @@ for (const crate of readdirSync('crates')) {
     }
 }
 // Those that come from a variable: the pages, titles of windows, and what crates/monitor says about programs.
-for (const text of ['General', 'Themes', 'Popup', 'History', 'Privacy', 'Updates', 'Modules', 'Vstack settings',
+for (const {name} of designs)
+    used.set(name, 'ui/designs.mjs');
+for (const text of ['General', 'Design', 'Themes', 'Popup', 'History', 'Privacy', 'Updates', 'Modules', 'Vstack settings',
     'Keep paused', 'Pause until I resume',
     'Running', 'Waiting', 'Paused', 'Ended', 'Waiting for a disk', 'Charging', 'In use', 'Full', 'Not charging',
     'The system needs this program.', 'That is this window. Close it instead.', 'There is no such signal.',

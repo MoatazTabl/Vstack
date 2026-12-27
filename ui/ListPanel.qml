@@ -137,7 +137,7 @@ Glass {
             color: Theme.main
             focus: true
             font.family: Theme.sans
-            font.pixelSize: 15
+            font.pixelSize: Theme.px(15)
             horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
             height: 40 // Arabic letters need more than Latin ones
             selectByMouse: true
@@ -180,7 +180,7 @@ Glass {
         Rectangle {
             color: panel.tabColors[panel.info.tab]
             height: 26
-            radius: 13
+            radius: Theme.round(13)
             width: panel.tabWidths[panel.info.tab]
             x: panel.tabX(panel.info.tab)
             y: 46
@@ -304,9 +304,11 @@ Glass {
             Rectangle {
                 id: highlight
 
-                color: Theme.solid(panel.current)
+                border.color: Theme.line
+                border.width: Theme.design.line > 1 ? 2 : 0
+                color: Theme.chosen(panel.current)
                 height: Theme.clipHeight
-                radius: 12
+                radius: Theme.round(12)
                 visible: panel.count > 0
                 width: Theme.clipWidth
                 // Never outside the list, not even on a long way.
@@ -473,7 +475,7 @@ Glass {
 
                     color: Theme.fade(modelData[0], modelData[1])
                     height: 34
-                    radius: 12
+                    radius: Theme.round(12)
                     width: Theme.panelWidth - 40
                     x: 20
                     y: Theme.clipsY + 4 + 39 * index

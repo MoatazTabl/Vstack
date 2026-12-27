@@ -7,7 +7,7 @@ Item {
 
     required property var copy
     property int current: 0
-    readonly property color accent: Theme.solid(copy)
+    readonly property color accent: Theme.chosen(copy)
     readonly property var names: copy?.kind === "image" ? ["path", "save", "pin", "delete"] : [...(copy?.kind === "link" ? ["open"] : []), ...(copy?.tracked ? ["clean"] : []), ...(copy?.secret ? [] : ["special"]), "plain", ...(copy?.kind === "file" ? [] : ["edit"]), ...(copy?.secret ? ["show"] : ["text", "code"].includes(copy?.kind) ? ["hide"] : []), ...(copy?.kind === "file" || copy?.secret ? [] : ["qr"]), "pin", "delete"]
     readonly property var labels: ({
             open: qsTr("Open in the browser"),
@@ -41,7 +41,7 @@ Item {
     Rectangle {
         color: Theme.hover
         height: 36
-        radius: 18
+        radius: Theme.round(18)
         visible: backMouse.containsMouse
         width: 36
         x: 8
@@ -78,7 +78,7 @@ Item {
     Rectangle {
         color: Theme.over(0.09)
         height: 38
-        radius: 13
+        radius: Theme.round(13)
         width: Theme.panelWidth - 24
         x: 12
         y: 46
@@ -87,7 +87,7 @@ Item {
             anchors.fill: parent
             anchors.leftMargin: 14
             anchors.rightMargin: 14
-            font.family: actions.copy?.kind === "code" ? Theme.mono : Theme.sans
+            isCode: actions.copy?.kind === "code"
             text: actions.copy?.title ?? ""
             weight: 500
         }
@@ -99,7 +99,7 @@ Item {
         Rectangle {
             color: actions.accent
             height: 38
-            radius: 12
+            radius: Theme.round(12)
             width: Theme.clipWidth
             y: actions.current * 38
 
@@ -121,7 +121,7 @@ Item {
                 required property int index
                 required property string modelData
                 readonly property bool chosen: index === actions.current
-                readonly property color ink: chosen ? Theme.inkOn(actions.accent) : Theme.main
+                readonly property color ink: chosen ? Theme.chosenInk(actions.copy) : Theme.main
 
                 Accessible.name: actions.labels[modelData]
                 Accessible.role: Accessible.Button

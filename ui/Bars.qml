@@ -34,7 +34,7 @@ Row {
                     anchors.bottom: parent.bottom
                     color: modelData
                     height: Math.max(1, root.height * Math.min(1, bar.one[index] ?? 0))
-                    radius: 1
+                    radius: Theme.round(1)
                     width: root.thin
                     x: index * root.thin
                 }

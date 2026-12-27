@@ -97,7 +97,7 @@ Item {
         Rectangle {
             color: Theme.over(0.05)
             height: parent.height - 24
-            radius: Theme.radius - 10
+            radius: Math.max(0, Theme.radius - 10)
             width: root.side - 12
             x: 12
             y: 12
@@ -135,7 +135,7 @@ Item {
                         border.color: Theme.focus
                         border.width: activeFocus ? 2 : 0
                         height: 52
-                        radius: 14
+                        radius: Theme.round(14)
                         width: parent.width
 
                         Keys.onReturnPressed: clicked()
@@ -145,7 +145,7 @@ Item {
                         Rectangle {
                             color: entry.isOn ? entry.modelData.accent : Theme.quiet
                             height: 32
-                            radius: 10
+                            radius: Theme.round(10)
                             width: 32
                             x: 10
                             y: 10

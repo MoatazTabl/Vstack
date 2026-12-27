@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <cmath>
 #include <KKeySequenceRecorder>
 #include <KWaylandExtras>
 #include <KWindowEffects>
@@ -156,7 +157,22 @@ void comeToFront(QWindow *window) { window->requestActivate(); }
 
 bool canBlur() { return KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind); }
 
-void blurBehind(QWindow *window, const QRegion &region) {
+/// Regions only have straight edges, so the corners are made of thin strips.
+static QRegion rounded(const QRect &area, int r) {
+    QRegion region = area.adjusted(0, r, 0, -r);
+    for (int row = 0; row < r; ++row) {
+        const qreal up = r - row - 0.5;
+        const int inset = std::ceil(r - std::sqrt(r * r - up * up));
+        region += QRect(area.x() + inset, area.y() + row, area.width() - 2 * inset, 1);
+        region += QRect(area.x() + inset, area.bottom() - row, area.width() - 2 * inset, 1);
+    }
+    return region;
+}
+
+void blurBehind(QWindow *window, const QList<Panel> &panels) {
+    QRegion region;
+    for (const Panel &panel : panels)
+        region += rounded(panel.area, panel.radius);
     // An empty region would blur the whole window.
     KWindowEffects::enableBlurBehind(window, !region.isEmpty(), region);
 }

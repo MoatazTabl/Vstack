@@ -7,11 +7,21 @@ Pill {
     activeFocusOnTab: true
     back: strong ? Theme.strong : Theme.quiet
     backHover: strong ? Theme.strongHover : Theme.hover
-    border.color: Theme.focus
-    border.width: activeFocus ? 2 : 0
+    // Those without a back are parts of something else, such as tabs.
+    readonly property bool stands: back.a > 0
+
+    border.color: activeFocus ? Theme.focus : Theme.line
+    border.width: activeFocus ? 2 : stands ? Theme.design.line : 0
     height: 28
     ink: strong ? Theme.strongInk : Theme.main
     weight: 600
+
+    Loader {
+        active: Theme.design.extra === "bevel" && parent.stands
+        anchors.fill: parent
+
+        sourceComponent: Bevel {}
+    }
 
     Keys.onReturnPressed: clicked()
     Keys.onSpacePressed: clicked()

@@ -72,6 +72,8 @@ pub struct Settings {
     /// The colours: the name of a pack in `ui/packs.mjs`, or `own:` and the name of a file of the user.
     pub pack: String,
     pub glass: Glass,
+    /// The look of all windows: the name of one in `ui/designs.mjs`.
+    pub design: String,
     /// The name of the screen for the popup. Empty for the one with the mouse, which is also used if it isn't there.
     pub screen: String,
     pub animations: bool,
@@ -94,6 +96,7 @@ impl Default for Settings {
             theme: Theme::System,
             pack: "vstack".into(),
             glass: Glass::Normal,
+            design: "vstack".into(),
             screen: String::new(),
             animations: true,
             drop: true,
@@ -173,6 +176,7 @@ mod tests {
             pack: "nord".into(),
             language: Language::Arabic,
             glass: Glass::Clear,
+            design: "retro".into(),
             screen: "HDMI-A-1".into(),
             quiet: false,
             drop: false,

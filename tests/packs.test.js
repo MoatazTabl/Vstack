@@ -1,5 +1,6 @@
 // Run: gjs -m tests/packs.test.js
 import {brightness, complete, contrast, find, fromFile, isLight, mix, packs, readable} from '../ui/packs.mjs';
+import {designs, packOf} from '../ui/designs.mjs';
 
 const check = (ok, message) => {
     if (!ok)
@@ -13,7 +14,8 @@ check(readable('#ffffff', '#000000') === '#ffffff', 'what can be read stays');
 check(contrast(readable('#ffff00', '#ffffff'), '#ffffff') >= 4.5, 'yellow on white gets darker');
 
 check(new Set(packs.map(({id}) => id)).size === packs.length, 'each has its own name');
-for (const {id, dark, light} of packs) {
+check(new Set(designs.map(({id}) => id)).size === designs.length, 'each design has its own name');
+for (const {id, dark, light} of packs.concat(designs.map(packOf).filter(pack => pack))) {
     check(!isLight(dark) && isLight(light), `${id} has a dark and a light one`);
     for (const palette of [dark, light]) {
         for (const [name, color] of Object.entries(palette))

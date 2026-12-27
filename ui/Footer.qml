@@ -50,7 +50,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             color: Theme.hover
-            radius: 16
+            radius: Theme.round(16)
             visible: mouse.containsMouse
         }
         Row {
@@ -189,7 +189,7 @@ Item {
         Rectangle {
             color: Theme.file
             height: 18
-            radius: 2.5
+            radius: Theme.round(2.5)
             width: 5
             x: 16
             y: 13
@@ -228,7 +228,7 @@ Item {
         Rectangle {
             color: Theme.file
             height: 18
-            radius: 2.5
+            radius: Theme.round(2.5)
             width: 5
             x: 16
             y: 13

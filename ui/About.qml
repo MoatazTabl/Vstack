@@ -14,7 +14,7 @@ Item {
     Rectangle {
         color: about.accent
         height: 32
-        radius: 10
+        radius: Theme.round(10)
         width: 32
         x: 14
         y: 10

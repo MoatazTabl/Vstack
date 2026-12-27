@@ -26,11 +26,11 @@ About {
     Keys.onSpacePressed: flip()
 
     Rectangle {
-        border.color: Theme.focus
-        border.width: toggle.activeFocus ? 2 : 0
+        border.color: toggle.activeFocus ? Theme.focus : Theme.line
+        border.width: toggle.activeFocus ? 2 : Theme.design.line
         color: toggle.on ? Theme.code : Theme.quiet
         height: 26
-        radius: 13
+        radius: Theme.round(13)
         width: 44
         x: toggle.width - width - 14
         y: 13
@@ -42,9 +42,9 @@ About {
         }
 
         Rectangle {
-            color: toggle.on ? Theme.dark : Theme.main
+            color: toggle.on ? Theme.inkOn(Theme.code) : Theme.main
             height: 18
-            radius: 9
+            radius: Theme.round(9)
             width: 18
             x: toggle.on ? 22 : 4
             y: 4

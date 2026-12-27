@@ -64,7 +64,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         border.color: Theme.over(0.13)
         color: Theme.fade(Theme.glass, 0.95)
-        radius: height / 2
+        radius: Theme.round(height / 2)
 
         transform: [
             Scale {
@@ -123,7 +123,7 @@ Item {
             Rectangle {
                 color: Theme.solid(root.next)
                 height: 24
-                radius: 4
+                radius: Theme.round(4)
                 width: 8
                 x: 18
                 y: 13
@@ -137,7 +137,7 @@ Item {
                 y: 9
             }
             Label {
-                font.family: root.next.kind === "code" ? Theme.mono : Theme.sans
+                isCode: root.next.kind === "code"
                 height: 16
                 horizontalAlignment: Theme.start
                 text: root.next.title ?? ""

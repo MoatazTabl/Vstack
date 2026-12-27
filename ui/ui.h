@@ -3,7 +3,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeyEvent>
-#include <QRegion>
+#include <QRect>
 #include <QScreen>
 #include <QWindow>
 #include <functional>
@@ -45,4 +45,10 @@ void comeToFront(QWindow *window);
 void languageChanged();
 bool canBlur();
 /// Blur what is behind this part of the window.
-void blurBehind(QWindow *window, const QRegion &region);
+/// A part of a window with round corners.
+struct Panel {
+    QRect area;
+    int radius;
+    bool operator==(const Panel &) const = default;
+};
+void blurBehind(QWindow *window, const QList<Panel> &panels);

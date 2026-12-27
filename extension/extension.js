@@ -30,6 +30,8 @@ const INTERFACE = `
     <method name="Pointer"><arg type="s" direction="out"/><arg type="d" direction="out"/><arg type="d" direction="out"/></method>
     <method name="Covered"><arg type="b" direction="out"/></method>
     <method name="ShowWords"><arg type="a{ss}" direction="in"/></method>
+    <method name="CanBlur"><arg type="b" direction="out"/></method>
+    <method name="Blur"><arg type="s" direction="in"/><arg type="a(iiiii)" direction="in"/></method>
     <method name="Restore"/>
     <method name="Paste"><arg type="b" direction="out"/></method>
     <method name="Running"><arg type="as" direction="out"/></method>
@@ -172,6 +174,22 @@ export default class VstackExtension extends Extension {
         if (this._allows(invocation)) {
             this._icon.showWords(words);
             invocation.return_value(null);
+        }
+    }
+
+    CanBlurAsync(_values, invocation) {
+        if (this._allows(invocation))
+            invocation.return_value(new GLib.Variant('(b)', [true]));
+    }
+
+    BlurAsync([title, areas], invocation) {
+        if (!this._allows(invocation))
+            return;
+        try {
+            this._windows.blur(title, areas);
+            invocation.return_value(null);
+        } catch (error) {
+            this._refuse(invocation, error);
         }
     }
 

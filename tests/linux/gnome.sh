@@ -34,6 +34,7 @@ gnome-shell --headless --wayland $monitors > ~/desktop.log 2>&1 &
 shell() { # method, signature and values
     busctl --user --timeout=100 call io.github.MoatazTabl.Vstack.Test / io.github.MoatazTabl.Vstack.Test "$@"
 }
+blurred() { shell Blurred | cut -d' ' -f2; }
 for _ in $(seq 150); do shell Focus > /dev/null 2>&1 && break; sleep 0.2; done
 shell Focus > /dev/null || { echo "FAIL GNOME Shell doesn't start"; tail -n 30 ~/desktop.log; exit 1; }
 export WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 # GNOME tells systemd about these

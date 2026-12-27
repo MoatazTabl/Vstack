@@ -18,7 +18,7 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.onPressAction: pill.clicked()
     color: back
-    radius: height / 2
+    radius: Theme.round(height / 2)
 
     Rectangle {
         anchors.fill: parent

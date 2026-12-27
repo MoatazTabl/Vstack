@@ -11,7 +11,7 @@ Rectangle {
     border.width: input.activeFocus ? 2 : 0
     color: Theme.quiet
     height: 28
-    radius: 14
+    radius: Theme.round(14)
 
     Label {
         color: Theme.hint
@@ -30,7 +30,7 @@ Rectangle {
         clip: true
         color: Theme.main
         font.family: Theme.sans
-        font.pixelSize: 12
+        font.pixelSize: Theme.px(12)
         height: parent.height
         selectByMouse: true
         selectedTextColor: Theme.dark

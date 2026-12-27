@@ -136,7 +136,7 @@ Item {
             clip: true
             color: Theme.main
             font.family: Theme.sans
-            font.pixelSize: 14
+            font.pixelSize: Theme.px(14)
             height: 40
             horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
             selectByMouse: true
@@ -194,7 +194,7 @@ Item {
                     anchors.leftMargin: 8
                     anchors.rightMargin: 8
                     color: Theme.hover
-                    radius: 10
+                    radius: Theme.round(10)
                     visible: choice.ListView.isCurrentItem || mouse.containsMouse
                     z: -1
                 }

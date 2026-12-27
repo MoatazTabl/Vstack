@@ -23,7 +23,7 @@ Sheet {
             border.width: 1
             color: Theme.over(0.1)
             height: 24
-            radius: 7
+            radius: Theme.round(7)
             width: 92
 
             Label {
@@ -139,7 +139,7 @@ Sheet {
         Rectangle {
             color: Theme.file
             height: 16
-            radius: 2.5
+            radius: Theme.round(2.5)
             width: 5
             x: 30
             y: 8

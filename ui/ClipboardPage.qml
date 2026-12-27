@@ -78,7 +78,7 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     color: Theme.hover
-                    radius: 12
+                    radius: Theme.round(12)
                     visible: mouse.containsMouse
                 }
                 Label {

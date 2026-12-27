@@ -173,7 +173,7 @@ Item {
                 border.color: Theme.focus
                 border.width: activeFocus ? 2 : 0
                 height: 98
-                radius: 18
+                radius: Theme.round(18)
                 width: (root.width + tileRow.spacing) / root.tiles.length - tileRow.spacing
 
                 Keys.onReturnPressed: clicked()
@@ -303,14 +303,14 @@ Item {
                         Accessible.role: Accessible.StaticText
                         color: Theme.well
                         height: 32
-                        radius: 3
+                        radius: Theme.round(3)
                         width: Math.min(40, (root.width - 32 + cores.spacing) / cores.all.length - cores.spacing)
 
                         Rectangle {
                             anchors.bottom: parent.bottom
                             color: Theme.code
                             height: parent.height * Math.min(1, cores.all[parent.index] ?? 0)
-                            radius: 3
+                            radius: Theme.round(3)
                             width: parent.width
                         }
                     }
@@ -370,7 +370,7 @@ Item {
                     Rectangle {
                         color: Theme.well
                         height: 8
-                        radius: 4
+                        radius: Theme.round(4)
                         width: parent.width - 270
                         x: 100
                         y: 6
@@ -378,7 +378,7 @@ Item {
                         Rectangle {
                             color: Theme.link
                             height: 8
-                            radius: 4
+                            radius: Theme.round(4)
                             width: parent.width * Math.min(1, part.modelData[2])
                         }
                     }
@@ -431,7 +431,7 @@ Item {
                 Rectangle {
                     color: Theme.well
                     height: 8
-                    radius: 4
+                    radius: Theme.round(4)
                     width: 150
                     x: 214
                     y: 6
@@ -439,7 +439,7 @@ Item {
                     Rectangle {
                         color: disk.about.used > 0.9 ? Theme.file : Theme.image
                         height: 8
-                        radius: 4
+                        radius: Theme.round(4)
                         width: parent.width * (disk.about.used ?? 0)
                     }
                 }
@@ -743,7 +743,7 @@ Item {
                 border.width: list.activeFocus && about.key === root.chosen ? 2 : 0
                 color: about.key === root.chosen ? Theme.over(0.14) : mouse.containsMouse ? Theme.hover : "transparent"
                 height: 32
-                radius: 10
+                radius: Theme.round(10)
                 width: ListView.view.width
 
                 MouseArea {
@@ -860,7 +860,7 @@ Item {
             color: Ui.trouble ? Theme.fileInk : Theme.hint
             elide: Text.ElideRight
             font.family: Ui.trouble ? Theme.sans : Theme.mono
-            font.pixelSize: 11
+            font.pixelSize: Ui.trouble ? Theme.px(11) : 11
             height: 16
             text: qsTr(Ui.trouble) || (root.one?.command ?? "").replace(/\s+/g, " ")
             textFormat: Text.PlainText

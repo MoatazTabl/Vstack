@@ -1,6 +1,7 @@
 import QtQuick
 import Vstack
 import "position.mjs" as Position
+import "designs.mjs" as Designs
 import "packs.mjs" as Packs
 
 // Covers a whole screen, so it sees where the mouse is and catches clicks beside the popup.
@@ -161,7 +162,7 @@ Item {
     // The panel may have grown since it was placed.
     function blur(): void {
         const areas = [];
-        if (placed && !chosen) {
+        if (placed && !chosen && Theme.seeThrough) {
             areas.push([panel.x, panel.y, panel.width, panel.height, Theme.radius]);
             if (preview.done)
                 areas.push([preview.x, preview.y, preview.width, preview.height, Theme.radius]);
@@ -397,6 +398,14 @@ Item {
     }
 
     // Messages from the Rust side
+    // The other windows are blurred by themselves.
+    readonly property string look: Theme.seeThrough + "," + Theme.radius
+
+    onLookChanged: {
+        blur();
+        Ui.blurWindows(Theme.seeThrough);
+    }
+
     Connections {
         function onDismissed(): void {
             root.close(false);
@@ -496,6 +505,10 @@ Item {
             }
             if (message.glass)
                 Theme.glassKind = message.glass;
+            if (message.design && message.design !== Theme.designId) {
+                Ui.loadFonts(Designs.find(message.design).fonts);
+                Theme.designId = message.design;
+            }
             if (message.screen !== undefined)
                 root.pickedScreen = message.screen;
             if (message.calm !== undefined)

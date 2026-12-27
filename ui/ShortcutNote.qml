@@ -45,7 +45,7 @@ Item {
     Rectangle {
         color: Theme.file
         height: 16
-        radius: 2.5
+        radius: Theme.round(2.5)
         visible: root.isProblem
         width: 5
         x: 30

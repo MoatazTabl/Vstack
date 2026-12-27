@@ -79,7 +79,7 @@ void placeOnScreen(QWindow *window, QScreen *screen, QPoint place) {
 void askToken(QWindow *, std::function<void(QString)> answer) { answer({}); }
 
 bool canBlur() { return false; }
-void blurBehind(QWindow *, const QRegion &) {}
+void blurBehind(QWindow *, const QList<Panel> &) {}
 
 /// Records one shortcut, and then deletes itself.
 class Recording : public QObject {

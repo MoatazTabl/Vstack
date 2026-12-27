@@ -5,6 +5,8 @@ import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import {Blur} from './blur.js';
+
 // The screen, the place and the size there, and whether it gets the keys. See ui/gnome.cpp.
 const TITLE = /^Vstack:(.+):(-?\d+),(-?\d+),(\d+),(\d+):(keys)?$/;
 // How long a window may take to get the focus back, and an app to notice that. The same as on KDE, see focus.rs.
@@ -26,12 +28,17 @@ export class Windows {
         this._pid = pid;
         this._before = null;  // the window that had the focus before ours
         this._focused = 0;  // since when it has that again
+        this._areas = new Map();  // what to blur, by the title of the window
+        this._blurs = new Map();
         global.display.connectObject('window-created', (_display, window) => this._onCreated(window),
             'notify::focus-window', () => this._onFocus(), this);
         this._onFocus();
     }
 
     destroy() {
+        for (const blur of this._blurs.values())
+            blur.destroy();
+        this._blurs.clear();
         global.display.disconnectObject(this);
         for (const window of global.display.list_all_windows())
             window.disconnectObject(this);
@@ -84,8 +91,12 @@ export class Windows {
             window.stick();
             config.set_position(rect.x, rect.y);  // set_rect() gives the program a random size
             config.set_size(rect.width, rect.height);
+        }, 'unmanaging', () => {
+            this._blurs.get(window)?.destroy();
+            this._blurs.delete(window);
         }, 'shown', () => {
             const place = this._read(window);
+            this._blur(window);
             if (!place)
                 return;
             window.make_above();
@@ -95,6 +106,31 @@ export class Windows {
             // The popup follows the mouse to another screen.
             window.connectObject('notify::title', () => this._put(window), this);
         }, this);
+    }
+
+    /** The popup has the empty title here, because its own changes. */
+    _titleOf(window) {
+        if (window.get_pid() !== this._pid)
+            return null;
+        const place = this._read(window);
+        return !place ? window.title : place.keys ? '' : null;
+    }
+
+    _blur(window) {
+        this._blurs.get(window)?.destroy();
+        this._blurs.delete(window);
+        const areas = this._areas.get(this._titleOf(window));
+        if (areas?.length && window.get_compositor_private())
+            this._blurs.set(window, new Blur(window, areas));
+    }
+
+    /** Blur what is behind these parts of a window, now or once it is shown. */
+    blur(title, areas) {
+        this._areas.set(title, areas);
+        for (const window of global.display.list_all_windows()) {
+            if (this._titleOf(window) === title && window.get_compositor_private()?.visible)
+                this._blur(window);
+        }
     }
 
     _put(window) {

@@ -14,7 +14,7 @@ Sheet {
     readonly property var update: Ui.settings.update ?? null
     readonly property bool hasClipboard: (Ui.settings.hasClipboard ?? true) && (chosen.modules?.clipboard ?? true)
     // Those about the clipboard are only there while it is on.
-    readonly property var pages: ["General", "Themes"].concat(hasClipboard ? ["Popup", "History", "Privacy"] : [], update ? ["Updates"] : [], ["Modules"])
+    readonly property var pages: ["General", "Design", "Themes"].concat(hasClipboard ? ["Popup", "History", "Privacy"] : [], update ? ["Updates"] : [], ["Modules"])
     // By name, because the others move when a module is turned on or off.
     property string shown: "General"
     readonly property int page: Math.max(0, pages.indexOf(shown))
@@ -35,8 +35,12 @@ Sheet {
         });
     }
     function set(name: string, value: var): void {
-        const chosen = Object.assign({}, root.chosen);
-        chosen[name] = value;
+        setAll({
+            [name]: value
+        });
+    }
+    function setAll(values: var): void {
+        const chosen = Object.assign({}, root.chosen, values);
         Ui.settings = Object.assign({}, Ui.settings, {
             chosen: chosen
         });
@@ -94,7 +98,7 @@ Sheet {
             color: Theme.well
             height: 34
             opacity: choice.ready ? 1 : 0.5
-            radius: 17
+            radius: Theme.round(17)
             width: choice.width - root.labelWidth - 14
             x: root.labelWidth
             y: 9
@@ -102,7 +106,7 @@ Sheet {
             Rectangle {
                 color: Theme.strong
                 height: 28
-                radius: 14
+                radius: Theme.round(14)
                 visible: choice.current >= 0
                 width: choice.part
                 x: 3 + Math.max(0, choice.current) * choice.part
@@ -165,7 +169,7 @@ Sheet {
 
         color: Theme.well
         height: 34
-        radius: 17
+        radius: Theme.round(17)
         width: 548
         x: 16
         y: 58
@@ -173,7 +177,7 @@ Sheet {
         Rectangle {
             color: Theme.strong
             height: 28
-            radius: 14
+            radius: Theme.round(14)
             width: bar.part
             x: 3 + root.page * bar.part
             y: 3
@@ -248,7 +252,8 @@ Sheet {
 
                     onFlipped: on => root.set("animations", on)
                 }
-                // Only where the system can blur what is behind it. Otherwise it would be hard to read.
+                // Only where the system can blur what is behind it. Otherwise it would be hard to read. Some designs are
+                // never see-through.
                 Choice {
                     readonly property var values: ["clear", "normal", "solid"]
 
@@ -258,7 +263,7 @@ Sheet {
                     names: [qsTr("More"), qsTr("Normal"), qsTr("Not at all")]
                     path: "M2.500 2.500h7.500v7.500h-7.500zM6 10v3.500h7.500V6H10"
                     title: qsTr("See-through")
-                    visible: Ui.blurs
+                    visible: Ui.blurs && !Theme.design.solid
 
                     onPicked: index => root.set("glass", values[index])
                 }
@@ -281,6 +286,29 @@ Sheet {
                         })
                     }
                 }
+            }
+        }
+    }
+
+    // Design
+    Item {
+        visible: root.shown === "Design"
+        width: 580
+        y: 104
+
+        Card {
+            height: designs.height
+
+            Designs {
+                id: designs
+
+                current: Theme.designId
+
+                // With its own colours. Others can be picked afterwards.
+                onPicked: id => root.setAll({
+                    design: id,
+                    pack: "vstack"
+                })
             }
         }
     }
@@ -414,7 +442,7 @@ Sheet {
             Rectangle {
                 color: Theme.well
                 height: 6
-                radius: 3
+                radius: Theme.round(3)
                 width: parent.width - 28
                 x: 14
                 y: 42
@@ -422,7 +450,7 @@ Sheet {
                 Rectangle {
                     color: Theme.code
                     height: 6
-                    radius: 3
+                    radius: Theme.round(3)
                     visible: root.limits !== null
                     width: Math.max(6, parent.width * Math.min(1, Ui.settings.full ?? 0))
 
@@ -487,7 +515,7 @@ Sheet {
             Rectangle {
                 color: Theme.file
                 height: 16
-                radius: 2.5
+                radius: Theme.round(2.5)
                 visible: !!root.before
                 width: 5
                 x: 30

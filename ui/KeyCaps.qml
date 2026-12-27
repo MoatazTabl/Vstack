@@ -26,7 +26,7 @@ Row {
             border.width: 1
             color: Theme.over(0.1)
             height: caps.size + 14
-            radius: 7
+            radius: Theme.round(7)
             width: Math.max(height, name.implicitWidth + caps.size + 4)
 
             Label {
