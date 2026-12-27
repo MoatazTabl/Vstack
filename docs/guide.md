@@ -4,6 +4,28 @@ Everything about using Vstack. What is saved and how it is protected is in [Priv
 
 [KDE Plasma](#kde-plasma) · [GNOME](#gnome) · [Windows and macOS](#windows-and-macos-early-versions) · [What differs](#what-differs) · [Keys](#keys) · [Search](#search) · [Known limits](#known-limits)
 
+## Packages
+
+Download from the [latest release](https://github.com/MoatazTabl/Vstack/releases/latest). Before the first release, use the artifacts from a successful [CI run](https://github.com/MoatazTabl/Vstack/actions). Unpack the outer artifact ZIP first. The Ubuntu packages are in `Vstack-ubuntu`, Windows in `Vstack-windows`, and macOS in `Vstack-mac`.
+
+### Ubuntu 26.04
+
+Use Wayland on amd64. Download the `.deb` starting with `vstack-` for GNOME 50 or `vstack-kde-` for Plasma 6.4 or later. In Downloads, run `sudo apt install ./filename.deb` with the exact filename. Log out and back in. On GNOME, open Toolbelt and select **Enable extension**. For removal use `sudo apt remove vstack` or `sudo apt remove vstack-kde`. Your history and settings stay in your account.
+
+If you previously installed a private copy under `~/.local`, its user services and GNOME extension take precedence. Stop that copy and move its service files and extension aside before switching to the package.
+
+### Arch Linux and CachyOS
+
+For releases, add the following to the end of `/etc/pacman.conf` and use the package for your desktop. The repository uses HTTPS and the release checksums. Pacman accepts unsigned packages from this repository.
+
+```ini
+[vstack]
+SigLevel = Optional TrustAll
+Server = https://github.com/MoatazTabl/Vstack/releases/latest/download
+```
+
+Run `sudo pacman -Syu vstack` for GNOME or `sudo pacman -Syu vstack-kde` for Plasma. The source build instructions below also work before a release.
+
 ## KDE Plasma
 
 CachyOS installs KDE Plasma unless you chose another desktop. You need Plasma 6.4 or newer on Wayland: `echo $XDG_SESSION_TYPE` must say `wayland`.
@@ -18,8 +40,9 @@ makepkg -si
 Log out and back in, then press Meta+V. That key opened KDE's own clipboard history before; Vstack takes it over once, when it first starts. You can pick other keys in Vstack's settings, which tell you if something else uses them already.
 
 - **Works:** everything in the table of keys below, "Clear all", several screens, scaling, Arabic and English keyboards. The glass is see-through from Plasma 6.7 on, if the blur effect is on, and solid before that.
-- **Images and files:** images are saved and pasted byte for byte. Of copied files, Vstack only keeps where they are, and tells you if one was moved or deleted. Pasting them always copies, also if they were cut.
-- **Images as files:** the actions of an image (Tab) save it in your Pictures folder, or paste the path of a file with it, which is handy for programs in a terminal. That file is only for this session: it is private, and deleted at logout, or earlier together with the copy.
+- **Images and files:** Vstack keeps the original bytes when the clipboard supplies a supported image format. Windows and macOS also offer a bitmap for apps that need one. Of copied files, Vstack only keeps where they are, and tells you if one was moved or deleted. Pasting them always copies, also if they were cut.
+- **Images as files:** the actions of an image (Tab) save it in your Pictures folder, or paste the path of a file with it, which is handy for programs in a terminal. The temporary file goes away when you delete the copy or when the session ends. Pictures you save stay in your Pictures folder.
+- **Show in file manager:** select a file or image and press Ctrl+O (Command+O on macOS), choose the action under Tab, or click **Show in folder** in the preview. Vstack selects the original files that still exist. For a screenshot or other image copied as pixels, it selects the same temporary file used by **Paste as file path**.
 - **Tabs:** text (with colors), code, links, images, files and pinned copies. Vstack guesses the kind from the text, so it is sometimes wrong. That never changes what is pasted.
 - **Older copies:** scroll down to go back through the whole history. Each day before today has a heading.
 - **QR code:** "Show QR code" in the actions (Tab) lets a phone scan a link or a text of up to about 1,000 letters, or half of that in Arabic. Short ones have the logo in the middle. It is made on your computer, so it needs no network. Passwords and keys don't have it.
@@ -27,6 +50,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Modules:** the settings have a page to turn the clipboard off. Nothing is saved then, and the shortcut is free for other programs. The history stays, but passwords and keys that aren't pinned are deleted at once.
 - **Network:** a page in Toolbelt shows how fast the network is used now, and how much each app and the whole computer used today and in the last 7, 30 or 90 days. Click a day or an app in the graph to see only that. "Test speed" measures latency, also while the line is busy, download and upload. "Warnings and more" tells you when the computer or an app used more than you want, or when a new app uses the network, and saves everything as a CSV file. This module is off at first.
 - **System:** another page shows what the processor, memory, disks, graphics cards and battery do. Click one for details. Below are your apps with their processor, memory, disk and network use, or every program, also as a tree. Search and sort them, and click one to quit it, force it to quit, send it a signal, follow it, or change its priority. It only looks while the page is open, and is off at first too.
+- **Network and System together:** with both modules on, click an active app in Network → Now to follow it in System. Hover over the live graph for download and upload speeds at that point. On Linux the heading shows whether per-app counts cover TCP alone or include UDP.
 - **What the system page can't show:** Linux only tells root how many watts the processor uses, and Windows only tells administrators the temperature. On Windows there are no signals.
 - **Tray icon:** a click opens Toolbelt, the window with every module. Its menu can open the clipboard history, pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
@@ -67,11 +91,7 @@ cd Vstack/packaging/arch
 makepkg -si
 ```
 
-Log out and back in, then turn it on:
-
-```sh
-gnome-extensions enable vstack@moataztabl.github.io
-```
+Log out and back in, open **Toolbelt**, and select **Enable extension** on the Vstack page.
 
 Then press Super+V. Everything in the list for KDE above works here too, with the same popup, preview, tabs, actions and settings.
 
@@ -85,11 +105,11 @@ Then press Super+V. Everything in the list for KDE above works here too, with th
 
 ## Windows and macOS (early versions)
 
-Both show the same popup, list, search and settings as on KDE. There is no release yet. Until then, open the latest finished run of "CI" under [Actions](https://github.com/MoatazTabl/Vstack/actions) and download `Vstack-windows` or `Vstack-mac` at its end.
+Both show the same popup, list, search and settings as on KDE. See [Packages](#packages) for downloads.
 
-- **Windows 10 or 11:** unpack the folder, and start `Vstack.exe`. Then press Win+V. That key opened the clipboard history of Windows before; Vstack takes it over, and you can pick other keys in its settings.
-- **macOS 13 or newer:** open the `.dmg`, move Vstack to your Applications, and open it. Then press Control+Command+V. macOS asks once whether Vstack may control the computer (Accessibility), which it needs to paste for you. Without it, the copy waits on the clipboard for Command+V.
-- **The first warning:** both systems warn, because neither version is signed by a developer that they know. On Windows choose "More info", then "Run anyway". On macOS open System Settings, Privacy & Security, and choose "Open anyway".
+- **Windows 10 or 11:** run the Setup executable. It installs for your account, adds a Start menu shortcut and offers startup at login. To remove it, quit Vstack and use Installed apps. For portable use, unpack the Windows ZIP and start `Vstack.exe`. Then press Win+V. That key opened the clipboard history of Windows before; Vstack takes it over, and you can pick other keys in its settings.
+- **macOS 13 or newer:** open the `.dmg`, move Toolbelt to your Applications, and open it. Then press Control+Command+V. macOS asks once whether Vstack may control the computer (Accessibility), which it needs to paste for you. Without it, the copy waits on the clipboard for Command+V.
+- **The first warning:** unsigned test builds may trigger a warning. On Windows choose "More info", then "Run anyway". On macOS open System Settings, Privacy & Security, and choose "Open anyway".
 - **Start by itself:** choose "Open at login" in the menu of the icon, in the tray or the menu bar.
 - **Updates:** once a day Vstack asks GitHub for a new version, downloads it, and tells you when it is ready. It is installed when Vstack starts again, or at once with "Restart to update" in the menu of the icon. In the settings you can choose "Only tell me" or "Off". Vstack only takes versions that are signed with its own key. If a new one can't start on Windows, the old one comes back. macOS may ask for the Accessibility permission again after an update.
 - **Your history** is in `%LOCALAPPDATA%\Vstack` on Windows, and in `~/Library/Application Support/Vstack` on macOS.
@@ -97,18 +117,16 @@ Both show the same popup, list, search and settings as on KDE. There is no relea
 
 ## What differs
 
-Everything not in this table is the same everywhere.
-
-| | KDE Plasma | GNOME | Windows, macOS |
-|---|---|---|---|
-| Glass | Blurred from Plasma 6.7 on | Blurred by the extension | Solid |
-| Liquid glass | Bends what is behind it. For that KDE gives Vstack a picture of the screen when the popup opens, which stays in memory until it closes | The extension bends it, without a picture | On Windows as on KDE. On macOS only the shine is drawn, because Apple would ask whether Vstack may record the screen |
-| Images | Byte for byte | Byte for byte | Saved as PNG |
-| Images pasted as a file | Deleted at logout | Deleted at logout | Deleted at the next start |
-| Excluding an app | Any installed app | Any installed app | Only while it runs |
-| Icon | System tray | Top bar | Tray or menu bar |
-| Needs | Nothing else | The extension in the package, turned on | Accessibility permission on macOS |
-| New versions | With the system's updates | With the system's updates | Vstack finds them itself |
+| | KDE Plasma | GNOME | Windows | macOS |
+|---|---|---|---|---|
+| Glass | System blur from Plasma 6.7 | Extension blur | Blurred popup, solid settings and Toolbelt | System blur |
+| Liquid glass | Bends a picture of the screen behind the popup | The extension bends the background live | Bends a picture of the screen behind the popup | Blur and shine without screen recording |
+| Images | Original bytes | Original bytes | Original bytes when available, PNG for bitmaps | Original bytes when available, PNG for bitmaps |
+| Temporary image paths | Deleted at logout | Deleted at logout | Deleted on exit or the next start after a crash | Deleted on exit or the next start after a crash |
+| Excluding an app | Apps in the menu and open apps | Apps in the menu and open apps | Start menu shortcuts to programs and open apps | Apps in Applications folders and open apps |
+| Icon | System tray | Top bar | System tray | Menu bar |
+| Needs | Nothing else | The bundled extension enabled | Nothing else | Accessibility permission for automatic paste |
+| New versions | With the system's updates | With the system's updates | Vstack checks for updates | Vstack checks for updates |
 
 ## Keys
 
@@ -121,7 +139,7 @@ Everything not in this table is the same everywhere.
 | Any letter | Search. You can also move the cursor, select and correct what you typed |
 | Right, Left | Open or close the preview, while the search is empty |
 | Ctrl+Down, Ctrl+Up | Go to the next or previous day |
-| Ctrl+O | Open the selected link in the browser |
+| Ctrl+O | Open a link in the browser or select copied files and photos in the file manager |
 | Ctrl+comma | Open the settings |
 | Tab | Actions, such as pasting code on one line |
 | Ctrl+Tab | Next tab |

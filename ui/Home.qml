@@ -41,6 +41,7 @@ Item {
     property int page: 0
     readonly property var current: pages[page] ?? pages[0]
     readonly property bool isOn: modules[current.id] ?? false
+    readonly property bool needsExtension: current.id === "clipboard" && isOn && Ui.settings.needsExtension
     // The page that can be seen and is on, or nothing.
     readonly property string seen: isOn && Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized ? current.id : ""
     readonly property bool measures: seen === "network"
@@ -72,15 +73,12 @@ Item {
             forceActiveFocus(); // what had it may be hidden now
         }
     }
-    // Speeds are only sent while its page can be seen.
-    onMeasuresChanged: Ui.call({
-        do: "network",
-        visible: measures
-    })
-    onMonitorsChanged: Ui.call({
-        do: "system",
-        visible: monitors
-    })
+    // Start the incoming page first, so switching between the two keeps the same network counters.
+    onSeenChanged: {
+        const first = seen === "system" ? "system" : "network";
+        Ui.call({do: first, visible: seen === first});
+        Ui.call({do: first === "system" ? "network" : "system", visible: false});
+    }
 
     Glass {
         id: panel
@@ -262,20 +260,55 @@ Item {
                     })
                 }
             }
+            Item {
+                visible: root.needsExtension
+                width: parent.width
+                y: 158
+
+                Label {
+                    height: 72
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: qsTr("GNOME needs the Vstack extension to read your clipboard and paste. If it is missing from Extensions, log out and back in first.")
+                }
+                Button {
+                    text: qsTr("Enable extension")
+                    strong: true
+                    width: 200
+                    y: 80
+                    onClicked: {
+                        Ui.call({do: "extension", enable: true});
+                        checkExtension.restart();
+                    }
+                }
+                Timer {
+                    id: checkExtension
+                    interval: 1000
+                    onTriggered: Ui.call({do: "extension", enable: false})
+                }
+            }
             ClipboardPage {
                 height: parent.height - y - 16
-                visible: root.isOn && root.current.id === "clipboard"
+                visible: root.isOn && root.current.id === "clipboard" && !root.needsExtension
                 width: parent.width
                 y: 148
             }
             NetworkPage {
+                canInspect: root.modules.system ?? false
                 height: parent.height - y - 16
                 measures: root.measures
                 visible: root.isOn && root.current.id === "network"
                 width: parent.width
                 y: 148
+
+                onInspect: id => {
+                    root.page = root.pages.findIndex(page => page.id === "system");
+                    systemPage.inspect(id);
+                }
             }
             SystemPage {
+                id: systemPage
+
                 height: parent.height - y - 16
                 monitors: root.monitors
                 visible: root.isOn && root.current.id === "system"

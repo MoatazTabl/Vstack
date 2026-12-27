@@ -67,6 +67,8 @@ pub trait Shell {
     fn restore(&self) -> zbus::Result<()>;
     /// The same, and then press the paste keys. Returns whether that worked.
     fn paste(&self) -> zbus::Result<bool>;
+    /// Handle Ctrl+V for just this offer, or release it with zero.
+    fn watch_paste(&self, number: u64) -> zbus::Result<()>;
     /// The ids of the apps that have a window.
     fn running(&self) -> zbus::Result<Vec<String>>;
     /// Lets a program come to the front.
@@ -385,8 +387,16 @@ impl State {
                 }
             }
             "Offered" => {
-                self.offers.arrived();
                 let _ = self.arrived.send(());
+            }
+            "OrderedPaste" => {
+                if let Ok((number, pasted)) = body.deserialize::<(u64, bool)>() {
+                    if pasted {
+                        self.offers.pasting(number);
+                    } else {
+                        self.news.send(News::Replaced(number));
+                    }
+                }
             }
             "Picked" => {
                 if let Ok((what, token)) = body.deserialize::<(&str, String)>() {
@@ -449,6 +459,14 @@ impl State {
                     return self.news.send(News::Replaced(number));
                 }
                 Self::wait(arrivals);
+                if let Err(error) = block_on(async { shell().await?.watch_paste(number).await }) {
+                    eprintln!("vstack: couldn't watch for Ctrl+V: {error}");
+                    notify(tr!("Pasting in order did not work. You can still paste copies one by one."));
+                    self.news.send(News::Replaced(number));
+                }
+            }
+            Order::StopOrder => {
+                let _ = block_on(async { shell().await?.watch_paste(0).await });
             }
             Order::Exclude(ids) => *lock(&self.excluded) = apps::windows_of(&ids),
             Order::Running => {

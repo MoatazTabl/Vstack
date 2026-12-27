@@ -53,3 +53,11 @@ With `VSTACK_DEBUG=1` Vstack logs how long each opening takes, from the shortcut
 2. Push that to `main`, and then its tag: `git tag v0.2.0 && git push origin v0.2.0`. Or press "Run workflow" under "Actions", "Release".
 
 GitHub then runs every check on every system. Only if all of them pass, it signs the files and publishes them, and every Vstack finds the new version. It needs the secrets `VSTACK_KEY` (the text of the secret key file) and `VSTACK_KEY_PASSWORD`. Everybody who can write to this repository can publish a version.
+
+
+The Ubuntu 26.04 runner builds both Linux desktops and runs `bash packaging/ubuntu.sh gnome` and `bash packaging/ubuntu.sh kde`. The Windows runner needs NSIS in addition to Qt. The installer and portable ZIP use the same files. Keep the Windows and macOS update ZIPs in the release.
+
+For publisher signatures, set these additional release secrets. Without them the desktop builds use the existing unsigned Windows and locally signed macOS paths.
+
+- Windows uses `WINDOWS_CERTIFICATE` (base64 PFX) and `WINDOWS_CERTIFICATE_PASSWORD` with SignTool. The certificate must allow signing on the runner.
+- macOS uses `MAC_CERTIFICATE` (base64 Developer ID Application P12), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` (an app-specific password). The workflow signs and notarizes the app and disk image and staples both tickets.

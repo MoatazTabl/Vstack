@@ -691,6 +691,18 @@ Sheet {
             x: 30
             y: modules.height + 14
         }
+        Label {
+            visible: Qt.platform.os === "linux"
+            color: Theme.second
+            height: 88
+            size: 12
+            text: qsTr("Per-app counts cover TCP by default. To count other traffic too, an administrator can enable the kernel counter with this command, then turn Network off and on again:") + "\n" + "sudo systemctl enable --now vstack-traffic.socket"
+            verticalAlignment: Text.AlignTop
+            width: 520
+            wrapMode: Text.Wrap
+            x: 30
+            y: modules.height + 80
+        }
     }
 
     // Updates

@@ -51,7 +51,7 @@ pub struct View {
     pub per_core: bool,
 }
 
-/// Down and up of each app by its name, in bytes per second.
+/// Down and up of each app by its id, in bytes per second.
 pub type Network = HashMap<String, (f64, f64)>;
 
 #[derive(Clone, Debug, Default)]
@@ -62,12 +62,18 @@ struct Row<'a> {
     processor: f32,
     memory: u64,
     disk: f64,
-    network: Option<f64>,
+    network: Option<(f64, f64)>,
     depth: usize,
     /// Whether there are some below it in the tree.
     has_more: bool,
     is_closed: bool,
     programs: Vec<&'a Program>,
+}
+
+impl Row<'_> {
+    fn traffic(&self) -> f64 {
+        self.network.map_or(-1.0, |(down, up)| down + up)
+    }
 }
 
 fn matches(program: &Program, words: &str) -> bool {
@@ -102,9 +108,9 @@ fn order(rows: &mut [Row], view: &View) {
         }
         Sort::Memory => rows.sort_by_key(|row| Reverse(row.memory)),
         Sort::Disk => rows.sort_by(|a, b| b.disk.total_cmp(&a.disk).then(b.memory.cmp(&a.memory))),
-        Sort::Network => rows.sort_by(|a, b| {
-            b.network.unwrap_or(-1.0).total_cmp(&a.network.unwrap_or(-1.0)).then(b.memory.cmp(&a.memory))
-        }),
+        Sort::Network => {
+            rows.sort_by(|a, b| b.traffic().total_cmp(&a.traffic()).then(b.memory.cmp(&a.memory)))
+        }
     }
     if view.reversed {
         rows.reverse();
@@ -118,7 +124,7 @@ fn apps<'a>(programs: &[&'a Program], network: &Network) -> Vec<Row<'a>> {
             key: format!("app:{}", program.app.id),
             name: &program.app.name,
             icon: &program.app.icon,
-            network: network.get(&program.app.name).map(|(down, up)| down + up),
+            network: network.get(&program.app.id).copied(),
             ..Row::default()
         });
         app.processor += program.processor;
@@ -190,7 +196,7 @@ fn first_ones<'a>(programs: &[&'a Program]) -> Vec<&'a Program> {
     programs.iter().filter(is_first).copied().collect()
 }
 
-fn details(row: &Row, network: &Network, now: u64) -> Value {
+fn details(row: &Row, now: u64) -> Value {
     let first = first_ones(&row.programs);
     let main = first.first().copied().unwrap_or(row.programs[0]);
     let list =
@@ -212,7 +218,7 @@ fn details(row: &Row, network: &Network, now: u64) -> Value {
         "time": time(now.saturating_sub(started)),
         "read": speed(read),
         "written": speed(written),
-        "network": network.get(row.name).map(|(down, up)| [speed(*down), speed(*up)]),
+        "network": row.network.map(|(down, up)| [speed(down), speed(up)]),
         // To end an app it is enough to ask the first ones. By force that has to be all of them.
         "first": list(&first),
         "all": list(&row.programs),
@@ -252,7 +258,7 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
     let share = |used: f32| f64::from(used) / if view.per_core { 1.0 } else { cores as f64 };
     // It may be hidden by the search, or in a closed part of the tree. Then its details stay.
     let chosen = view.chosen.as_ref().and_then(|key| {
-        let found = rows.iter().find(|row| row.key == *key).map(|row| details(row, known, now));
+        let found = rows.iter().find(|row| row.key == *key).map(|row| details(row, now));
         found.or_else(|| {
             let all: Vec<&Program> = reading.programs.iter().collect();
             let mut others = if key.starts_with("app:") {
@@ -261,7 +267,7 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
                 all.iter().map(|one| row(one)).collect()
             };
             others.retain(|row| row.key == *key);
-            others.first().map(|row| details(row, known, now))
+            others.first().map(|row| details(row, now))
         })
     });
     let shown = rows.iter().map(|row| {
@@ -273,7 +279,7 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
             "processor": percent(share(row.processor)),
             "memory": size(row.memory),
             "disk": if row.disk > 0.0 { speed(row.disk) } else { String::new() },
-            "network": row.network.filter(|bytes| *bytes > 0.0).map(speed),
+            "network": (row.traffic() > 0.0).then(|| speed(row.traffic())),
             "depth": row.depth,
             "more": row.has_more,
             "closed": row.is_closed,
@@ -383,13 +389,14 @@ mod tests {
 
     #[test]
     fn programs_are_grouped_by_app() {
-        let network = Network::from([("Chrome".to_string(), (2000.0, 1000.0))]);
+        let network = Network::from([("chrome".to_string(), (2000.0, 1000.0))]);
         let view = View { chosen: Some("app:chrome".into()), ..View::default() };
         let shown = show(&reading(), &view, Some(&network), 3700);
         assert_eq!(names(&shown), ["Chrome", "Terminal", "System"]);
         let first = &shown["rows"][0];
         assert_eq!((&first["processor"], &first["count"]), (&json!("25%"), &json!(2)), "50 of two cores");
         assert_eq!(first["network"], "3 KB/s");
+        assert_eq!(shown["chosen"]["network"], json!(["2 KB/s", "1 KB/s"]));
         assert_eq!(shown["chosen"]["first"], json!([[20, 100]]), "the other one is its child");
         assert_eq!(shown["chosen"]["all"].as_array().unwrap().len(), 2);
         assert_eq!(shown["chosen"]["time"], "1 h 0 min");
@@ -397,6 +404,21 @@ mod tests {
         let shown = show(&reading(), &view, None, 0);
         assert_eq!(names(&shown), ["System", "Chrome", "Terminal"]);
         assert_eq!(shown["rows"][1]["processor"], "50%");
+    }
+
+    #[test]
+    fn apps_with_the_same_name_keep_their_own_traffic() {
+        let mut reading = reading();
+        reading.programs[3].app.name = "Chrome".into();
+        let network = Network::from([("chrome".into(), (100.0, 0.0)), ("terminal".into(), (0.0, 250.0))]);
+        let view = View { sort: Sort::Network, chosen: Some("app:terminal".into()), ..View::default() };
+        let shown = show(&reading, &view, Some(&network), 0);
+        assert_eq!(shown["rows"][0]["key"], "app:terminal");
+        assert_eq!(shown["rows"][0]["network"], "250 B/s");
+        assert_eq!(shown["rows"][1]["network"], "100 B/s");
+        assert_eq!(shown["chosen"]["network"], json!(["0 B/s", "250 B/s"]));
+        let view = View { mode: Mode::Programs, chosen: Some("20".into()), ..view };
+        assert_eq!(show(&reading, &view, Some(&network), 0)["chosen"]["network"], Value::Null);
     }
 
     #[test]

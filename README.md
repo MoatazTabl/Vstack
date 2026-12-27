@@ -32,18 +32,16 @@ Two more pages, which are off until you want them: **Network** shows the speed a
 
 ## Install
 
-**CachyOS or Arch Linux,** with Plasma 6.4 or newer, or GNOME 50 or 51, on Wayland:
+Choose your package on the [latest release](https://github.com/MoatazTabl/Vstack/releases/latest) page. For builds before the first release, see the [installation guide](docs/guide.md).
 
-```sh
-sudo pacman -S --needed base-devel git
-git clone https://github.com/MoatazTabl/Vstack.git
-cd Vstack/packaging/arch-kde   # on GNOME: Vstack/packaging/arch
-makepkg -si
-```
+| System | Package |
+|---|---|
+| Ubuntu 26.04, Wayland | Install the GNOME or KDE `.deb` with `sudo apt install ./filename.deb` |
+| Arch Linux or CachyOS, Wayland | Install [the pacman package](docs/guide.md#arch-linux-and-cachyos) for your desktop |
+| Windows 10 or 11 | Run Setup, or unpack the portable ZIP and start `Vstack.exe` |
+| macOS 13 or newer | Open the DMG and drag Toolbelt to Applications. Grant Accessibility access for pasting. |
 
-Log out and back in. On GNOME, also run `gnome-extensions enable vstack@moataztabl.github.io`.
-
-**Windows 10 or 11, macOS 13 or newer:** early versions, less tested than Linux. [How to get and start them](docs/guide.md#windows-and-macos-early-versions)
+On Linux, log out and back in. On GNOME, open **Toolbelt → Vstack → Enable extension**. The network counter for non-TCP traffic is [optional](docs/privacy.md).
 
 | | KDE Plasma | GNOME | Windows | macOS |
 |---|---|---|---|---|

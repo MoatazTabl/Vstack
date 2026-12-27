@@ -152,7 +152,9 @@ export class Windows {
         const manager = global.backend.get_monitor_manager();
         const monitor = global.display.get_current_monitor();
         const area = global.display.get_monitor_geometry(monitor);
-        const [screen] = manager.get_logical_monitors().find(({number}) => number === monitor)?.get_monitors() ?? [];
+        // GNOME 50 doesn't expose the logical monitor number on the object.
+        const screen = manager.get_logical_monitors().flatMap(logical => logical.get_monitors())
+            .find(output => manager.get_monitor_for_connector(output.get_connector()) === monitor);
         return [screen?.get_connector() ?? '', (x - area.x) / scale, (y - area.y) / scale];
     }
 

@@ -7,6 +7,8 @@ Item {
     id: root
 
     property bool measures
+    property bool canInspect
+    signal inspect(string id)
     readonly property var now: Ui.traffic
     readonly property var test: Ui.speedTest
     // The last minute, in bytes per second.
@@ -72,7 +74,11 @@ Item {
     }
     // As sizes are written elsewhere
     function speed(bytes: real): string {
-        return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB/s" : bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + " MB/s" : Math.round(bytes / 1e3) + " KB/s";
+        if (bytes >= 1e9)
+            return (bytes / 1e9).toFixed(2) + " GB/s";
+        if (bytes >= 1e6)
+            return (bytes / 1e6).toFixed(1) + " MB/s";
+        return bytes >= 1000 ? Math.round(bytes / 1e3) + " KB/s" : Math.round(bytes) + " B/s";
     }
     function warn(name: string, value: var): void {
         limits = Object.assign({}, limits, {[name]: value});
@@ -91,7 +97,7 @@ Item {
 
     Connections {
         function onTrafficChanged(): void {
-            if (Ui.traffic.down !== undefined)
+            if (root.measures && Ui.traffic.down !== undefined)
                 root.past = root.past.concat([[Ui.traffic.downBytes, Ui.traffic.upBytes]]).slice(-60);
         }
 
@@ -170,14 +176,21 @@ Item {
             values: root.past.map(one => [one[0] / root.most, one[1] / root.most])
             width: 300
             y: 28
+
+            HoverHandler {
+                id: hover
+            }
         }
-        // What the full height of the graph is
+        // The scale, or both rates for the sample under the pointer.
         Label {
+            readonly property int index: root.past.length - 1 - Math.floor((live.width - hover.point.position.x) / (live.thin * live.colors.length + live.spacing))
+            readonly property var point: hover.hovered ? root.past[index] : null
+
             anchors.right: live.right
             color: Theme.hint
             height: 14
             size: 11
-            text: root.speed(root.most)
+            text: point ? "↓ " + root.speed(point[0]) + "  ↑ " + root.speed(point[1]) : root.speed(root.most)
             visible: root.past.length > 0
             y: 9
         }
@@ -625,6 +638,16 @@ Item {
 
             onPicked: (sort, reversed) => heads.pick(sort, reversed)
         }
+        Label {
+            color: Theme.hint
+            height: 24
+            size: 11
+            text: root.now.appTraffic === "tcp" ? qsTr("TCP only") : root.now.appTraffic === "kernel" ? qsTr("TCP and UDP") : ""
+            visible: !root.isUsage && list.visible && text.length > 0
+            width: 145
+            x: 124
+            y: 6
+        }
         Row {
             id: heads
 
@@ -676,19 +699,32 @@ Item {
                 id: row
 
                 required property var modelData
+                readonly property bool inspectable: !root.isUsage && root.canInspect && modelData.active
 
                 app: modelData
+                Accessible.name: inspectable ? qsTr("Show %1 in System").arg(modelData.name) : modelData.name
+                Accessible.role: inspectable ? Accessible.Button : Accessible.ListItem
+                Accessible.onPressAction: if (inspectable) root.inspect(modelData.id)
                 opacity: modelData.active ? 1 : 0.6
+                reserved: inspectable ? 354 : 330
                 width: ListView.view.width
 
-                // Its graph
+                Icon {
+                    path: "M4 3 9 8 4 13"
+                    points: true
+                    size: 16
+                    visible: row.inspectable
+                    x: parent.width - 340
+                    y: 10
+                }
+                // Inspect live apps, or select a graph in the history.
                 Rectangle {
                     anchors.fill: parent
                     anchors.leftMargin: 6
                     anchors.rightMargin: 6
                     color: row.modelData.id === root.app ? Theme.over(0.14) : mouse.containsMouse ? Theme.hover : "transparent"
                     radius: Theme.round(10)
-                    visible: root.days > 1
+                    visible: root.days > 1 || row.inspectable
                     z: -1
 
                     MouseArea {
@@ -696,8 +732,13 @@ Item {
 
                         anchors.fill: parent
                         hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
 
                         onClicked: {
+                            if (!root.isUsage) {
+                                root.inspect(row.modelData.id);
+                                return;
+                            }
                             root.app = root.app === row.modelData.id ? "" : row.modelData.id;
                             root.askUsage();
                         }
@@ -714,7 +755,7 @@ Item {
 
                 Repeater {
                     // Now also each network, such as Wi-Fi and a VPN.
-                    model: search.text ? [] : root.isUsage ? [[qsTr("Other"), root.shown.other], [qsTr("Whole computer"), root.shown.all]] : [[qsTr("Other"), root.shown.other]].concat((root.shown.networks ?? []).map(network => [network.name, network]))
+                    model: search.text ? [] : root.isUsage ? [[qsTr("Other"), root.shown.other], [qsTr("Whole computer"), root.shown.all]] : (root.shown.other ? [[qsTr("Other"), root.shown.other]] : []).concat((root.shown.networks ?? []).map(network => [network.name, network]))
 
                     Item {
                         id: sum

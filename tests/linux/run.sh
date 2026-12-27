@@ -52,6 +52,20 @@ failed=0
 mkdir -p ~/.config ~/.local/share/applications ~/.local/state/vstack
 [ "${PART:-}" = start ] || echo 1 > ~/.local/state/vstack/welcomed # the first start has a part of its own
 . "$here/$desktop.sh"
+if [ "${PART:-}" = extension ]; then
+    gnome-extensions disable "$ours" || exit 1
+    sleep 1
+    VSTACK_DEBUG=1 vstack-gnome --background 2> ~/vstack.log &
+    sleep 2
+    vstack-gnome
+    sleep 2
+    press move 520,319 click wait 2000
+    gnome-extensions list --enabled | grep -Fx "$ours" || exit 1
+    press key 1 wait 300 $open wait 700
+    grep -q 'first frame' ~/vstack.log || exit 1
+    echo 'PASS Enable extension and open the popup'
+    exit $failed
+fi
 # More than the popup keeps in memory. The oldest one can only be found by the daemon.
 seed() {
     busctl --user call io.github.MoatazTabl.Vstack /io/github/MoatazTabl/Vstack io.github.MoatazTabl.Vstack1 \
@@ -123,6 +137,16 @@ expect() { # name, pattern, text
 }
 
 if [ "${SCREENS:-1}" = 2 ]; then
+    if [ "$desktop" = gnome ]; then
+        press move 1700,200 wait 300
+        printf 'second screen' | wl-copy
+        sleep 0.3
+        expect 'the drop follows the pointer to the second screen' 's "1706,202"' "$(shell Drop)"
+        press move 300,300 wait 300
+        printf 'first screen' | wl-copy
+        sleep 0.3
+        expect 'the drop follows the pointer back' 's "306,302"' "$(shell Drop)"
+    fi
     for text in one two; do printf $text | wl-copy; sleep 0.4; done
     # The editor has the focus on the first screen, and the mouse is on the second one. The popup is
     # at 1708,100 there.
@@ -177,7 +201,15 @@ if [ "${PART:-}" = order ]; then
     # The list is now: two three one filler205 ...
     press $open wait 400 key 29+28 key 108 key 108 key 29+28 key 103 key 29+28 wait 300 key 28 wait 500
     check 'nothing is pasted when an order starts' threetwo
-    press $paste $paste
+    if [ "$desktop" = gnome ]; then
+        # Clipboard managers can read the offer long after it was made, without a paste.
+        expect 'a background read sees the first copy' two "$(wl-paste --no-newline --type text/plain)"
+        sleep 0.3
+        expect 'a second read does not advance the order' two "$(wl-paste --no-newline --type text/plain)"
+        press key 29+47 wait 90 $paste
+    else
+        press $paste $paste
+    fi
     check 'each paste gives the next copy' threetwotwoone
     press $paste
     check 'up to the last one' threetwotwoonethree

@@ -26,13 +26,15 @@ unsafe extern "C" {
     fn desktop_has_tray() -> bool;
     fn desktop_notify(text: *const c_char);
     fn desktop_open(address: *const c_char);
+    fn desktop_show_files(paths: *const c_char);
     fn desktop_is_light() -> bool;
     fn desktop_is_calm() -> bool;
     fn desktop_is_covered() -> bool;
     fn desktop_mouse(x: *mut f64, y: *mut f64);
     fn desktop_programs(to: *mut c_void, sink: Sink);
+    fn desktop_installed(to: *mut c_void, sink: Sink);
     fn desktop_types(to: *mut c_void, sink: Sink);
-    fn desktop_read(mime: *const c_char, to: *mut c_void, sink: Sink);
+    fn desktop_read(mime: *const c_char, limit: isize, to: *mut c_void, sink: Sink);
     fn desktop_image() -> *mut c_void;
     fn desktop_encode(image: *const c_void, to: *mut c_void, sink: Sink);
     fn desktop_free_image(image: *mut c_void);
@@ -127,6 +129,12 @@ pub fn open(address: &str) {
     unsafe { desktop_open(text(address).as_ptr()) }
 }
 
+pub fn show_files(paths: &[String]) {
+    let json = serde_json::to_string(paths).unwrap_or_default();
+    // SAFETY: Qt copies the text before returning.
+    unsafe { desktop_show_files(text(&json).as_ptr()) }
+}
+
 pub fn is_light() -> bool {
     // SAFETY: nothing is passed.
     unsafe { desktop_is_light() }
@@ -156,6 +164,12 @@ pub fn programs() -> Vec<u8> {
     collect(|to, sink| unsafe { desktop_programs(to, sink) })
 }
 
+/// Apps in the Start menu or Applications folders. Only the picker needs this scan.
+pub fn installed() -> Vec<u8> {
+    // SAFETY: see `programs`.
+    collect(|to, sink| unsafe { desktop_installed(to, sink) })
+}
+
 /// The types of what is on the clipboard.
 pub fn types() -> Vec<String> {
     // SAFETY: see `programs`.
@@ -164,8 +178,10 @@ pub fn types() -> Vec<String> {
 }
 
 pub fn read(mime: &str) -> Vec<u8> {
+    // One extra byte lets the shared reader reject oversized copies instead of saving a truncated image.
+    let limit = vstack_ipc::MAX_BYTES as isize + 1;
     // SAFETY: see `programs`.
-    collect(|to, sink| unsafe { desktop_read(text(mime).as_ptr(), to, sink) })
+    collect(|to, sink| unsafe { desktop_read(text(mime).as_ptr(), limit, to, sink) })
 }
 
 /// An image from the clipboard. Making a file of it takes long, so any thread can do that.

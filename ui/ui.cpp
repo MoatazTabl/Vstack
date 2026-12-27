@@ -623,16 +623,20 @@ public:
         m_shown = false;
         m_view->hide();
         m_rest.start();
+        forgetPicture();
+        forgetOthers();
+    }
+
+    void forgetPicture() {
         ++m_asked;
         if (std::exchange(m_behind, false)) {
             GlassPane::lookThrough({}, {});
             emit behindChanged();
         }
-        forgetOthers();
     }
 
     /// Show the popup on the screen with this name, or on the one that is in use.
-    Q_INVOKABLE void showOn(const QString &name) {
+    Q_INVOKABLE void showOn(const QString &name, bool glass = false) {
         QScreen *screen = nullptr;
         for (QScreen *candidate : QGuiApplication::screens())
             if (candidate->name() == name)
@@ -643,6 +647,14 @@ public:
         moveToScreen(m_view, screen);
         // It would only hear its size from KDE after this.
         m_view->resize((screen ? screen : m_view->screen())->size());
+#ifdef Q_OS_WIN
+        // Capture before the overlay is visible, including when it moves to a different screen.
+        forgetPicture();
+        if (glass)
+            lookBehind();
+#else
+        Q_UNUSED(glass);
+#endif
         m_view->show();
         m_moving = false;
         if (coversOthers)

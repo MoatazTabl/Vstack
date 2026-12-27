@@ -12,6 +12,11 @@ class QSystemTrayIcon;
 
 /// Whether what is on the clipboard was marked as a password, or as something that history programs should skip.
 bool isSecretCopy();
+/// Encoded images that Qt would otherwise expose only as a bitmap.
+#ifdef Q_OS_WIN
+QStringList nativeImageTypes();
+QByteArray nativeImage(const QString &mime, qsizetype limit);
+#endif
 /// The address of the browser extension that this was copied from, or an empty text. Not of a page: that is nobody's
 /// business. Nothing at all if the browser says where it comes from, but that can't be read.
 std::optional<QString> copyingExtension();
@@ -23,6 +28,8 @@ void prepareSystem(std::function<void()> opened);
 void attachMenu(QSystemTrayIcon *tray, QMenu *menu, std::function<void()> clicked);
 /// Call this after each new copy, or nothing any more without it.
 void watchClipboard(std::function<void()> changed);
+/// Select these paths in Explorer or Finder.
+bool showFiles(const QStringList &paths);
 
 struct Program {
     /// What tells it apart from others, and a file to get its icon from.
@@ -32,6 +39,8 @@ struct Program {
 Program frontProgram();
 /// Every app that has a window.
 QList<Program> openPrograms();
+/// Apps that can be excluded before they start.
+QList<Program> installedPrograms();
 /// Remember the window that has the focus.
 void rememberWindow();
 /// Give the focus back to it.

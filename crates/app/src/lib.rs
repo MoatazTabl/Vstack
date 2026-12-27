@@ -55,6 +55,8 @@ pub trait System: Send + Sync {
     fn notify(&self, text: &str);
     /// Open a web page in the browser. The token lets that come to the front, where one is needed.
     fn open_link(&self, address: String, token: String);
+    /// Select these local paths in the file manager.
+    fn show_files(&self, paths: Vec<String>, token: String);
     /// `News::Shortcut` tells which one it is.
     fn ask_shortcut(&self);
     /// The same, after trying to change it. If the keys do something else already, only with `force`.
@@ -84,6 +86,11 @@ pub trait System: Send + Sync {
     fn has_clipboard(&self) -> bool {
         true
     }
+    /// The clipboard is installed but its desktop extension isn't running.
+    fn needs_extension(&self) -> bool {
+        false
+    }
+    fn enable_extension(&self) {}
     /// Something was picked in the settings.
     fn changed(&self, _: &Settings) {}
     /// The last window was closed. Only told on GNOME, where nothing else may be left to do.
@@ -164,6 +171,8 @@ pub enum Order {
     Offer(Item, Files, bool, bool),
     /// Put this on the clipboard, and tell when the offer with this number was pasted.
     OfferNext(Item, Files, u64),
+    /// Release any shortcut held for the paste order.
+    StopOrder,
     /// Remember which window has the focus, before the popup takes it.
     Remember,
     /// Give it back.
@@ -184,6 +193,8 @@ pub enum Request {
     /// Skipped if a later search has a higher number by then.
     Search(u64, String, Tab),
     Get(String),
+    /// Locate the complete copy, even when a search only returned an excerpt.
+    Locate(String, String),
     /// The items after this one.
     Older(String),
     /// The limits, and how much is used.
@@ -404,5 +415,8 @@ pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System
         system()
             .notify(tr!("Vstack is still paused. Copies are not saved until you resume it in the popup."));
     }
-    ExitCode::from(ui::run(app::App::new(inbox, news, searches, pause, settings)) as u8)
+    let result = ui::run(app::App::new(inbox, news, searches, pause, settings));
+    #[cfg(any(windows, target_os = "macos"))]
+    export::take_back(None);
+    ExitCode::from(result as u8)
 }

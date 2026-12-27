@@ -48,7 +48,7 @@ QtObject {
     readonly property bool seeThrough: Ui.blurs && !design.solid && glassKind !== "solid"
     // That of the design, and what is used: nothing can be seen through it where it isn't blurred.
     readonly property real glassAim: design.glass[light ? "light" : "dark"][glassKind === "clear" ? 1 : 0]
-    readonly property real glassOpacity: seeThrough ? glassAim : 1
+    readonly property real glassOpacity: seeThrough && (Ui.system !== "Windows" || Ui.behind) ? glassAim : 1
     // How far the edge of a panel bends what is behind it, below 0 if the panel is light.
     readonly property int bend: design.bends && glassKind !== "solid" ? (light ? -26 : 26) : 0
     readonly property color code: pack ? pack.code : light ? "#f2cf3f" : "#f6dc6b"

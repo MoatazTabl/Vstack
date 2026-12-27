@@ -388,6 +388,11 @@ mod windows {
             copy(&field, &[(format, bytes)]);
             copy_text(&field, &format!("after {name}"));
             pump(700);
+            if format == self::format("PNG") {
+                let files = fs::read_dir(folder.join("Vstack/history.files")).unwrap();
+                let saved = files.flatten().any(|entry| fs::read(entry.path()).is_ok_and(|data| data == png));
+                check("PNG bytes survive the copy", saved, "");
+            }
             vstack.open();
             press(&[VK_DOWN]);
             press(&[VK_RETURN]);

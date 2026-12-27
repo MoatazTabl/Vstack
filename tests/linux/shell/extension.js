@@ -28,6 +28,7 @@ const INTERFACE = `
     <method name="Menu"><arg type="as" direction="out"/></method>
     <method name="Layout"><arg type="u" direction="in"/></method>
     <method name="Focus"><arg type="s" direction="out"/></method>
+    <method name="Drop"><arg type="s" direction="out"/></method>
     <method name="Blurred"><arg type="u" direction="out"/></method>
   </interface>
 </node>`;
@@ -160,6 +161,16 @@ export default class Test extends Extension {
 
     FocusAsync(_values, invocation) {
         this._answer(invocation, '(s)', () => global.display.focus_window?.title ?? '');
+    }
+
+    DropAsync(_values, invocation) {
+        this._answer(invocation, '(s)', () => {
+            const drop = global.display.list_all_windows().find(window => /^Vstack:.*,40,48:$/.test(window.title));
+            if (!drop)
+                return '';
+            const {x, y} = drop.get_frame_rect();
+            return `${x},${y}`;
+        });
     }
 
     // How many panels of windows have a blur behind them.

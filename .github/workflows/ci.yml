@@ -15,6 +15,21 @@ on:
         options: [everything, windows]
         default: everything
   workflow_call: # by a release, with everything
+    secrets:
+      MAC_CERTIFICATE:
+        required: false
+      MAC_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APPLE_APP_PASSWORD:
+        required: false
+      WINDOWS_CERTIFICATE:
+        required: false
+      WINDOWS_CERTIFICATE_PASSWORD:
+        required: false
 permissions:
   contents: read
 jobs:
@@ -86,10 +101,38 @@ jobs:
       - run: cargo clippy --locked -p vstack-app -p vstack-desktop -p vstack-update -p vstack-net -p vstack-traffic -p vstack-monitor --all-targets -- -D warnings
       - run: cargo test --locked -p vstack-app
       - run: cargo build --locked --release -p vstack-desktop -p vstack-update -p vstack-net -p vstack-traffic --bins --examples
+      - name: Sign Windows programs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (!$env:WINDOWS_CERTIFICATE) { exit 0 }
+          $path = "$env:RUNNER_TEMP\vstack.pfx"
+          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          try {
+            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
+            if (!$cert.Thumbprint) { throw "No Windows signing certificate" }
+            "WINDOWS_SIGNER=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          } finally { Remove-Item $path }
+          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $tool.DirectoryName >> $env:GITHUB_PATH
       - name: Package it
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           program=target/release/vstack
-          [ "$RUNNER_OS" = Windows ] && program=$program.exe
+          if [ "$RUNNER_OS" = Windows ]; then
+            program=$program.exe
+            PATH="/c/Program Files (x86)/NSIS:$PATH"
+            command -v makensis || choco install nsis -y
+          fi
           packaging/desktop/package.sh $program out
       - uses: actions/upload-artifact@v4
         with:
@@ -97,6 +140,19 @@ jobs:
           path: |
             out/*.zip
             out/*.dmg
+            out/*-Setup.exe
+      - name: Check the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item out/*-Setup.exe).FullName
+          $root = "$env:LOCALAPPDATA\Programs\Vstack"
+          foreach ($attempt in 1..2) {
+            $result = Start-Process $setup /S -Wait -PassThru
+            if ($result.ExitCode -or !(Test-Path "$root\app\Vstack.exe")) { throw "Installation failed" }
+          }
+          $result = Start-Process "$root\Uninstall.exe" /S -Wait -PassThru
+          if ($result.ExitCode -or (Test-Path "$root\app")) { throw "Uninstall failed" }
       - name: Try it on Windows
         if: runner.os == 'Windows'
         run: |
@@ -111,6 +167,34 @@ jobs:
           name: pictures-${{ matrix.host }}
           path: pictures
           if-no-files-found: ignore
+  ubuntu:
+    if: inputs.only != 'windows' && !contains(fromJSON('["push", "pull_request"]'), github.event_name)
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+            git ca-certificates cargo build-essential pkg-config qt6-base-dev qt6-declarative-dev \
+            libkf6guiaddons-dev libkf6windowsystem-dev liblayershellqtinterface-dev libwayland-dev libxkbcommon-dev
+      - uses: actions/checkout@v4
+      - name: Build and exercise both Ubuntu packages
+        run: |
+          cargo build --locked --release -p vstack-gnome -p vstack-kde -p vstack-daemon -p vstack-net -p vstack-traffic
+          bash packaging/ubuntu.sh gnome
+          bash packaging/ubuntu.sh kde
+          for package in target/packages/*.deb; do
+            name=$(dpkg-deb -f "$package" Package)
+            apt-get -s install "./$package"
+            dpkg --unpack "$package"
+            dpkg --unpack "$package"
+            dpkg --remove "$name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vstack-ubuntu
+          path: target/packages/*.deb
+          if-no-files-found: error
   arch:
     # Rolling release: this also shows whether today's packages still work.
     if: inputs.only != 'windows' && (github.ref_type == 'tag' || !contains(fromJSON('["push", "pull_request"]'), github.event_name))
@@ -145,7 +229,7 @@ jobs:
           dbus-daemon --system --fork
           python -m dbusmock --system --template logind > /dev/null 2>&1 &
           sleep 1
-          for part in main order images edit days start modules network basics; do
+          for part in main order images edit days start modules network basics extension; do
               echo "== $part"
               runuser -u build -- env PART=$part tests/linux/run.sh gnome
           done

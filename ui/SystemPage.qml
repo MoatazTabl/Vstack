@@ -11,6 +11,7 @@ Item {
     readonly property var one: now.chosen
     // The last looks, for the small graphs.
     property var past: []
+    property int lastSample: -1
     readonly property real mostDisk: past.reduce((most, look) => Math.max(most, look.disk[0], look.disk[1]), 1000000)
     // What is explained below the tiles, or nothing.
     property string open
@@ -104,6 +105,14 @@ Item {
         Ui.trouble = "";
         look();
     }
+    function inspect(id: string): void {
+        mode = "apps";
+        paused = false;
+        search.text = "";
+        choose("app:" + id);
+        follows = true;
+        list.forceActiveFocus();
+    }
     function act(what: var, programs: var): void {
         Ui.trouble = "";
         asks = "";
@@ -125,6 +134,7 @@ Item {
 
     onMonitorsChanged: {
         past = [];
+        lastSample = -1;
         paused = false;
         Ui.monitor = {};
         Ui.trouble = "";
@@ -134,8 +144,9 @@ Item {
     Connections {
         function onMonitorChanged(): void {
             const {processor, memory, disks, cards, battery} = Ui.monitor;
-            if (!processor)
+            if (!processor || Ui.monitor.sample === root.lastSample)
                 return;
+            root.lastSample = Ui.monitor.sample;
             const sum = index => disks.reduce((sum, disk) => sum + disk.bytes[index], 0);
             root.past = root.past.concat([
                 {

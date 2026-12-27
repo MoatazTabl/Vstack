@@ -296,6 +296,7 @@ impl System for Vstack {
                 qt::later(LOOK, look);
             }
             Order::ExpectPutBack => {} // only KDE does that
+            Order::StopOrder => {}
             Order::Exclude(apps) => *lock(&desktop().excluded) = apps,
             Order::Running => {
                 let running = programs::open().into_iter().map(|program| program.id);
@@ -325,6 +326,10 @@ impl System for Vstack {
 
     fn open_link(&self, address: String, _: String) {
         qt::open(&address);
+    }
+
+    fn show_files(&self, paths: Vec<String>, _: String) {
+        qt::show_files(&paths);
     }
 
     fn ask_shortcut(&self) {

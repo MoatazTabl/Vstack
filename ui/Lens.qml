@@ -8,7 +8,7 @@ GlassPane {
     property var at: null
 
     bezel: Math.min(22, Math.min(width, height) / 2)
-    hasBehind: at !== null && Ui.behind
+    hasBehind: at !== null && Ui.behind && Theme.bend !== 0
     light: Theme.light
     place: Qt.point(at?.x ?? 0, at?.y ?? 0)
     radius: Math.min(width, height) / 2

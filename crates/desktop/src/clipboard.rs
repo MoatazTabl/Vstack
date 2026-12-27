@@ -39,12 +39,25 @@ impl Offer for Taken {
 // if that turns out to happen
 pub fn save(number: u64, app: Origin, news: Mailbox) {
     let types = qt::types();
-    let image = types.iter().any(|mime| mime == PNG).then(qt::Image::take).flatten();
-    let formats = types.into_iter().filter(|mime| mime != PNG).map(|mime| {
-        let bytes = qt::read(&mime);
-        (mime, bytes)
-    });
-    let taken = Taken { formats: formats.filter(|(_, bytes)| !bytes.is_empty()).collect(), image };
+    let mut formats: Vec<_> = types
+        .iter()
+        .filter(|mime| !mime.starts_with("image/"))
+        .map(|mime| (mime.clone(), qt::read(mime)))
+        .filter(|(_, bytes)| !bytes.is_empty())
+        .collect();
+    // Ask for just one encoded representation. Only a bitmap needs to be turned into a PNG.
+    let encoded = copy::IMAGES
+        .iter()
+        .filter(|mime| types.iter().any(|name| name == *mime))
+        .map(|mime| (mime.to_string(), qt::read(mime)))
+        .find(|(_, bytes)| !bytes.is_empty());
+    let image = if let Some(encoded) = encoded {
+        formats.push(encoded);
+        None
+    } else {
+        qt::Image::take()
+    };
+    let taken = Taken { formats, image };
     trace(&format!("copy {number} taken"));
     thread::spawn(move || match copy::read(&taken) {
         Ok(Some((item, files))) => news.send(News::Copied(Copied { number, item, files, app })),

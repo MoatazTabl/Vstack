@@ -5,6 +5,7 @@ Item {
     id: root
 
     property var app
+    property int reserved: 160
 
     height: 36
 
@@ -21,7 +22,7 @@ Item {
         height: 36
         text: root.app?.name ?? ""
         weight: 500
-        width: root.width - 160
+        width: root.width - root.reserved
         x: 46
     }
 }

@@ -34,6 +34,7 @@ const INTERFACE = `
     <method name="Blur"><arg type="s" direction="in"/><arg type="a(iiiiii)" direction="in"/></method>
     <method name="Restore"/>
     <method name="Paste"><arg type="b" direction="out"/></method>
+    <method name="WatchPaste"><arg type="t" direction="in"/></method>
     <method name="Running"><arg type="as" direction="out"/></method>
     <method name="Token"><arg type="s" direction="out"/></method>
     <method name="Record"><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/></method>
@@ -43,6 +44,7 @@ const INTERFACE = `
     <signal name="Pressed"><arg type="s"/><arg type="d"/><arg type="d"/></signal>
     <signal name="Copied"><arg type="u"/><arg type="as"/><arg type="s"/><arg type="as"/></signal>
     <signal name="Offered"/>
+    <signal name="OrderedPaste"><arg type="t"/><arg type="b"/></signal>
     <signal name="Picked"><arg type="s"/><arg type="s"/></signal>
     <signal name="Looks"><arg type="b"/><arg type="b"/></signal>
   </interface>
@@ -206,6 +208,17 @@ export default class VstackExtension extends Extension {
         const window = await this._windows.restored();
         const pasted = window !== null && await this._clipboard.paste(window);
         invocation.return_value(new GLib.Variant('(b)', [pasted]));
+    }
+
+    WatchPasteAsync([number], invocation) {
+        if (!this._allows(invocation))
+            return;
+        try {
+            this._clipboard.watchPaste(number, pasted => this._tell('OrderedPaste', '(tb)', number, pasted));
+            invocation.return_value(null);
+        } catch (error) {
+            this._refuse(invocation, error);
+        }
     }
 
     RunningAsync(_values, invocation) {

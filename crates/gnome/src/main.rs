@@ -170,6 +170,10 @@ impl System for Gnome {
         session::open_link(address, token);
     }
 
+    fn show_files(&self, paths: Vec<String>, token: String) {
+        session::show_files(paths, token);
+    }
+
     /// The app is in the list of apps in any case.
     fn has_tray(&self) -> bool {
         true
@@ -211,6 +215,14 @@ impl System for Gnome {
 
     fn has_clipboard(&self) -> bool {
         self.has_extension
+    }
+
+    fn needs_extension(&self) -> bool {
+        self.has_extension && !shell::is_there()
+    }
+
+    fn enable_extension(&self) {
+        let _ = Command::new("gnome-extensions").args(["enable", "vstack@moataztabl.github.io"]).status();
     }
 
     fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {

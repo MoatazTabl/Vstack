@@ -8,9 +8,18 @@ Item {
     required property var copy
     property int current: 0
     readonly property color accent: Theme.chosen(copy)
-    readonly property var names: copy?.kind === "image" ? ["path", "save", "pin", "delete"] : [...(copy?.kind === "link" ? ["open"] : []), ...(copy?.tracked ? ["clean"] : []), ...(copy?.secret ? [] : ["special"]), "plain", ...(copy?.kind === "file" ? [] : ["edit"]), ...(copy?.secret ? ["show"] : ["text", "code"].includes(copy?.kind) ? ["hide"] : []), ...(copy?.kind === "file" || copy?.secret ? [] : ["qr"]), "pin", "delete"]
+    readonly property var names: {
+        if (copy?.kind === "image")
+            return ["path", "save", "open", "pin", "delete"];
+        if (copy?.kind === "file")
+            return ["special", "plain", "open", "pin", "delete"];
+        return [...(copy?.kind === "link" ? ["open"] : []), ...(copy?.tracked ? ["clean"] : []),
+            ...(copy?.secret ? [] : ["special"]), "plain", "edit",
+            ...(copy?.secret ? ["show"] : ["text", "code"].includes(copy?.kind) ? ["hide"] : []),
+            ...(copy?.secret ? [] : ["qr"]), "pin", "delete"];
+    }
     readonly property var labels: ({
-            open: qsTr("Open in the browser"),
+            open: copy?.kind === "link" ? qsTr("Open in the browser") : qsTr("Show in file manager"),
             clean: qsTr("Paste without tracking"),
             special: ({
                     text: qsTr("Paste in capitals"),

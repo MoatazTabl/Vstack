@@ -3,12 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::Duration;
 
 use vstack_app::copy::{Contents, HINT, MARKER};
 use vstack_app::large::read_at;
 use vstack_app::{Mailbox, News, lock};
-use vstack_linux::offer::{REST, TOO_FAST};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
@@ -34,17 +33,9 @@ x11rb::atom_manager! {
 struct Offer {
     window: Window,
     formats: Vec<(Atom, Contents)>,
-    /// Those that only tell something about it.
     marks: [Atom; 2],
-    watch: Option<Watch>,
-}
-
-/// Tells when an offer was used. X11 doesn't say what for, so this is a good guess: apps only read the clipboard to
-/// paste it.
-struct Watch {
-    number: u64,
-    /// Since when GNOME has it. Before, only GNOME itself reads it.
-    start: Option<Instant>,
+    number: Option<u64>,
+    pasting: bool,
 }
 
 struct Server {
@@ -66,18 +57,29 @@ impl Offers {
         Self { server: Arc::default(), news }
     }
 
-    /// Put these formats on the clipboard. With a number, tell when they were pasted or replaced.
+    /// Put these formats on the clipboard. With a number, tell when the offer was replaced.
     pub fn offer(&self, formats: &[(String, Contents)], number: Option<u64>) -> Result<()> {
         let server = self.server()?;
         server.offer(formats, number)
     }
 
-    /// GNOME has seen the latest offer.
-    pub fn arrived(&self) {
+    /// Only a read following Ctrl+V counts. Chrome can read the offer well after the key went up.
+    pub fn pasting(&self, number: u64) {
         let Some(server) = lock(&self.server).clone() else { return };
-        if let Some(watch) = lock(&server.offer).as_mut().and_then(|offer| offer.watch.as_mut()) {
-            watch.start.get_or_insert_with(Instant::now);
+        if let Some(offer) = lock(&server.offer).as_mut().filter(|offer| offer.number == Some(number)) {
+            offer.pasting = true;
+        } else {
+            return;
         }
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(1));
+            if let Some(offer) = lock(&server.offer).as_mut().filter(|offer| offer.number == Some(number))
+                && offer.pasting
+            {
+                offer.pasting = false;
+                server.news.send(News::Replaced(number));
+            }
+        });
     }
 
     fn server(&self) -> Result<Arc<Server>> {
@@ -96,8 +98,8 @@ impl Offers {
                 eprintln!("vstack: the connection to Xwayland ended: {error}");
             }
             *lock(&slot) = None;
-            if let Some(watch) = lock(&serving.offer).take().and_then(|offer| offer.watch) {
-                serving.news.send(News::Replaced(watch.number));
+            if let Some(number) = lock(&serving.offer).take().and_then(|offer| offer.number) {
+                serving.news.send(News::Replaced(number));
             }
         });
         Ok(server)
@@ -113,18 +115,17 @@ impl Server {
             .iter()
             .map(|(mime, contents)| Ok((atom(mime)?, contents.clone())))
             .collect::<Result<_>>()?;
-        let marks = [atom(MARKER)?, atom(HINT)?];
         // A new window each time, so it is certain which offer was replaced.
         let window = conn.generate_id()?;
         let (kind, looks) = (WindowClass::INPUT_ONLY, CreateWindowAux::new());
         conn.create_window(0, window, self.root, 0, 0, 1, 1, 0, kind, 0, &looks)?;
-        let watch = number.map(|number| Watch { number, start: None });
-        let before = lock(&self.offer).replace(Offer { window, formats, marks, watch });
+        let marks = [atom(MARKER)?, atom(HINT)?];
+        let before = lock(&self.offer).replace(Offer { window, formats, marks, number, pasting: false });
         conn.set_selection_owner(window, self.atoms.CLIPBOARD, x11rb::CURRENT_TIME)?.check()?;
         if let Some(before) = before {
             conn.destroy_window(before.window)?;
-            if let Some(watch) = before.watch {
-                self.news.send(News::Replaced(watch.number));
+            if let Some(number) = before.number {
+                self.news.send(News::Replaced(number));
             }
         }
         conn.flush()?;
@@ -140,8 +141,8 @@ impl Server {
                     let replaced = lock(&self.offer).take_if(|offer| offer.window == event.owner);
                     if let Some(offer) = replaced {
                         self.conn.destroy_window(offer.window)?;
-                        if let Some(watch) = offer.watch {
-                            self.news.send(News::Replaced(watch.number));
+                        if let Some(number) = offer.number {
+                            self.news.send(News::Replaced(number));
                         }
                     }
                 }
@@ -153,13 +154,14 @@ impl Server {
 
     fn answer(&self, request: &SelectionRequestEvent) -> Result<()> {
         let property = if request.property == x11rb::NONE { request.target } else { request.property };
-        let known = lock(&self.offer).as_ref().filter(|offer| offer.window == request.owner).map(|offer| {
+        let known = lock(&self.offer).as_mut().filter(|offer| offer.window == request.owner).map(|offer| {
             let targets: Vec<Atom> = offer.formats.iter().map(|(format, _)| *format).collect();
             let found = offer.formats.iter().find(|(format, _)| *format == request.target);
-            let watch = offer.watch.as_ref().filter(|_| !offer.marks.contains(&request.target));
-            let is_paste = |start: Instant| start.elapsed() > TOO_FAST;
-            let pasted = watch.filter(|watch| watch.start.is_some_and(is_paste)).map(|watch| watch.number);
-            (targets, found.map(|(_, contents)| contents.clone()), pasted)
+            let pasted = found.is_some() && offer.pasting && !offer.marks.contains(&request.target);
+            if pasted {
+                offer.pasting = false;
+            }
+            (targets, found.map(|(_, contents)| contents.clone()), offer.number.filter(|_| pasted))
         });
         let to = request.requestor;
         let answered = match known {
@@ -173,7 +175,7 @@ impl Server {
                 if let Some(number) = pasted {
                     let news = self.news.clone();
                     thread::spawn(move || {
-                        thread::sleep(REST);
+                        thread::sleep(Duration::from_millis(25));
                         news.send(News::Pasted(number));
                     });
                 }

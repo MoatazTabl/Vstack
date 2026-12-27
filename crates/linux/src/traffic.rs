@@ -222,6 +222,10 @@ impl Traffic {
 }
 
 impl Meter for Traffic {
+    fn app_traffic(&self) -> Option<&'static str> {
+        if self.helper.is_some() { Some("kernel") } else { self.connections.as_ref().map(|_| "tcp") }
+    }
+
     fn read(&mut self) -> Option<Reading> {
         let rows = self.helper.as_mut().map(Helper::read);
         // At the same moment: finding the apps may take a while, and an app can't use more than all together.

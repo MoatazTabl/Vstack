@@ -111,6 +111,7 @@ pub type Identify = Box<dyn Fn(u32, &Path, &str) -> App + Send>;
 
 pub struct Monitor {
     system: System,
+    physical: Option<usize>,
     disks: Disks,
     sensors: Components,
     users: Users,
@@ -128,6 +129,7 @@ impl Monitor {
         let begin = RefreshKind::nothing().with_cpu(CpuRefreshKind::everything());
         Self {
             system: System::new_with_specifics(begin),
+            physical: System::physical_core_count(),
             disks: Disks::new_with_refreshed_list(),
             sensors: Components::new_with_refreshed_list(),
             users: Users::new_with_refreshed_list(),
@@ -169,7 +171,7 @@ impl Monitor {
             name: system.cpus().first().map(|core| core.brand().trim().to_string()).unwrap_or_default(),
             used: system.global_cpu_usage(),
             cores: system.cpus().iter().map(|core| (core.cpu_usage(), core.frequency())).collect(),
-            physical: System::physical_core_count(),
+            physical: self.physical,
             celsius: heat(self.sensors.iter().filter_map(|part| Some((part.label(), part.temperature()?)))),
             load: (!cfg!(windows)).then_some([load.one, load.five, load.fifteen]),
             watts: self.energy.watts(),
@@ -351,7 +353,9 @@ pub fn app_of(id: u32, file: &Path, name: &str) -> App {
     let path = path.find(".app/").map_or(&*path, |end| &path[..end + 4]);
     let last = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let short = last.strip_suffix(".app").or_else(|| last.strip_suffix(".exe")).unwrap_or(last);
-    App { id: path.to_lowercase(), name: short.to_string(), icon: path.to_string() }
+    // macOS reports the bundle path with its original case, also in the saved network history.
+    let id = if cfg!(target_os = "macos") { path.to_string() } else { path.to_lowercase() };
+    App { id, name: short.to_string(), icon: path.to_string() }
 }
 
 #[cfg(test)]

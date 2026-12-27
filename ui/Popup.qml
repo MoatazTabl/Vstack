@@ -88,7 +88,7 @@ Item {
             if (mouse) {
                 tell("times");
                 const screen = wantedScreen || mouse.screen;
-                Ui.showOn(screen);
+                Ui.showOn(screen, Theme.seeThrough);
                 if (screen === mouse.screen)
                     place(mouse);
                 else
@@ -106,7 +106,7 @@ Item {
             placed = false;
             preview.reset();
             if (pointer.screen)
-                Ui.showOn(pointer.screen);
+                Ui.showOn(pointer.screen, Theme.seeThrough);
             place(Ui.mouse() ?? {
                 x: pointer.x,
                 y: pointer.y
@@ -134,7 +134,7 @@ Item {
         origin = at;
         placed = true;
         blur();
-        if (Theme.bend)
+        if (Theme.bend && Ui.system === "KDE")
             Ui.lookBehind();
         panel.fanned();
         Ui.placed();
@@ -317,11 +317,11 @@ Item {
         opening = open;
         Ui.askForToken();
     }
-    function openLink(): void {
-        const link = current;
-        if (link?.kind === "link")
-            openWindow(token => tell("link", {
-                    id: link.id,
+    function openCurrent(): void {
+        const copy = current;
+        if (["link", "file", "image"].includes(copy?.kind))
+            openWindow(token => tell(copy.kind === "link" ? "link" : "locate", {
+                    id: copy.id,
                     token: token
                 }));
     }
@@ -365,7 +365,7 @@ Item {
         if (action === "special" || action === "plain" || action === "clean" || action === "path") {
             choose(action);
         } else if (action === "open") {
-            openLink();
+            openCurrent();
         } else if (action === "edit") {
             edit();
         } else if (action === "qr") {
@@ -461,7 +461,7 @@ Item {
             if (!root.placed && screen && root.wantedScreen) {
                 root.placeInMiddle();
             } else if (!root.placed && screen) {
-                Ui.showOn(screen);
+                Ui.showOn(screen, Theme.seeThrough);
                 root.place({
                     x: point.x,
                     y: point.y
@@ -598,7 +598,7 @@ Item {
             if (!root.open || root.placed || (Ui.isVisible() && !isDrawn))
                 return;
             if (!Ui.isVisible())
-                Ui.showOn("");
+                Ui.showOn("", Theme.seeThrough);
             root.placeInMiddle();
         }
     }
@@ -701,7 +701,7 @@ Item {
             }
             if (control && !shift && Ui.keyPlace() === physicalO) {
                 if (!event.isAutoRepeat)
-                    root.openLink();
+                    root.openCurrent();
                 return true;
             }
             if (control && !shift && Ui.keyPlace() === physicalComma) {
@@ -884,7 +884,7 @@ Item {
                 shift = Qt.point(within(shift.x + x, 100 - width - edge, root.width - edge - 56), within(shift.y + y, -panel.y, root.height - panel.y - 52));
             }
             onEditClicked: root.edit()
-            onOpenClicked: root.openLink()
+            onOpenClicked: root.openCurrent()
             onPasteClicked: root.choosePreview()
             onShowClicked: {
                 root.revealed = root.current?.id ?? "";

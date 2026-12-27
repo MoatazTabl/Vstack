@@ -104,6 +104,7 @@ impl Desktop {
                 self.clipboard.offer_next(&item, &files, number, self.news.clone(), qh);
             }
             Order::ExpectPutBack => self.clipboard.expect_put_back(),
+            Order::StopOrder => {}
             Order::Exclude(apps) => self.excluded = apps::windows_of(&apps),
             Order::Running => self.news.send(News::Running(self.paster.running())),
             Order::Remember => self.paster.remember(),

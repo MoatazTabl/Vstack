@@ -7,9 +7,12 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QJsonArray>
+#include <QMap>
 #include <QSettings>
 #include <QThread>
 #include <QTimer>
@@ -22,8 +25,35 @@
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 
 const char *const systemName = "Windows";
+
+bool showFiles(const QStringList &paths) {
+    QMap<QString, QStringList> folders;
+    for (const QString &path : paths)
+        folders[QFileInfo(path).absolutePath()] << path;
+    bool shown = false;
+    for (auto it = folders.cbegin(); it != folders.cend(); ++it) {
+        auto *folder = ILCreateFromPathW(QDir::toNativeSeparators(it.key()).toStdWString().c_str());
+        if (!folder)
+            continue;
+        QList<PIDLIST_ABSOLUTE> items;
+        QList<PCUITEMID_CHILD> children;
+        for (const QString &path : it.value()) {
+            if (auto *item = ILCreateFromPathW(QDir::toNativeSeparators(path).toStdWString().c_str())) {
+                items << item;
+                children << ILFindLastID(item);
+            }
+        }
+        if (!children.isEmpty() && SUCCEEDED(SHOpenFolderAndSelectItems(folder, UINT(children.size()), children.constData(), 0)))
+            shown = true;
+        for (auto *item : items)
+            ILFree(item);
+        ILFree(folder);
+    }
+    return shown;
+}
 
 const char *modifierName(Qt::KeyboardModifier modifier) {
     switch (modifier) {
@@ -50,6 +80,37 @@ int plainKey(const QKeyEvent &event) {
 // Clipboard
 
 static bool has(const wchar_t *format) { return IsClipboardFormatAvailable(RegisterClipboardFormatW(format)); }
+
+// Qt exposes the registered PNG format as a decoded image, alongside DIB and DIBV5.
+static const struct {
+    const wchar_t *format;
+    const char *mime;
+} imageFormats[] = {{L"PNG", "image/png"}, {L"JPEG", "image/jpeg"}, {L"GIF", "image/gif"}, {L"WebP", "image/webp"}};
+
+QStringList nativeImageTypes() {
+    QStringList types;
+    for (const auto &[format, mime] : imageFormats)
+        if (has(format))
+            types << QString::fromLatin1(mime);
+    return types;
+}
+
+QByteArray nativeImage(const QString &mime, qsizetype limit) {
+    QByteArray bytes;
+    for (const auto &[format, name] : imageFormats) {
+        if (mime != QLatin1String(name) || !has(format) || !OpenClipboard(nullptr))
+            continue;
+        if (const HANDLE data = GetClipboardData(RegisterClipboardFormatW(format))) {
+            if (const auto *raw = static_cast<const char *>(GlobalLock(data))) {
+                bytes = QByteArray(raw, qsizetype(qMin(GlobalSize(data), SIZE_T(limit))));
+                GlobalUnlock(data);
+            }
+        }
+        CloseClipboard();
+        break;
+    }
+    return bytes;
+}
 
 bool isSecretCopy() {
     if (has(L"ExcludeClipboardContentFromMonitorProcessing") || has(L"Clipboard Viewer Ignore"))
@@ -135,6 +196,29 @@ void watchClipboard(std::function<void()> changed) {
 
 // Programs and windows
 
+static QString programId(const QString &file) { return QFileInfo(file).fileName().toLower(); }
+
+QList<Program> installedPrograms() {
+    QList<Program> programs;
+    const QString self = programId(QCoreApplication::applicationFilePath());
+    for (int location : {CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS}) {
+        wchar_t folder[MAX_PATH];
+        if (FAILED(SHGetFolderPathW(nullptr, location, nullptr, SHGFP_TYPE_CURRENT, folder)))
+            continue;
+        QDirIterator links(QString::fromWCharArray(folder), {QStringLiteral("*.lnk")}, QDir::Files, QDirIterator::Subdirectories);
+        while (links.hasNext()) {
+            const QFileInfo link(links.next());
+            const QString file = link.symLinkTarget();
+            if (file.startsWith(u"//") || !file.endsWith(u".exe", Qt::CaseInsensitive) || !QFileInfo(file).isFile())
+                continue;
+            const QString id = programId(file);
+            if (id != self)
+                programs << Program{id, link.completeBaseName(), file};
+        }
+    }
+    return programs;
+}
+
 static Program programOf(HWND window) {
     DWORD id = 0;
     GetWindowThreadProcessId(window, &id);
@@ -150,7 +234,7 @@ static Program programOf(HWND window) {
     if (!isKnown)
         return {};
     const QString file = QString::fromWCharArray(path, int(size)).replace(u'\\', u'/');
-    Program program{QFileInfo(file).fileName().toLower(), QFileInfo(file).completeBaseName(), file};
+    Program program{programId(file), QFileInfo(file).completeBaseName(), file};
     // The name that its makers gave it, in the first language that it has.
     DWORD unused = 0;
     QByteArray info(int(GetFileVersionInfoSizeW(path, &unused)), '\0');

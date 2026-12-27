@@ -80,8 +80,11 @@ void placeOnScreen(QWindow *window, QScreen *screen, QPoint place) {
 // We have the focus, so any window may come to the front.
 void askToken(QWindow *, std::function<void(QString)> answer) { answer({}); }
 
-bool canBlur() { return false; }
+bool canBlur() { return true; }
+#ifdef Q_OS_WIN
+// The popup draws the blurred picture itself. A full-screen blur would cover the desktop.
 void blurBehind(QWindow *, const QList<Panel> &) {}
+#endif
 void lookBehind([[maybe_unused]] QScreen *screen, [[maybe_unused]] std::function<void(QImage)> answer) {
 #ifdef Q_OS_WIN
     // Nothing of the popup is drawn yet. macOS would ask the user whether we may record the screen.
@@ -339,6 +342,17 @@ void desktop_open(const char *address) {
                               Qt::QueuedConnection);
 }
 
+void desktop_show_files(const char *paths) {
+    const QJsonArray list = QJsonDocument::fromJson(paths).array();
+    QMetaObject::invokeMethod(qApp, [list] {
+        QStringList files;
+        for (const auto &path : list)
+            files << path.toString();
+        if (!showFiles(files))
+            desktop_notify(tr("The file manager could not show these files.").toUtf8().constData());
+    }, Qt::QueuedConnection);
+}
+
 bool desktop_is_light() { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light; }
 bool desktop_is_calm() { return isCalm(); }
 bool desktop_is_covered() { return isCovered(); }
@@ -349,23 +363,29 @@ void desktop_mouse(double *x, double *y) {
     *y = place.y();
 }
 
-/// The apps that have a window, as JSON.
-void desktop_programs(void *to, Sink sink) {
+static void sendPrograms(const QList<Program> &list, void *to, Sink sink) {
     QJsonArray programs;
-    for (const Program &program : openPrograms())
+    for (const Program &program : list)
         programs << describe(program);
     const QByteArray text = QJsonDocument(programs).toJson(QJsonDocument::Compact);
     sink(to, text.constData(), text.size());
 }
 
-/// The types of what is on the clipboard, one per line. `image/png` is there for every image.
+void desktop_programs(void *to, Sink sink) { sendPrograms(openPrograms(), to, sink); }
+void desktop_installed(void *to, Sink sink) { sendPrograms(installedPrograms(), to, sink); }
+
+/// The types of what is on the clipboard, one per line.
 void desktop_types(void *to, Sink sink) {
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
     if (!data)
         return;
     QStringList types;
-    if (data->hasImage())
-        types << QStringLiteral("image/png");
+#ifdef Q_OS_WIN
+    types = nativeImageTypes();
+#endif
+    for (const QString &mime : data->formats())
+        if (mime.startsWith(u"image/") && !types.contains(mime))
+            types << mime;
     if (data->hasUrls())
         types << QStringLiteral("text/uri-list");
     if (data->hasText() && !data->text().isEmpty())
@@ -381,13 +401,20 @@ void desktop_types(void *to, Sink sink) {
     sink(to, text.constData(), text.size());
 }
 
-void desktop_read(const char *type, void *to, Sink sink) {
+void desktop_read(const char *type, qsizetype limit, void *to, Sink sink) {
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
     if (!data)
         return;
     const QByteArrayView wanted(type);
     QByteArray bytes;
-    if (wanted == "text/uri-list") {
+    if (wanted.startsWith("image/")) {
+        const QString mime = QString::fromUtf8(type);
+#ifdef Q_OS_WIN
+        bytes = nativeImage(mime, limit);
+#endif
+        if (bytes.isEmpty() && data->formats().contains(mime))
+            bytes = data->data(mime);
+    } else if (wanted == "text/uri-list") {
         for (const QUrl &url : data->urls())
             bytes += url.toEncoded() + "\r\n";
     } else if (wanted == "text/plain;charset=utf-8") {
@@ -399,13 +426,13 @@ void desktop_read(const char *type, void *to, Sink sink) {
             if (bytes.isEmpty())
                 bytes = data->data(QLatin1String(rtf));
     }
-    sink(to, bytes.constData(), bytes.size());
+    sink(to, bytes.constData(), qMin(bytes.size(), limit));
 }
 
 /// What is on the clipboard as an image, or nothing. Belongs to who asks. The other two work on every thread.
 QImage *desktop_image() {
     const QMimeData *data = QGuiApplication::clipboard()->mimeData();
-    const QImage image = data ? qvariant_cast<QImage>(data->imageData()) : QImage();
+    const QImage image = data && data->hasImage() ? qvariant_cast<QImage>(data->imageData()) : QImage();
     return image.isNull() ? nullptr : new QImage(image);
 }
 void desktop_encode(const QImage *image, void *to, Sink sink) {
@@ -437,8 +464,7 @@ void desktop_add(const char *type, const char *bytes, qsizetype size) {
         reader.setDecideFormatFromContent(true);
         if (const QImage image = reader.read(); !image.isNull())
             s_next->setImageData(image);
-        if (name != "image/png")
-            s_next->setData(QString::fromUtf8(type), data);
+        s_next->setData(QString::fromUtf8(type), data);
     } else if (name == "text/uri-list") {
         QList<QUrl> urls;
         for (const QByteArray &line : data.split('\n'))

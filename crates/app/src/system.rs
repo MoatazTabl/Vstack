@@ -15,7 +15,7 @@ use crate::{Mailbox, News, lock, system};
 /// Until the user picks something else.
 const EVERY: Duration = Duration::from_secs(2);
 
-/// Down and up of each app by its name. Nothing while the network module is off.
+/// Down and up by app id. Nothing when per-app counters are unavailable.
 type Speeds = Arc<Mutex<Option<HashMap<String, (f64, f64)>>>>;
 
 enum Ask {
@@ -38,6 +38,9 @@ impl System {
             return;
         }
         self.number += 1;
+        if !visible {
+            self.hear(None);
+        }
         self.asks = visible.then(|| {
             let (asks, asked) = mpsc::channel();
             let (news, number, network) = (mailbox.clone(), self.number, self.network.clone());
@@ -70,15 +73,14 @@ impl System {
 
     /// What the network module just measured.
     pub fn hear(&self, traffic: Option<&Value>) {
-        let speeds = traffic.map(|traffic| {
-            let apps = traffic["apps"].as_array().into_iter().flatten();
+        let speeds = traffic.and_then(|traffic| traffic["apps"].as_array()).map(|apps| {
             let speed = |app: &Value| {
                 Some((
-                    app["name"].as_str()?.to_string(),
+                    app["id"].as_str()?.to_string(),
                     (app["bytes"][0].as_f64()?, app["bytes"][1].as_f64()?),
                 ))
             };
-            apps.filter_map(speed).collect()
+            apps.iter().filter_map(speed).collect()
         });
         *lock(&self.network) = speeds;
     }
@@ -88,10 +90,15 @@ fn look(news: &Mailbox, number: u64, asked: &Receiver<Ask>, network: &Speeds) {
     let mut monitor = Monitor::new(system().identify());
     let (mut view, mut is_paused, mut every) = (View::default(), false, EVERY);
     let mut reading = monitor.read();
+    let mut sample = 0;
+    let mut paused_network = None;
     let mut next = Instant::now() + Duration::from_millis(500); // the use of the processor needs two looks
     loop {
         match asked.recv_timeout(next.saturating_duration_since(Instant::now())) {
             Ok(Ask::View(new, paused, time)) => {
+                if paused != is_paused {
+                    paused_network = paused.then(|| lock(network).clone()).flatten();
+                }
                 if time != every {
                     next = Instant::now() + time;
                 }
@@ -104,19 +111,44 @@ fn look(news: &Mailbox, number: u64, asked: &Receiver<Ask>, network: &Speeds) {
                 continue;
             }
             Err(RecvTimeoutError::Timeout) => {
-                let new = monitor.read();
+                sample += 1;
+                let mut new = monitor.read();
                 // Only the list stands still.
-                let programs = std::mem::take(&mut reading.programs);
-                reading = new;
                 if is_paused {
-                    reading.programs = programs;
+                    new.programs = std::mem::take(&mut reading.programs);
                 }
+                reading = new;
                 next = Instant::now() + every;
             }
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        let shown = show(&reading, &view, lock(network).as_ref(), now);
+        let mut shown = {
+            let speeds = lock(network);
+            let current = if is_paused && speeds.is_some() { &paused_network } else { &*speeds };
+            show(&reading, &view, current.as_ref(), now)
+        };
+        shown["sample"] = sample.into();
         news.send(News::Monitor(number, shown));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn app_speeds_are_keyed_by_id_and_disappear_when_unavailable() {
+        let system = System::default();
+        system.hear(Some(&json!({"apps": [
+            {"id": "one", "name": "Browser", "bytes": [100, 0, 200]},
+            {"id": "two", "name": "Browser", "bytes": [0, 200, 300]}
+        ]})));
+        let speeds = lock(&system.network).clone().unwrap();
+        assert_eq!(speeds["one"], (100.0, 0.0));
+        assert_eq!(speeds["two"], (0.0, 200.0));
+        system.hear(Some(&json!({"apps": null})));
+        assert!(lock(&system.network).is_none());
     }
 }

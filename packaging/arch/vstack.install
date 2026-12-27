@@ -1,25 +1,18 @@
-start_counter() {
-    # Not in a container, or while the system is being installed.
-    [ -d /run/systemd/system ] || return 0
-    systemctl daemon-reload
-    systemctl restart vstack-traffic.socket || :
-}
-
 post_install() {
-    start_counter
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
     cat <<'EOF'
-Log out and back in, then turn Vstack on:
-    gnome-extensions enable vstack@moataztabl.github.io
+Log out and back in, open Toolbelt and choose Enable extension.
 Then press Super+V. Until then, GNOME lets no program see what you copy.
 EOF
 }
 
 post_upgrade() {
-    start_counter
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
     echo 'Log out and back in to use the new version of Vstack.'
 }
 
 pre_remove() {
     [ -d /run/systemd/system ] || return 0
-    systemctl stop vstack-traffic.socket 'vstack-traffic@*.service' || :
+    systemctl disable --now vstack-traffic.socket || :
+    systemctl stop 'vstack-traffic@*.service' || :
 }

@@ -1,11 +1,42 @@
-//! Images as files for other programs: in the user's folder for pictures, or only for this session, for
-//! programs that want a path.
+//! Saving images, lending temporary files and selecting copies in the file manager.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::{large, system};
+use vstack_ipc::Item;
+
+use crate::{files, large, system, tr};
+
+/// A copied photo can be a file with an original path, or just pixels on the clipboard.
+pub fn locate(item: &Item, contents: &large::Files, token: String) {
+    let paths = if let Some((mime, image)) = contents.iter().find(|(mime, _)| large::is_image(mime)) {
+        let Ok(path) = lend(&item.id, image, mime) else {
+            return system().notify(tr!("The image could not be written to a file."));
+        };
+        let Ok(path) = path.into_os_string().into_string() else {
+            return system().notify(tr!("The file manager could not show these files."));
+        };
+        vec![path]
+    } else {
+        let list = item.formats.iter().find(|(mime, _)| mime == files::URI_LIST);
+        list.map_or_else(Vec::new, |(_, bytes)| local_paths(bytes))
+    };
+    if paths.is_empty() {
+        return system().notify(tr!("No local files were found."));
+    }
+    system().show_files(paths, token);
+}
+
+/// Use the original URIs, since the text in the list can be shortened or contain line breaks.
+fn local_paths(list: &[u8]) -> Vec<String> {
+    files::uris(list)
+        .into_iter()
+        .filter(|uri| uri.starts_with("file:///") || uri.starts_with("file://localhost/"))
+        .map(|uri| files::path(&uri))
+        .filter(|path| Path::new(path).is_absolute() && fs::symlink_metadata(path).is_ok())
+        .collect()
+}
 
 /// Save an image in the folder for pictures. `time` becomes a part of its name. Returns where it is.
 pub fn save(image: &File, mime: &str, time: &str) -> io::Result<PathBuf> {
@@ -126,6 +157,20 @@ mod tests {
         let mut file = large::unnamed().unwrap();
         file.write_all(bytes).unwrap();
         file
+    }
+
+    #[test]
+    fn selecting_files_uses_the_original_paths_and_skips_missing_or_remote_files() {
+        let folder = Folder::new("locate");
+        fs::create_dir(&folder.0).unwrap();
+        let photo = folder.0.join("photo #1.png");
+        fs::write(&photo, b"photo").unwrap();
+        let path = folder.0.to_str().unwrap().replace('\\', "/");
+        let prefix = if cfg!(windows) { "file:///" } else { "file://" };
+        let list = format!(
+            "{prefix}{path}/photo%20%231.png\r\n{prefix}{path}/missing\r\nfile://remote{path}/photo%20%231.png\r\nhttps://example.org/"
+        );
+        assert_eq!(local_paths(list.as_bytes()), [photo.to_str().unwrap().replace('\\', "/")]);
     }
 
     #[test]

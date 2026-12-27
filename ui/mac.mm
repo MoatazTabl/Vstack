@@ -7,10 +7,12 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QTimer>
+#include <QUtiMimeConverter>
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
 #include <dlfcn.h>
 #include <libproc.h>
@@ -20,6 +22,14 @@
 #include <sys/sysctl.h>
 
 const char *const systemName = "macOS";
+
+bool showFiles(const QStringList &paths) {
+    NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+    for (const QString &path : paths)
+        [urls addObject:[NSURL fileURLWithPath:path.toNSString()]];
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:urls];
+    return true;
+}
 
 // Qt calls the command key Control, and the control key Meta.
 const char *modifierName(Qt::KeyboardModifier modifier) {
@@ -69,6 +79,26 @@ int keyPlace(const QKeyEvent &event) {
 
 // Clipboard
 
+// Keep the native formats on both sides of the pasteboard, alongside Qt's TIFF bitmap.
+class ImageFormats : public QUtiMimeConverter {
+    const QHash<QString, QString> types{
+        {QStringLiteral("image/png"), QStringLiteral("public.png")},
+        {QStringLiteral("image/jpeg"), QStringLiteral("public.jpeg")},
+        {QStringLiteral("image/gif"), QStringLiteral("com.compuserve.gif")},
+        {QStringLiteral("image/webp"), QStringLiteral("org.webmproject.webp")},
+        {QStringLiteral("image/svg+xml"), QStringLiteral("public.svg-image")},
+        {QStringLiteral("image/bmp"), QStringLiteral("com.microsoft.bmp")}};
+
+    QString utiForMime(const QString &mime) const override { return types.value(mime); }
+    QString mimeForUti(const QString &uti) const override { return types.key(uti); }
+    QVariant convertToMime(const QString &, const QList<QByteArray> &data, const QString &) const override {
+        return data.value(0);
+    }
+    QList<QByteArray> convertFromMime(const QString &, const QVariant &data, const QString &) const override {
+        return {data.toByteArray()};
+    }
+};
+
 bool isSecretCopy() {
     // See nspasteboard.org.
     NSArray<NSPasteboardType> *types = NSPasteboard.generalPasteboard.types;
@@ -102,6 +132,7 @@ void markSecret(QMimeData *) {
 
 // No icon in the Dock, and no menu bar.
 void prepareSystem(std::function<void()> opened) {
+    static ImageFormats images;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     static std::function<void()> s_opened;
     s_opened = std::move(opened);
@@ -170,6 +201,33 @@ static Program describe(NSRunningApplication *app) {
 
 Program frontProgram() { return describe(NSWorkspace.sharedWorkspace.frontmostApplication); }
 
+QList<Program> installedPrograms() {
+    QList<Program> programs;
+    @autoreleasepool {
+        NSFileManager *files = NSFileManager.defaultManager;
+        for (NSString *folder in @[ [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
+                                    @"/Applications", @"/System/Applications" ]) {
+            NSURL *root = [NSURL fileURLWithPath:folder isDirectory:YES];
+            NSDirectoryEnumerator *entries = [files enumeratorAtURL:root includingPropertiesForKeys:nil
+                options:NSDirectoryEnumerationSkipsHiddenFiles | NSDirectoryEnumerationSkipsPackageDescendants
+                errorHandler:nil];
+            for (NSURL *url in entries) {
+                if (![url.pathExtension.lowercaseString isEqualToString:@"app"])
+                    continue;
+                NSBundle *bundle = [NSBundle bundleWithURL:url];
+                if (!bundle.executableURL || [url isEqual:NSBundle.mainBundle.bundleURL])
+                    continue;
+                NSString *name = [bundle objectForInfoDictionaryKey:@"CFBundleDisplayName"]
+                    ?: [bundle objectForInfoDictionaryKey:@"CFBundleName"] ?: url.lastPathComponent.stringByDeletingPathExtension;
+                const QString file = QString::fromNSString(url.path);
+                const QString id = QString::fromNSString(bundle.bundleIdentifier ?: @"");
+                programs << Program{id.isEmpty() ? file : id, QString::fromNSString(name), file};
+            }
+        }
+    }
+    return programs;
+}
+
 QList<Program> openPrograms() {
     QList<Program> programs;
     // Threads that aren't from macOS have none of their own.
@@ -202,6 +260,29 @@ Window rememberedWindow() {
 void comeToFront(QWindow *window) {
     [NSApp activateIgnoringOtherApps:YES];
     window->requestActivate();
+}
+
+void blurBehind(QWindow *window, const QList<Panel> &panels) {
+    NSView *content = (__bridge NSView *)reinterpret_cast<void *>(window->winId());
+    NSView *parent = content.superview;
+    // Only blur the panels. The rest of the popup covers the screen and must stay transparent.
+    for (NSView *view in parent.subviews)
+        if ([view.identifier isEqualToString:@"Vstack.blur"])
+            [view removeFromSuperview];
+    for (const Panel &panel : panels) {
+        const QRect &area = panel.area;
+        const CGFloat y = content.isFlipped ? area.y() : content.bounds.size.height - area.y() - area.height();
+        const NSRect frame = NSMakeRect(area.x(), y, area.width(), area.height());
+        NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:[content convertRect:frame toView:parent]];
+        effect.identifier = @"Vstack.blur";
+        effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        effect.material = NSVisualEffectMaterialPopover;
+        effect.state = NSVisualEffectStateActive;
+        effect.wantsLayer = YES;
+        effect.layer.cornerRadius = panel.radius;
+        effect.layer.masksToBounds = YES;
+        [parent addSubview:effect positioned:NSWindowBelow relativeTo:content];
+    }
 }
 
 void adjustWindow(QWindow *window, bool isOverlay) {

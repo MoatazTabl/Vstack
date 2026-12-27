@@ -22,7 +22,10 @@ fn main() {
     let modules =
         ["", "QtCore", "QtGui", "QtQml", "QtQuick", "QtNetwork", "QtDBus"].map(|module| headers.join(module));
     let others = ["KF6/KGuiAddons", "KF6/KWindowSystem", "LayerShellQt"];
-    for folder in modules.into_iter().chain(others.map(|library| headers.with_file_name(library))) {
+    // Ubuntu puts Qt under a multiarch directory, but KDE directly under /usr/include.
+    let include = headers.parent().unwrap();
+    let kde = if include.join("KF6").exists() { include } else { include.parent().unwrap() };
+    for folder in modules.into_iter().chain(others.map(|library| kde.join(library))) {
         build.flag("-isystem").flag(folder.to_str().unwrap());
     }
     build.file("../../ui/kde.cpp").compile("ui_kde");

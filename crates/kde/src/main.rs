@@ -148,6 +148,10 @@ impl System for Kde {
         session::open_link(address, token);
     }
 
+    fn show_files(&self, paths: Vec<String>, token: String) {
+        session::show_files(paths, token);
+    }
+
     fn ask_shortcut(&self) {
         shortcut::ask(self.news.clone());
     }

@@ -120,7 +120,7 @@ impl Speeds {
             });
             let rows = rows.into_iter().map(|Row { app, down, up, sum }| {
                 json!({
-                    "name": app.name, "icon": app.icon, "down": speed(down), "up": speed(up), "used": size(sum),
+                    "id": app.id, "name": app.name, "icon": app.icon, "down": speed(down), "up": speed(up), "used": size(sum),
                     "bytes": [down, up, sum],
                     "active": down + up > 0.0,
                 })
@@ -169,6 +169,7 @@ mod tests {
             apps.iter().map(|app| app["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
         };
         assert_eq!(names(&shown), ["b", "a"], "the fastest first, without those that did nothing");
+        assert_eq!(shown["apps"][0]["id"], "b");
         assert_eq!(shown["apps"][0]["down"], "3 KB/s");
         assert_eq!(shown["apps"][0]["bytes"], json!([3000.0, 100.0, 7000 - 800]));
         assert_eq!(

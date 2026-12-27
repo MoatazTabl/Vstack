@@ -93,19 +93,19 @@ impl Usage {
         // Less than before if a network went away.
         let since = |now: Bytes, last: Bytes| (now.0.saturating_sub(last.0), now.1.saturating_sub(last.1));
         let all = since(now.all, last.all);
-        let mut used: Vec<(String, Bytes)> = Vec::new();
+        let mut used = HashMap::new();
         for (id, bytes) in &now.apps {
             // Of a new one everything counts.
             let more = since(*bytes, last.apps.get(id).copied().unwrap_or_default());
             if more != (0, 0) {
-                used.push((id.clone(), more));
+                used.insert(id.clone(), more);
             }
         }
         self.last = Some(now);
         if all == (0, 0) && used.is_empty() {
             return false;
         }
-        for app in reading.apps.iter().flatten().filter(|app| used.iter().any(|(id, _)| *id == app.id)) {
+        for app in reading.apps.iter().flatten().filter(|app| used.contains_key(&app.id)) {
             let about = About { name: app.name.clone(), icon: app.icon.clone() };
             if self.apps.insert(app.id.clone(), about).is_none() {
                 self.new.push(app.id.clone());

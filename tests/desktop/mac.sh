@@ -36,6 +36,8 @@ check "copies marked as secret are not saved" "4" "$(saved 'count(*)')"
 osascript -e "set the clipboard to (read (POSIX file \"$PWD/assets/icons/vstack-1024.png\") as «class PNGf»)"
 sleep 2
 check "a picture is saved" "Image 1024 × 1024" "$(saved text "WHERE text LIKE 'Image%'")"
+image=$(sqlite3 "$folder/history.db" "SELECT file FROM large WHERE mime = 'image/png'")
+check "PNG bytes survive the copy" yes "$(cmp -s assets/icons/vstack-1024.png "$folder/history.files/$image" && echo yes)"
 
 if answer=$(key 63) && [ -z "$answer" ]; then
     can_press=yes

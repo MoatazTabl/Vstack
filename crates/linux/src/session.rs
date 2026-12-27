@@ -1,6 +1,7 @@
 //! What every desktop on Linux has on D-Bus: services, notifications and links.
 
 use std::collections::HashMap;
+use std::fmt::Write;
 use std::thread;
 use vstack_app::tr;
 
@@ -56,4 +57,52 @@ pub fn open_link(address: String, token: String) {
             notify(tr!("That link could not be opened."));
         }
     });
+}
+
+/// ShowItems selects the files, including when they are in different folders.
+pub fn show_files(paths: Vec<String>, token: String) {
+    thread::spawn(move || {
+        let uris: Vec<_> = paths.iter().map(|path| file_uri(path)).collect();
+        let shown = block_on(async {
+            let name = "org.freedesktop.FileManager1";
+            Connection::session()
+                .await?
+                .call_method(
+                    Some(name),
+                    "/org/freedesktop/FileManager1",
+                    Some(name),
+                    "ShowItems",
+                    &(uris, token),
+                )
+                .await
+        });
+        if shown.is_err() {
+            notify(tr!("The file manager could not show these files."));
+        }
+    });
+}
+
+fn file_uri(path: &str) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    uri
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_urls_keep_special_characters_in_the_name() {
+        let path = "/tmp/صورة #1?%\n.png";
+        let uri = file_uri(path);
+        assert_eq!(uri, "file:///tmp/%D8%B5%D9%88%D8%B1%D8%A9%20%231%3F%25%0A.png");
+        assert_eq!(vstack_app::files::path(&uri), path);
+    }
 }

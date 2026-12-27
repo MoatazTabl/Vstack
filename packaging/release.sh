@@ -10,7 +10,8 @@ cd "$(dirname "$0")/.."
 out=$(realpath "$1") secret=$(realpath "$2")
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
 
-for file in "Vstack-$version-windows.zip" "Vstack-$version-macos.zip"; do
+for file in "Vstack-$version-windows.zip" "Vstack-$version-macos.zip" "Vstack-$version-Setup.exe" \
+    "Vstack-$version.dmg" "vstack-$version-ubuntu-26.04-amd64.deb" "vstack-kde-$version-ubuntu-26.04-amd64.deb"; do
     [ -e "$out/$file" ] || { echo "There is no $file." >&2; exit 1; }
 done
 (cd "$out" && repo-add -q vstack.db.tar.gz ./*.pkg.tar.zst)

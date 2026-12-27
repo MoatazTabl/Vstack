@@ -29,6 +29,10 @@ const SAVE: Duration = Duration::from_secs(60);
 /// Counts bytes until it is dropped.
 pub trait Meter {
     fn read(&mut self) -> Option<Reading>;
+    /// A limited source for per-app counters, where it can change while the module runs.
+    fn app_traffic(&self) -> Option<&'static str> {
+        None
+    }
     /// The user wants to see the apps, where the system only tells that with a permission.
     fn show_apps(&mut self) {}
 }
@@ -187,8 +191,11 @@ fn measure(news: &Mailbox, asked: &Receiver<Ask>, mut limits: Limits) {
                 }
             }
             if let Some((number, speeds)) = &mut shown
-                && let Some(speeds) = speeds.add(reading)
+                && let Some(mut speeds) = speeds.add(reading)
             {
+                if let Some(source) = meter.app_traffic() {
+                    speeds["appTraffic"] = source.into();
+                }
                 news.send(News::Traffic(*number, speeds));
             }
         }

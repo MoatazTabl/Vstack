@@ -30,7 +30,7 @@ const SOURCES: [(&str, &[&str]); 3] = [
 ];
 /// Apps offer the same image in several formats. The ones that lose nothing and most apps can read go
 /// first.
-const IMAGES: [&str; 6] =
+pub const IMAGES: [&str; 6] =
     ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml", "image/bmp"];
 
 /// A copy that was read completely.

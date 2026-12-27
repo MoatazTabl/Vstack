@@ -51,6 +51,7 @@ export class Clipboard {
     }
 
     destroy() {
+        this.watchPaste(0);
         this._selection.disconnectObject(this);
         global.display.disconnectObject(this);
         this._cancellable?.cancel();
@@ -58,6 +59,7 @@ export class Clipboard {
     }
 
     _onOwnerChanged(source) {
+        this.watchPaste(0);
         this._cancellable?.cancel();
         this._cancellable = null;
         this._number++;
@@ -97,8 +99,36 @@ export class Clipboard {
         this._selection.set_owner(CLIPBOARD, this._ownSource);
     }
 
+    // Clipboard managers read every offer. Only a paste shortcut should advance the order.
+    watchPaste(number, done) {
+        if (this._action) {
+            global.display.disconnect(this._handler);
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._action), Shell.ActionMode.NONE);
+            global.display.ungrab_accelerator(this._action);
+            this._action = null;
+        }
+        if (!number)
+            return;
+        const action = global.display.grab_accelerator('<Control>v', Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+        if (action === Meta.KeyBindingAction.NONE)
+            throw new Error('Ctrl+V is already in use');
+        this._action = action;
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+        this._handler = global.display.connect('accelerator-activated', async (_display, id) => {
+            if (id !== action)
+                return;
+            // Release the shortcut before replaying it so it reaches the app.
+            this.watchPaste(0);
+            const window = global.display.focus_window;
+            if (!window || !await this.paste(window, () => done(true))) {
+                if (this._keyboard)
+                    done(false);
+            }
+        });
+    }
+
     /** Press the paste keys in this window, which has the focus. False if it doesn't get them. */
-    async paste(window) {
+    async paste(window, before = null) {
         // Keys still held from the popup would turn Ctrl+V into something else.
         const deadline = GLib.get_monotonic_time() + RELEASE_TIMEOUT_MS * 1000;
         while (global.get_pointer()[2] & HELD_MODIFIERS) {
@@ -114,6 +144,7 @@ export class Clipboard {
         if (terminal)
             keys.splice(1, 1, KEY_LEFTSHIFT, INSERT_TERMINALS.includes(app.id) ? KEY_INSERT : KEY_V);
         const press = (key, state) => this._keyboard.notify_key(GLib.get_monotonic_time(), key, state);
+        before?.();
         keys.forEach(key => press(key, Clutter.KeyState.PRESSED));
         keys.reverse().forEach(key => press(key, Clutter.KeyState.RELEASED));
         return true;

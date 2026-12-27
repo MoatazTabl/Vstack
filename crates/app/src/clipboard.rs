@@ -134,6 +134,10 @@ pub enum Call {
         id: String,
         token: String,
     },
+    Locate {
+        id: String,
+        token: String,
+    },
     /// The popup is gone, so the keys arrive in the app.
     Paste,
     /// Save an image in the folder for pictures, with the time in its name.
@@ -466,6 +470,14 @@ impl Clipboard {
                     system().open_link(address, token);
                 }
             }
+            Call::Locate { id, token } => {
+                if self
+                    .item(&id)
+                    .is_some_and(|item| matches!(self.list.kind(item), Kind::Files | Kind::Image))
+                {
+                    system().request(Request::Locate(id, token));
+                }
+            }
             Call::Paste => system().order(Order::Paste),
             Call::Save { id, time } => save(id, time),
             Call::Pin { id } => {
@@ -609,6 +621,9 @@ impl Clipboard {
     }
 
     fn unorder(&mut self) {
+        if self.sequence.is_running() {
+            system().order(Order::StopOrder);
+        }
         self.sequence.cancel();
         self.ordered.clear();
         self.show_next();
@@ -616,8 +631,12 @@ impl Clipboard {
 
     /// Take removed items out of the paste order.
     fn keep_ordered(&mut self, test: impl Fn(&Item) -> bool) {
+        let running = self.sequence.is_running();
         let first = self.sequence.next().map(|(item, ..)| item.id.clone());
         self.sequence.keep(test);
+        if running && self.sequence.is_empty() {
+            system().order(Order::StopOrder);
+        }
         if self.sequence.is_running() && self.sequence.next().map(|(item, ..)| &item.id) != first.as_ref() {
             self.offer_next();
         } else {
@@ -890,6 +909,8 @@ mod tests {
     #[test]
     fn the_interface_is_understood() {
         let call = |value| Call::deserialize(&value).unwrap();
+        let locate = call(json!({"do": "locate", "id": "photo", "token": "focus"}));
+        assert!(matches!(locate, Call::Locate { id, token } if id == "photo" && token == "focus"));
         let chosen = call(json!({"do": "choose", "id": "a", "how": "lines", "lines": [1, 2]}));
         assert!(matches!(chosen, Call::Choose { how: Paste::Lines { lines }, .. } if lines == [1, 2]));
         let chosen = call(json!({"do": "choose", "id": "a", "how": "rich"}));

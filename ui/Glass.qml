@@ -1,4 +1,5 @@
 import QtQuick
+import Vstack
 
 // A panel with its shadow and its edge. The system blurs what is behind it.
 Item {
@@ -17,6 +18,18 @@ Item {
     Shadow {
         anchors.fill: parent
         opacity: Theme.design.shadow ? glass.shadow : 0
+    }
+    // On Windows the popup uses the same blurred picture as Liquid glass.
+    Loader {
+        anchors.fill: parent
+        active: Ui.system === "Windows" && glass.at !== null && Ui.behind && Theme.seeThrough && !Theme.bend
+        sourceComponent: GlassPane {
+            hasBehind: true
+            place: glass.at
+            radius: Theme.radius
+            light: Theme.light
+            tint: "transparent"
+        }
     }
     Rectangle {
         anchors.fill: parent

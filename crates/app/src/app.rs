@@ -92,6 +92,9 @@ enum Call {
     },
     /// Open the window with all modules.
     Home,
+    Extension {
+        enable: bool,
+    },
     /// Whether the page of the network module can be seen.
     Network {
         visible: bool,
@@ -332,6 +335,12 @@ impl App {
             }
             Call::Module { module, on } => self.switch(module, on),
             Call::Home => self.open(Showing::Home(String::new())),
+            Call::Extension { enable } => {
+                if enable && system().needs_extension() {
+                    system().enable_extension();
+                }
+                self.refresh_settings(Showing::Update);
+            }
             Call::Network { visible } => {
                 self.shows_network = visible;
                 self.show_network();
@@ -529,6 +538,7 @@ impl App {
             "chosen": self.settings,
             // Not on GNOME without our extension.
             "hasClipboard": system().has_clipboard(),
+            "needsExtension": system().needs_extension(),
             "excluded": excluded,
             // Nothing if that isn't up to Vstack here.
             "update": system().has_updates().then_some(&self.update),
@@ -602,6 +612,7 @@ mod tests {
         }
         fn notify(&self, _: &str) {}
         fn open_link(&self, _: String, _: String) {}
+        fn show_files(&self, _: Vec<String>, _: String) {}
         fn ask_shortcut(&self) {
             ASKED.fetch_add(1, Ordering::Relaxed);
         }

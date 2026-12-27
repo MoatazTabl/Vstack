@@ -609,22 +609,22 @@ Item {
                 size: 13
                 text: preview.lines.length ? qsTr("Paste %n lines", "", preview.lines.length) : qsTr("Paste")
                 weight: 600
-                width: box.width - (more.visible ? 104 : 0) - (link.visible ? 104 : 0)
+                width: box.width - (more.visible ? 104 : 0) - (openButton.visible ? 104 : 0)
                 x: 10
                 y: Theme.panelHeight - 48
 
                 onClicked: preview.pasteClicked()
             }
             Pill {
-                id: link
+                id: openButton
 
                 back: Theme.quiet
                 height: 38
                 size: 13
-                text: qsTr("Open")
-                visible: box.kind === "link"
+                text: box.kind === "link" ? qsTr("Open") : qsTr("Show in folder")
+                visible: ["link", "file", "image"].includes(box.kind)
                 width: 98
-                x: 148
+                x: box.width - (more.visible ? 208 : 104)
                 y: Theme.panelHeight - 48
 
                 onClicked: preview.openClicked()

@@ -126,6 +126,13 @@ pub fn run(
                 let item = sync.history.load(&id).ok().flatten();
                 news.send(News::Loaded(id, item));
             }
+            Ok(Request::Locate(id, token)) => {
+                if let Ok(Some((item, files))) = sync.history.load(&id) {
+                    crate::export::locate(&item, &files, token);
+                } else {
+                    system().notify(tr!("That copy could not be loaded."));
+                }
+            }
             Ok(Request::Older(id)) => sync.older(id),
             Ok(Request::Limits(showing)) => sync.limits(showing),
             Ok(Request::SetLimits(limits)) => {

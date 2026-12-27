@@ -53,11 +53,38 @@ impl Programs {
     }
 }
 
-/// Those with a window. Others can be excluded once they run.
+/// Running apps take precedence over shortcuts and bundles with the same id.
 pub fn list(running: &[String]) -> Vec<App> {
-    let mut programs = open();
-    programs.retain(|program| running.contains(&program.id));
-    programs.sort_by_key(|program| program.name.to_lowercase());
-    let app = |Program { id, name, file }| App { id, name, icon: file, open: true };
-    programs.into_iter().map(app).collect()
+    let installed = serde_json::from_slice(&qt::installed()).unwrap_or_default();
+    pick(open(), installed, running)
+}
+
+fn pick(open: Vec<Program>, installed: Vec<Program>, running: &[String]) -> Vec<App> {
+    let mut apps = BTreeMap::new();
+    for Program { id, name, file } in open.into_iter().chain(installed) {
+        if id.is_empty() || apps.contains_key(&id) {
+            continue;
+        }
+        let open = running.contains(&id);
+        let name = if name.is_empty() { id.clone() } else { name };
+        apps.insert(id.clone(), App { id, name, icon: file, open });
+    }
+    let mut apps: Vec<_> = apps.into_values().collect();
+    apps.sort_by_cached_key(|app| (!app.open, app.name.to_lowercase()));
+    apps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_apps_come_first_and_replace_duplicate_shortcuts() {
+        let program = |id: &str, name: &str| Program { id: id.into(), name: name.into(), file: id.into() };
+        let open = vec![program("z", "Zed"), program("portable", "Portable")];
+        let installed = vec![program("a", "Alpha"), program("z", "Shortcut"), program("a", "Other")];
+        let apps = pick(open, installed, &["z".into(), "portable".into()]);
+        let shown: Vec<_> = apps.iter().map(|app| (app.name.as_str(), app.open)).collect();
+        assert_eq!(shown, [("Portable", true), ("Zed", true), ("Alpha", false)]);
+    }
 }
