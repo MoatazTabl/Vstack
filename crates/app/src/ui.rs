@@ -1,7 +1,8 @@
 //! The interface in `ui/`, which is made with Qt. It says what the user does, and is told what to show.
 //! Everything is JSON, so both sides can change without changing what is between them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_int};
 
 use serde_json::Value;
@@ -25,6 +26,7 @@ static RESOURCES: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(env!("OUT_DI
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static OUTBOX: Outbox = const { Outbox { messages: RefCell::new(VecDeque::new()), is_sending: Cell::new(false) } };
 }
 
 /// Load it. Nothing is visible yet.
@@ -47,6 +49,28 @@ pub fn wake() {
     unsafe { ui_wake() }
 }
 
+/// What the interface still has to be told.
+struct Outbox {
+    messages: RefCell<VecDeque<Value>>,
+    is_sending: Cell<bool>,
+}
+
+impl Outbox {
+    /// A message may make the interface call the app, which then has more to tell. That waits until the earlier ones
+    /// have arrived: a change of the list says nothing without the one before it.
+    fn send(&self, messages: Vec<Value>, tell: impl Fn(Value)) {
+        self.messages.borrow_mut().extend(messages);
+        if self.is_sending.replace(true) {
+            return;
+        }
+        loop {
+            let Some(message) = self.messages.borrow_mut().pop_front() else { break };
+            tell(message);
+        }
+        self.is_sending.set(false);
+    }
+}
+
 /// Do something with the app, and then tell the interface what that changed. It may answer with a
 /// call of its own, so the app isn't borrowed any more by then.
 fn with_app(action: impl FnOnce(&mut App) -> Value) -> Value {
@@ -54,12 +78,14 @@ fn with_app(action: impl FnOnce(&mut App) -> Value) -> Value {
         Some(app) => (action(app), app.take_messages()),
         None => (Value::Null, Vec::new()),
     });
-    for message in messages {
-        if let Ok(message) = CString::new(message.to_string()) {
-            // SAFETY: we are on the thread of the interface, which copies the text.
-            unsafe { ui_send(message.as_ptr()) }
-        }
-    }
+    OUTBOX.with(|outbox| {
+        outbox.send(messages, |message| {
+            if let Ok(message) = CString::new(message.to_string()) {
+                // SAFETY: we are on the thread of the interface, which copies the text.
+                unsafe { ui_send(message.as_ptr()) }
+            }
+        });
+    });
     reply
 }
 
@@ -102,4 +128,24 @@ unsafe extern "C" fn vstack_call(request: *const c_char) -> *mut c_char {
 unsafe extern "C" fn vstack_free(text: *mut c_char) {
     // SAFETY: the caller promises that.
     drop(unsafe { CString::from_raw(text) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_interface_hears_everything_in_order() {
+        let outbox = Outbox { messages: RefCell::default(), is_sending: Cell::default() };
+        let heard = RefCell::new(Vec::new());
+        let hear = |message: Value| heard.borrow_mut().push(message);
+        outbox.send(vec![1.into(), 2.into()], |message| {
+            if message == 1 {
+                outbox.send(vec![3.into()], hear); // what the call that answers it changed
+            }
+            hear(message);
+        });
+        outbox.send(vec![4.into()], hear);
+        assert_eq!(*heard.borrow(), [1, 2, 3, 4]);
+    }
 }

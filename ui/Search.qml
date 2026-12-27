@@ -21,7 +21,7 @@ Rectangle {
         visible: !input.text
         x: 12
     }
-    TextInput {
+    Input {
         id: input
 
         Accessible.name: root.hint
@@ -35,7 +35,6 @@ Rectangle {
         selectByMouse: true
         selectedTextColor: Theme.dark
         selectionColor: Theme.link
-        verticalAlignment: TextInput.AlignVCenter
         horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
         width: parent.width - 24
         x: 12

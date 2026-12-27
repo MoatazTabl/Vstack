@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QJsonArray>
 #include <QSettings>
 #include <QTimer>
@@ -93,7 +94,12 @@ void markSecret(QMimeData *data) {
                   QByteArray(1, '\0'));
 }
 
-void prepareSystem(std::function<void()>) {}
+void prepareSystem(std::function<void()>) {
+    // Our fonts don't have these letters. Qt would look through every font of the system for them, which can take
+    // seconds, while nothing else goes on.
+    for (const auto script : {QChar::Script_Arabic, QChar::Script_Hebrew})
+        QFontDatabase::addApplicationFallbackFontFamily(script, QStringLiteral("Segoe UI"));
+}
 
 void attachMenu(QSystemTrayIcon *tray, QMenu *menu, std::function<void()> clicked) {
     tray->setContextMenu(menu);

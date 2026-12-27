@@ -127,7 +127,7 @@ Item {
             x: 46
             y: 6
         }
-        TextInput {
+        Input {
             id: search
 
             Accessible.name: qsTr("Search apps")
@@ -142,7 +142,6 @@ Item {
             selectByMouse: true
             selectedTextColor: Theme.dark
             selectionColor: Theme.link
-            verticalAlignment: TextInput.AlignVCenter
             width: root.width - 150
             x: 46
             y: 6

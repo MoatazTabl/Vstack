@@ -152,12 +152,14 @@ Look {
     }
     field: Component {
         Item {
+            id: field
+
             Cut {
                 color: Theme.fade(Theme.linkInk, 0.1)
                 edge: Theme.fade(Theme.linkInk, 0.55)
                 height: 28
                 last: 8
-                width: 190
+                width: field.parent?.typed ? field.width - 20 : 190
                 x: 10
                 y: 9
             }

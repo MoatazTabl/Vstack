@@ -94,13 +94,15 @@ Look {
     }
     field: Component {
         Item {
+            id: field
+
             Rectangle {
                 border.color: Theme.main
                 border.width: 2
                 color: Theme.light ? "#ffffff" : "#2b2845"
                 height: 30
                 radius: 8
-                width: 190
+                width: field.parent?.typed ? field.width - 20 : 190
                 x: 10
                 y: 8
             }

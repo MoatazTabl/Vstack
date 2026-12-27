@@ -464,7 +464,7 @@ Item {
             x: parent.width - 130
             y: 6
 
-            TextInput {
+            Input {
                 id: number
 
                 Accessible.name: limit.title + ", GB"
@@ -479,7 +479,6 @@ Item {
                 selectedTextColor: Theme.dark
                 selectionColor: Theme.link
                 text: root.limits[limit.name] || ""
-                verticalAlignment: TextInput.AlignVCenter
                 width: 60
                 x: 12
 

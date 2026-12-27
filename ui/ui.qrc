@@ -48,6 +48,7 @@
     <file>LookPaper.qml</file>
     <file>LookBold.qml</file>
     <file>Lens.qml</file>
+    <file>Input.qml</file>
     <file>Label.qml</file>
     <file>Icon.qml</file>
     <file>Pill.qml</file>

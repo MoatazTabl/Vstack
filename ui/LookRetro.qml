@@ -154,10 +154,12 @@ Look {
     }
     field: Component {
         Item {
+            id: field
+
             Rectangle {
                 color: look.paper
                 height: 24
-                width: 190
+                width: field.parent?.typed ? field.width - 16 : 190
                 x: 8
                 y: 27
 

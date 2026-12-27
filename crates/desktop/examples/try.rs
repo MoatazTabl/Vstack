@@ -299,6 +299,9 @@ mod windows {
         for text in ["first copy", "zebra", "مرحبا بالعالم", "last copy"] {
             copy_text(&field, text);
         }
+        // The first Arabic letters are new to it too.
+        let is_quick = wait(1000, || vstack.says(" listed at ") >= 4);
+        check("Arabic doesn't hold it up", is_quick, "");
 
         let is_open = vstack.open();
         check("Win+V opens the popup", is_open, "");

@@ -126,6 +126,9 @@ Glass {
             width: parent.width
         }
         Part {
+            // The buttons are gone then, so there is more room for it.
+            readonly property bool typed: input.text !== ""
+
             height: Theme.clipsY
             part: "field"
             width: parent.width
@@ -155,7 +158,7 @@ Glass {
             x: panel.places.text[0]
             y: panel.places.text[1]
         }
-        TextInput {
+        Input {
             id: input
 
             Accessible.name: qsTr("Search clipboard")
@@ -171,7 +174,6 @@ Glass {
             selectByMouse: true
             selectedTextColor: Theme.dark
             selectionColor: Theme.link
-            verticalAlignment: TextInput.AlignVCenter
             // The buttons make room for what is typed.
             width: Theme.panelWidth - (input.text ? 16 : 128) - x
             x: panel.places.text[0]
@@ -186,7 +188,7 @@ Glass {
                     color: Theme.main
                     height: 18
                     width: Theme.design.cursor
-                    y: (input.cursorRectangle.height - height) / 2
+                    y: (input.height - height) / 2 - input.cursorRectangle.y
                 }
             }
 

@@ -347,12 +347,13 @@ class GlassPane : public QQuickPaintedItem {
     Q_PROPERTY(qreal shine MEMBER m_shine NOTIFY changed)
     Q_PROPERTY(bool light MEMBER m_isLight NOTIFY changed)
     /// Whether to show the picture of what is behind it, and where it is on the screen.
-    Q_PROPERTY(bool hasBehind MEMBER m_hasBehind NOTIFY changed)
+    Q_PROPERTY(bool hasBehind MEMBER m_hasBehind NOTIFY hasBehindChanged)
     Q_PROPERTY(QPointF place MEMBER m_place NOTIFY changed)
 
 public:
     explicit GlassPane(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {
         connect(this, &GlassPane::changed, this, [this] { update(); });
+        connect(this, &GlassPane::hasBehindChanged, this, [this] { update(); });
     }
     /// What is behind the popup on a screen of this size, only as long as that is open.
     static void lookThrough(const QImage &picture, QSizeF screen) {
@@ -381,6 +382,8 @@ public:
 
 signals:
     void changed();
+    /// On its own, because the tint can depend on it.
+    void hasBehindChanged();
 
 private:
     struct Color {
