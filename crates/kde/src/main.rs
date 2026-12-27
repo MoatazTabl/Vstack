@@ -135,6 +135,11 @@ impl System for Kde {
         let _ = self.tray.send(());
     }
 
+    /// The menu of the tray has texts too.
+    fn changed(&self, _: &Settings) {
+        let _ = self.tray.send(());
+    }
+
     fn notify(&self, text: &str) {
         session::notify(text);
     }

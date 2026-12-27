@@ -13,6 +13,7 @@
 # runs a speed test on the internet.
 # PART=network looks at what was used in the last weeks, sets a warning, saves a table, and ends a program.
 # PART=speed opens the popup 50 times, and tells how long its first frame takes from the shortcut on.
+# PART=basics tries another language, and windows that fill the screen.
 # PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`. Only for KDE.
 # With PICTURES=folder it saves what some pages look like.
 # Not as root. KDE needs kwin, kwrite, wl-clipboard and busctl, GNOME needs gjs, GTK 4 and busctl.
@@ -131,6 +132,22 @@ if [ "${SCREENS:-1}" = 2 ]; then
     check 'the shortcut moves it to another screen' twoone
     press move 200,100 wait 300 $open wait 500 move 1700,100 click wait 300 key 45 wait 200
     check 'a click on another screen closes it' twoonex
+
+    # The first screen is picked, and the mouse is on the second one.
+    pick_screen() {
+        stop; mkdir -p ~/.config/vstack
+        echo "{\"screen\": \"$1\"}" > ~/.config/vstack/settings.json
+        start
+        press move 640,360 click key 29+30 key 28 wait 200 move 1700,100 wait 300 $open wait 700
+    }
+    pick_screen "$first_screen"
+    press move 640,250 wait 200 click wait 500
+    check 'the popup opens in the middle of the picked screen' one
+    press move 1700,100 wait 300 $open wait 600 $open wait 400 key 45 wait 200
+    check 'where the shortcut closes it again' onex
+    pick_screen gone
+    press move 1900,208 wait 100 click wait 500
+    check 'or beside the mouse if that screen is gone' one
     exit $failed
 fi
 for text in one two three; do printf $text | wl-copy; sleep 0.4; done
@@ -253,7 +270,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'and a copy after that is not' '2 1' "$(hidden)"
     pick settings
     sleep 0.6
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..6}) key 57 wait 600 key 1 wait 300 # the page before the last one
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 600 key 1 wait 300 # the page before the last one
     expect 'the settings turn that off' '0 0' "$(hidden)"
     printf 'Winter2023!' | wl-copy; sleep 0.6
     expect 'for new copies too' '0 0' "$(hidden)"
@@ -261,7 +278,7 @@ if [ "${PART:-}" = edit ]; then
     expect 'codes to log in are shown' '0 0' "$(hidden)"
     pick settings
     sleep 0.6
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 600 key 1 wait 300
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 600 key 1 wait 300
     printf 482914 | wl-copy; sleep 0.6
     expect 'the settings can hide them, without the other setting' '1 0' "$(hidden)"
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
@@ -440,7 +457,7 @@ if [ "${PART:-}" = days ]; then
     drops() { grep -c 'drop at' ~/vstack.log; }
     before=$(drops)
     pick settings
-    days7="wait 500 key 29+15 wait 200 key 29+15 wait 200 key 15 key 15 key 15 key 15 key 15 key 15 key 57 wait 500" # the third page, and over the five pages
+    days7="wait 500 key 29+15 wait 200 key 29+15 wait 200 key 29+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 500" # the fourth page, and over the six pages
     press $days7
     expect 'the settings change the limits' 'uuu 5000 7 500' "$(vstack Limits)"
     tabs=$(printf 'key 15 %.0s' {1..14})
@@ -450,18 +467,49 @@ if [ "${PART:-}" = days ]; then
     pick settings
     press $days7
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
-    # The page before, over the five pages to the light theme, and over the dark one to the second pack
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 400
+    # The second page, over the six pages to the light theme, and over the dark one to the second pack
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 400
     press key 15 key 15 key 15 key 57 wait 400
     [ -n "${PICTURES:-}" ] && photo "$PICTURES/themes.png"
-    # The page before that, over the pages and "Change" and the animations to the drop, and Esc
-    press key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 400 key 1 wait 500
+    # The page after that, over the pages and "Change" to the drop, and Esc
+    press key 29+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 400 key 1 wait 500
     printf 'no drop' | wl-copy; sleep 0.6
     expect 'and turn the drop off' "$before *\"drop\": false*" "$(drops) $(cat ~/.config/vstack/settings.json)"
     expect 'the theme can be picked' '*"theme": "light"*' "$(cat ~/.config/vstack/settings.json)"
     expect 'and a pack of colours' '*"pack": "catppuccin"*' "$(cat ~/.config/vstack/settings.json)"
     kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.5
     expect 'the limits are still there after a restart' 'uuu 5000 7 500' "$(vstack Limits)"
+    [ $failed = 1 ] && tail -n 30 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = basics ]; then
+    drops() { grep -c 'drop at' ~/vstack.log; }
+    clean='key 29+30 key 28 wait 200' # empty the editor
+    press move 640,360 click wait 300
+    fill_screen; sleep 0.8
+    before=$(drops)
+    printf 'in a game' | wl-copy; sleep 0.8
+    expect 'no drop falls while a window fills the screen' "$before 1" "$(drops) $(count 'in a game')"
+    press $open wait 500 key 28 wait 500
+    check 'but the shortcut still opens the popup' 'in a game'
+    fill_screen; sleep 0.8
+    printf 'after it' | wl-copy; sleep 0.8
+    expect 'it falls again after that' $((before + 1)) "$(drops)"
+
+    expect 'the menu is in English at first' '*Settings*' "$(menu)"
+    pick settings; sleep 0.6
+    press $(printf 'key 15 %.0s' {1..9}) key 57 wait 900 # over the six pages and two languages to Arabic
+    [ -n "${PICTURES:-}" ] && photo "$PICTURES/arabic.png"
+    expect 'Arabic can be picked' '*"language": "arabic"*' "$(cat ~/.config/vstack/settings.json)"
+    arabic='*\\330\\247\\331\\204\\330\\245\\330\\271\\330\\257\\330\\247\\330\\257\\330\\247\\330\\252*' # the settings, as busctl writes it
+    expect 'and the menu changes at once' "$arabic" "$(menu)"
+    press key 1 wait 400 move 640,360 click wait 200 $clean $open wait 500 key 108 wait 100 key 28 wait 500
+    check 'the popup pastes as before' 'in a game'
+    # Left opens the preview there, and Right closes it.
+    press $clean $open wait 500 key 105 wait 700
+    [ -n "${PICTURES:-}" ] && photo "$PICTURES/arabic-popup.png"
+    press key 106 wait 500 key 28 wait 500
+    check 'with the preview at the other side' 'in a game'
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
 fi
@@ -482,8 +530,8 @@ if [ "${PART:-}" = start ]; then
     printf 'put back' | wl-copy; sleep 0.4 # the first copy may be Plasma's
     printf three | wl-copy; sleep 0.4
 
-    # Tab goes over the four pages to "Change".
-    record="wait 200 key 15 key 15 key 15 key 15 key 15 key 15 key 57 wait 400" # over the five pages to "Change"
+    # The third page, and over the six pages to "Change"
+    record="wait 200 key 29+15 wait 200 key 29+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 400"
     settings
     press $record key 125+48 wait 800 key 1 wait 400 # Meta+B
     expect 'another shortcut can be picked' 'yes yes no' "$(has Meta+B) $(has Meta+Arabic) $(has Meta+V)"
@@ -502,7 +550,7 @@ if [ "${PART:-}" = start ]; then
     settings
     press $record key 125+21 wait 800
     expect 'keys that are in use are not taken at once' 'yes no yes' "$(has Meta+B) $(has Meta+Y) $(other_has Meta+Y)"
-    press $(printf 'key 15 %.0s' {1..4}) key 57 wait 800 # over the other rows to "Use anyway"
+    press $(printf 'key 15 %.0s' {1..3}) key 57 wait 800 # over the other rows to "Use anyway"
     expect 'only if the user wants that' 'no yes no' "$(has Meta+B) $(has Meta+Y) $(other_has Meta+Y)"
     press key 1 wait 300
     settings
@@ -521,7 +569,7 @@ if [ "${PART:-}" = start ]; then
 
     copy="$clean key 25 key 24 key 24 key 23" # p o o i
     settings
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 900 # "Add app" on the page before the last one
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 900 # "Add app" on the page before the last one
     press $editor_keys wait 200 key 28 wait 500 key 1 wait 400 # the start of its name
     expect 'an app can be excluded' "*\"id\": \"$editor_id\"*" "$(cat ~/.config/vstack/settings.json)"
     press move 640,360 click wait 200 $copy key 42+105 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
@@ -532,7 +580,7 @@ if [ "${PART:-}" = start ]; then
     press key 107 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
     expect 'not after a restart either' 'ooi 0' "$(wl-paste --no-newline) $(count ooi)"
     settings
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 500 key 1 wait 400 # "Remove"
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..10}) key 57 wait 500 key 1 wait 400 # "Remove"
     press move 640,360 click wait 200 key 107 key 42+105 key 42+105 key 29+46 wait 600
     expect 'until it is taken off the list' 'oi 1' "$(wl-paste --no-newline) $(count oi)"
 
@@ -832,6 +880,7 @@ kill -9 $vstack; wait $vstack 2> /dev/null
 expect 'a removal waits on disk, without contents' '[[]{"type":"remove","id":"*"}]' "$(cat ~/.local/state/vstack/pending.json)"
 kill -9 "$daemon"; sleep 0.3
 start
+for _ in $(seq 20); do [ "$(count unwanted)" = 0 ] && break; sleep 0.2; done # the daemon may take a while to start
 expect 'it is done after the next login' 'a(ssa(uu)bas) 0' "$(vstack Search su unwanted 9)"
 expect 'and nothing is left waiting' "$state_files" "$(ls ~/.local/state/vstack | xargs)"
 

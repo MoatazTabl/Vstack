@@ -6,6 +6,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use vstack_app::tr;
 
 use futures_util::StreamExt;
 use vstack_ipc::{APP_ID, BUILD, Item, Match, OBJECT_PATH};
@@ -103,7 +104,7 @@ pub fn start(
         }
         if let Err(error) = sync(&requests, &latest_search, &news, service) {
             eprintln!("vstack: no saved history: {error}");
-            notify("The history can't be saved. Log out and back in to try again.");
+            notify(tr!("The history can't be saved. Log out and back in to try again."));
         }
     })
 }

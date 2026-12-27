@@ -74,3 +74,10 @@ check_later() {
     expect 'and Vstack keeps the shortcut that was picked' "$meta_y" "$(accel shortcutKeys as 4 vstack open Vstack 'Open clipboard history')"
 }
 check_terminals() { :; }
+first_screen=Virtual-0
+fill_screen() { # the window in front, or no longer
+    echo 'workspace.activeWindow.fullScreen = !workspace.activeWindow.fullScreen;' > ~/fill.js
+    local script; script=$(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript ss ~/fill.js fill)
+    busctl --user call org.kde.KWin "/Scripting/Script${script#i }" org.kde.kwin.Script run > /dev/null
+    busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting unloadScript s fill > /dev/null
+}

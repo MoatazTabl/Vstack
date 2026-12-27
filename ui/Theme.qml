@@ -27,12 +27,22 @@ QtObject {
             };
         }))
 
+    // Whether everything is written from the right, as in Arabic. See Flip.qml.
+    property bool rtl: false
+    // Where a line of text starts and ends.
+    readonly property int start: rtl ? Text.AlignRight : Text.AlignLeft
+    readonly property int end: rtl ? Text.AlignLeft : Text.AlignRight
+    // For days and times. The Arabic one has the digits that sizes and versions have too.
+    readonly property var locale: Qt.locale(rtl ? "ar_AE" : "en_US")
+
     readonly property color dark: "#15191f"  // on the solid colours, in both themes
     readonly property color main: pack ? pack.main : light ? "#15191f" : "#f3f5f7"
     readonly property color second: pack ? pack.second : light ? "#48515d" : "#c9d0d9"
     readonly property color hint: pack ? pack.hint : light ? "#5b6572" : "#b9c1cc"
     readonly property color glass: pack ? pack.glass : light ? "#f3f5f8" : "#11151b"
-    readonly property real glassOpacity: light ? 0.9 : 0.84  // where what is behind it is blurred
+    // How see-through it is, where what is behind it is blurred: "clear", "normal" or "solid".
+    property string glassKind: "normal"
+    readonly property real glassOpacity: ({clear: light ? 0.76 : 0.66, solid: 1})[glassKind] ?? (light ? 0.9 : 0.84)
     readonly property color code: pack ? pack.code : light ? "#f2cf3f" : "#f6dc6b"
     readonly property color link: pack ? pack.link : light ? "#84bdea" : "#a9d0ee"
     readonly property color text: pack ? pack.text : light ? "#2a313b" : "#f8f9fc"

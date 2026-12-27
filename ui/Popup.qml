@@ -8,6 +8,9 @@ Item {
     id: root
 
     property bool open: false
+    // The screen that the user picked, if it is there. Empty for the one with the mouse.
+    property string pickedScreen
+    readonly property string wantedScreen: open && Ui.screens().includes(pickedScreen) ? pickedScreen : ""
     // Whether the panel is in its place. Before, nothing is shown.
     property bool placed: false
     // A clip was chosen. The popup is gone, but the window stays until every key is up: they would
@@ -74,18 +77,23 @@ Item {
             pointer = origin = null;
             panel.takeKeys();
             tell("open");
-            Ui.show();
+            Ui.show(wantedScreen);
             const mouse = Ui.mouse();
             if (mouse) {
-                Ui.showOn(mouse.screen);
-                place(mouse);
+                const screen = wantedScreen || mouse.screen;
+                Ui.showOn(screen);
+                if (screen === mouse.screen)
+                    place(mouse);
+                else
+                    placeInMiddle();
             } else {
                 noMouse.restart();
             }
             return;
         }
         pointer = Ui.mouse() ?? pointer;
-        if (!chosen && placed && pointer && isAway()) {
+        const stays = wantedScreen && pointer?.screen && pointer.screen !== wantedScreen;
+        if (!chosen && placed && pointer && !stays && isAway()) {
             // What was typed and selected stays.
             placed = false;
             preview.reset();
@@ -121,6 +129,13 @@ Item {
         panel.fanned();
         Ui.placed();
         askForMore();
+    }
+    // Where the mouse isn't on this screen, or isn't known.
+    function placeInMiddle(): void {
+        place({
+            x: (root.width - Theme.panelWidth) / 2 - 8,
+            y: (root.height - panel.fullHeight) / 2
+        });
     }
     // `interrupted` if something else took the keyboard. Then it keeps that.
     function close(interrupted: bool): void {
@@ -231,7 +246,8 @@ Item {
             preview.clipY = Ui.rows.top(panel.selected) - panel.offset;
             const needed = Theme.previewGap + Theme.previewWidth;
             const [left, right] = [corner.x, root.width - corner.x - Theme.panelWidth];
-            preview.mirrored = right < needed && left > right;
+            // On the side where the text ends, unless there is more room on the other one.
+            preview.mirrored = Theme.rtl ? !(left < needed && right > left) : right < needed && left > right;
             // What is missing on that side, and below.
             const missing = Math.max(0, needed - (preview.mirrored ? left : right));
             preview.shift = Qt.point(preview.mirrored ? missing : -missing, Math.min(Math.max(0, root.height - Theme.panelHeight), panel.y) - panel.y);
@@ -416,7 +432,9 @@ Item {
         function onElsewhere(screen: string, point: point): void {
             if (!root.open)
                 return;
-            if (!root.placed && screen) {
+            if (!root.placed && screen && root.wantedScreen) {
+                root.placeInMiddle();
+            } else if (!root.placed && screen) {
                 Ui.showOn(screen);
                 root.place({
                     x: point.x,
@@ -472,6 +490,14 @@ Item {
             }
             if (message.ready && root.warming === 0 && !root.open)
                 root.warmUp();
+            if (message.arabic !== undefined) {
+                Theme.rtl = message.arabic;
+                Ui.speak(message.arabic);
+            }
+            if (message.glass)
+                Theme.glassKind = message.glass;
+            if (message.screen !== undefined)
+                root.pickedScreen = message.screen;
             if (message.calm !== undefined)
                 Theme.calm = message.calm;
             if (message.light !== undefined)
@@ -536,10 +562,7 @@ Item {
                 return;
             if (!Ui.isVisible())
                 Ui.showOn("");
-            root.place({
-                x: (root.width - Theme.panelWidth) / 2 - 8,
-                y: (root.height - panel.fullHeight) / 2
-            });
+            root.placeInMiddle();
         }
     }
     Timer {
@@ -707,12 +730,10 @@ Item {
                     root.select(panel.count - 1);
                 return empty;
             case Qt.Key_Right:
-                if (empty)
-                    root.showPreview(true);
-                return empty;
             case Qt.Key_Left:
+                // Towards the end of the line opens it.
                 if (empty)
-                    root.showPreview(false);
+                    root.showPreview((event.key === Qt.Key_Right) !== Theme.rtl);
                 return empty;
             case Qt.Key_Tab:
             case Qt.Key_Backtab:
@@ -739,7 +760,7 @@ Item {
             else
                 switch (event.key) {
                 case Qt.Key_Escape:
-                case Qt.Key_Left:
+                case Theme.rtl ? Qt.Key_Right : Qt.Key_Left:
                 case Qt.Key_Backspace:
                 case Qt.Key_Tab:
                 case Qt.Key_Backtab:

@@ -193,6 +193,19 @@ using Sink = void (*)(void *to, const char *bytes, qsizetype size);
 } // namespace
 
 // See `crates/desktop/src/qt.rs`. Most of it only on the thread of the interface.
+static QMenu *s_menu = nullptr;
+static bool s_isPaused = false;
+void languageChanged() {
+    if (!s_menu)
+        return;
+    s_menu->setLayoutDirection(QLocale().textDirection());
+    for (QAction *action : s_menu->findChildren<QAction *>())
+        if (const QByteArray text = action->data().toByteArray(); !text.isEmpty())
+            action->setText(QCoreApplication::translate("", text.constData()));
+    s_tray->setToolTip(QStringLiteral("Toolbelt")
+                       + (s_isPaused ? QStringLiteral(": ") + QCoreApplication::translate("", "Paused, not saving copies") : QString()));
+}
+
 extern "C" {
 
 /// Whether no other Vstack runs with this file.
@@ -206,41 +219,52 @@ bool desktop_is_first(const char *file) {
 void desktop_notify(const char *text);
 void desktop_show_pause(bool paused, bool untilResumed);
 
+static QString tr(const char *text) { return QCoreApplication::translate("", text); }
+/// Its text in the language of the user.
+static QAction *named(QAction *action, const char *text) {
+    action->setData(QByteArray(text));
+    action->setText(tr(text));
+    return action;
+}
+
 void desktop_start(const Calls *calls) {
     s_calls = *calls;
     prepareSystem([] { s_calls.picked(6); });
 
-    auto *menu = new QMenu;
-    const auto add = [menu](const QString &text, int what) {
-        return QObject::connect(menu->addAction(text), &QAction::triggered, menu, [what] { s_calls.picked(what); }),
-               menu->actions().last();
+    auto *menu = s_menu = new QMenu;
+    menu->setLayoutDirection(QLocale().textDirection());
+    const auto add = [menu](const char *text, int what) {
+        QAction *action = named(menu->addAction(QString()), text);
+        QObject::connect(action, &QAction::triggered, menu, [what] { s_calls.picked(what); });
+        return action;
     };
-    add(QStringLiteral("Open Toolbelt"), 6);
-    s_open = menu->addAction(QStringLiteral("Clipboard history (Vstack)"));
+    add("Open Toolbelt", 6);
+    s_open = named(menu->addAction(QString()), "Clipboard history (Vstack)");
     QObject::connect(s_open, &QAction::triggered, menu, [] { s_calls.shortcut(); });
     s_line = menu->addSeparator();
     // The same words as in crates/kde/src/tray.rs.
-    s_pause = add(QStringLiteral("Pause for 10 minutes"), 0);
-    s_keep = add(QStringLiteral("Pause until I resume"), 1);
-    s_resume = add(QStringLiteral("Resume"), 2);
+    s_pause = add("Pause for 10 minutes", 0);
+    s_keep = add("Pause until I resume", 1);
+    s_resume = add("Resume", 2);
     menu->addSeparator();
-    auto *clear = menu->addMenu(QStringLiteral("Clear all"));
-    s_clear = clear->menuAction();
-    QObject::connect(clear->addAction(QStringLiteral("Delete everything that isn't pinned")), &QAction::triggered, menu,
+    auto *clear = menu->addMenu(QString());
+    s_clear = named(clear->menuAction(), "Clear all");
+    QObject::connect(named(clear->addAction(QString()), "Delete everything that isn't pinned"), &QAction::triggered, menu,
                      [] { s_calls.picked(3); });
-    add(QStringLiteral("Settings…"), 4);
-    auto *login = menu->addAction(QStringLiteral("Open at login"));
+    add("Settings…", 4);
+    auto *login = named(menu->addAction(QString()), "Open at login");
     login->setCheckable(true);
     QObject::connect(login, &QAction::triggered, menu, [login](bool open) {
         if (!openAtLogin(open))
-            desktop_notify("That could not be changed.");
+            desktop_notify(tr("That could not be changed.").toUtf8().constData());
         login->setChecked(opensAtLogin());
     });
     QObject::connect(menu, &QMenu::aboutToShow, login, [login] { login->setChecked(opensAtLogin()); });
     menu->addSeparator();
-    s_update = add({}, 5);
+    s_update = menu->addAction(QString());
+    QObject::connect(s_update, &QAction::triggered, menu, [] { s_calls.picked(5); });
     s_update->setVisible(false);
-    QObject::connect(menu->addAction(QStringLiteral("Quit")), &QAction::triggered, qApp, &QCoreApplication::quit);
+    QObject::connect(named(menu->addAction(QString()), "Quit"), &QAction::triggered, qApp, &QCoreApplication::quit);
     s_tray = new QSystemTrayIcon(QIcon(QStringLiteral(":/tray.svg")));
     attachMenu(s_tray, menu, [] { s_calls.picked(6); });
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, s_tray, &QSystemTrayIcon::hide);
@@ -274,9 +298,10 @@ void desktop_show_pause(bool paused, bool untilResumed) {
     s_pause->setVisible(s_watching && !paused);
     s_keep->setVisible(s_watching && !untilResumed);
     s_resume->setVisible(paused);
-    s_keep->setText(paused ? QStringLiteral("Keep paused") : QStringLiteral("Pause until I resume"));
+    s_isPaused = paused;
+    named(s_keep, paused ? "Keep paused" : "Pause until I resume");
     s_tray->setIcon(QIcon(paused ? QStringLiteral(":/tray-paused.svg") : QStringLiteral(":/tray.svg")));
-    s_tray->setToolTip(paused ? QStringLiteral("Toolbelt: Vstack is paused, not saving copies") : QStringLiteral("Toolbelt"));
+    s_tray->setToolTip(paused ? QStringLiteral("Toolbelt: ") + tr("Paused, not saving copies") : QStringLiteral("Toolbelt"));
 }
 
 /// Offer in the menu to install an update, or not with an empty text. From any thread.
@@ -308,6 +333,7 @@ void desktop_open(const char *address) {
 
 bool desktop_is_light() { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light; }
 bool desktop_is_calm() { return isCalm(); }
+bool desktop_is_covered() { return isCovered(); }
 
 void desktop_mouse(double *x, double *y) {
     const QPoint place = QCursor::pos();

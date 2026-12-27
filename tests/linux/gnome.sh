@@ -26,6 +26,7 @@ gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
 gsettings set org.gnome.desktop.interface color-scheme prefer-dark
 gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us'), ('xkb', 'ara')]"
 gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>y', '<Super>d']" # something else has Meta+Y
+gsettings set org.gnome.desktop.wm.keybindings toggle-fullscreen "['<Super>x']"
 
 gnome-shell --version
 monitors=$(printf -- '--virtual-monitor 1280x720 %.0s' $(seq "${SCREENS:-1}"))
@@ -76,6 +77,8 @@ pick() {
 menu() { shell Menu; }
 icon() { shell Menu | cut -d'"' -f2; }
 menu_off='as 0'
+first_screen=Meta-0
+fill_screen() { press key 125+45; } # the window in front, or no longer
 
 declare -A keys=([Meta+B]='<Super>b' [Meta+V]='<Super>v' [Meta+Y]='<Super>y' [Ctrl+V]='<Control>v')
 has() {

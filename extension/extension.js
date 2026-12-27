@@ -28,6 +28,8 @@ const INTERFACE = `
     <method name="Read"><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="h" direction="in"/></method>
     <method name="OfferText"><arg type="s" direction="in"/></method>
     <method name="Pointer"><arg type="s" direction="out"/><arg type="d" direction="out"/><arg type="d" direction="out"/></method>
+    <method name="Covered"><arg type="b" direction="out"/></method>
+    <method name="ShowWords"><arg type="a{ss}" direction="in"/></method>
     <method name="Restore"/>
     <method name="Paste"><arg type="b" direction="out"/></method>
     <method name="Running"><arg type="as" direction="out"/></method>
@@ -157,6 +159,20 @@ export default class VstackExtension extends Extension {
     PointerAsync(_values, invocation) {
         if (this._allows(invocation))
             invocation.return_value(new GLib.Variant('(sdd)', this._windows.pointer()));
+    }
+
+    CoveredAsync(_values, invocation) {
+        if (this._allows(invocation)) {
+            const covered = global.display.get_monitor_in_fullscreen(global.display.get_current_monitor());
+            invocation.return_value(new GLib.Variant('(b)', [covered]));
+        }
+    }
+
+    ShowWordsAsync([words], invocation) {
+        if (this._allows(invocation)) {
+            this._icon.showWords(words);
+            invocation.return_value(null);
+        }
     }
 
     RestoreAsync(_values, invocation) {

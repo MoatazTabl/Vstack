@@ -55,7 +55,7 @@ Item {
             y: badge.visible ? 3 : 6
         }
         // The icon of this kind of file.
-        Image {
+        Picture {
             id: fileIcon
 
             height: 20
@@ -68,7 +68,7 @@ Item {
         }
     }
     // The picture itself, once it is read. It has round corners already.
-    Image {
+    Picture {
         asynchronous: true
         height: 28
         source: root.copy.picture ? "image://picture/" + encodeURIComponent("thumb/" + root.copy.picture) : ""
@@ -79,7 +79,7 @@ Item {
         y: 6
     }
     // Where it was copied.
-    Image {
+    Picture {
         id: badge
 
         height: 18
@@ -130,7 +130,7 @@ Item {
         color: !root.chosen ? (Theme.light || Theme.pack ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
         height: 14
         // On the same side as the title.
-        horizontalAlignment: root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft
+        horizontalAlignment: Theme.rtl ? Text.AlignRight : root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft
         size: 11
         text: root.copy.details
         width: root.textWidth
@@ -140,6 +140,7 @@ Item {
     Icon {
         color: root.ink
         visible: !root.plain
+        points: true
         path: "M4.2 2.5h7.6a2.7 2.7 0 0 1 2.7 2.7v5.6a2.7 2.7 0 0 1-2.7 2.7H4.2a2.7 2.7 0 0 1-2.7-2.7V5.2a2.7 2.7 0 0 1 2.7-2.7zM9.5 2.5v11"
         size: 17
         stroke: 1.4

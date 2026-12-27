@@ -187,6 +187,10 @@ Item {
             x: -cut.x
             y: 20
 
+            transform: Flip {
+                item: window
+            }
+
             Rectangle {
                 anchors.fill: parent
                 border.color: Theme.over(0.13)
@@ -206,7 +210,7 @@ Item {
                 height: 52
                 width: parent.width
 
-                onPositionChanged: event => preview.dragged(event.x - grip.x, event.y - grip.y)
+                onPositionChanged: event => preview.dragged((event.x - grip.x) * (Theme.rtl ? -1 : 1), event.y - grip.y)
                 onPressed: event => grip = Qt.point(event.x, event.y)
             }
             Rectangle {
@@ -220,7 +224,7 @@ Item {
             Label {
                 height: 18
                 size: 14
-                text: preview.editing ? "Edit" : preview.shown?.title ?? ""
+                text: preview.editing ? qsTr("Edit") : preview.shown?.title ?? ""
                 weight: 600
                 x: 36
                 y: 10
@@ -229,13 +233,13 @@ Item {
                 color: Theme.second
                 height: 15
                 size: 11
-                text: preview.editing ? "Enter pastes it, Shift+Enter starts a line" : preview.shown?.details ?? ""
+                text: preview.editing ? qsTr("Enter pastes it, Shift+Enter starts a line") : preview.shown?.details ?? ""
                 width: 270
                 x: 36
                 y: 28
             }
             Pill {
-                Accessible.name: "Close preview"
+                Accessible.name: qsTr("Close preview")
                 height: 36
                 width: 36
                 x: Theme.previewWidth - 46
@@ -287,6 +291,10 @@ Item {
                         wrapMode: Text.Wrap
                         x: 16
                         y: 16
+
+                        transform: Flip {
+                            item: words
+                        }
                     }
                 }
                 Flickable {
@@ -301,7 +309,7 @@ Item {
                     TextEdit {
                         id: editor
 
-                        Accessible.name: "Edit"
+                        Accessible.name: qsTr("Edit")
                         Keys.forwardTo: [preview.keyTarget]
                         color: Theme.main
                         font.family: preview.copy?.kind === "code" ? Theme.mono : Theme.sans
@@ -315,6 +323,10 @@ Item {
                         wrapMode: TextEdit.Wrap
                         x: 16
                         y: 16
+
+                        transform: Flip {
+                            item: editor
+                        }
 
                         // Follow the cursor.
                         onCursorRectangleChanged: {
@@ -346,6 +358,10 @@ Item {
                     model: box.kind === "code" ? preview.shown.lines : []
                     visible: box.kind === "code"
 
+                    // Code is always written from the left.
+                    transform: Flip {
+                        item: code
+                    }
                     delegate: Item {
                         id: line
 
@@ -432,7 +448,7 @@ Item {
                     // Whether it is larger than what is shown of it.
                     readonly property bool shrunk: picture.implicitWidth >= Math.floor(width * picture.scaling) || picture.implicitHeight >= Math.floor(height * picture.scaling)
 
-                    Image {
+                    Picture {
                         id: picture
 
                         readonly property real scaling: Screen.devicePixelRatio
@@ -448,7 +464,7 @@ Item {
                     Label {
                         anchors.centerIn: parent
                         color: Theme.second
-                        text: "This image can't be shown"
+                        text: qsTr("This image can't be shown")
                         visible: picture.status === Image.Error
                     }
                 }
@@ -469,7 +485,7 @@ Item {
                         height: 44
                         width: filed.width
 
-                        Image {
+                        Picture {
                             height: 28
                             source: "image://app/" + encodeURIComponent(file.modelData.icon)
                             sourceSize: Qt.size(Math.ceil(28 * Screen.devicePixelRatio), Math.ceil(28 * Screen.devicePixelRatio))
@@ -527,7 +543,7 @@ Item {
                         required property int index
                         required property string modelData
 
-                        Accessible.name: "Paste " + modelData
+                        Accessible.name: qsTr("Paste") + " " + modelData
                         Accessible.role: Accessible.Button
                         color: Qt.rgba(0.051, 0.118, 0.196, valueMouse.containsMouse ? 0.7 : 0.55)
                         height: 40
@@ -549,9 +565,9 @@ Item {
                             anchors.fill: parent
                             anchors.rightMargin: 16
                             color: "#f3f5f7"
-                            horizontalAlignment: Text.AlignRight
+                            horizontalAlignment: Theme.end
                             size: 12
-                            text: "Paste"
+                            text: qsTr("Paste")
                             weight: 500
                         }
                         MouseArea {
@@ -572,7 +588,7 @@ Item {
                 height: 38
                 ink: Theme.inkOn(preview.accent)
                 size: 13
-                text: ["Paste", "Paste 1 line"][preview.lines.length] ?? `Paste ${preview.lines.length} lines`
+                text: preview.lines.length ? qsTr("Paste %n lines", "", preview.lines.length) : qsTr("Paste")
                 weight: 600
                 width: box.width - (more.visible ? 104 : 0) - (link.visible ? 104 : 0)
                 x: 10
@@ -586,7 +602,7 @@ Item {
                 back: Theme.quiet
                 height: 38
                 size: 13
-                text: "Open"
+                text: qsTr("Open")
                 visible: box.kind === "link"
                 width: 98
                 x: 148
@@ -599,7 +615,7 @@ Item {
                 id: more
 
                 readonly property bool zooms: gallery.visible && (preview.zoomed || gallery.shrunk)
-                readonly property string name: preview.editing ? "Cancel" : box.kind === "secret" ? "Show" : preview.lines.length ? "Clear lines" : zooms ? (preview.zoomed ? "Fit" : "Zoom in") : ["text", "code", "link", "color"].includes(box.kind) ? "Edit" : ""
+                readonly property string name: preview.editing ? qsTr("Cancel") : box.kind === "secret" ? qsTr("Show") : preview.lines.length ? qsTr("Clear lines") : zooms ? (preview.zoomed ? qsTr("Fit") : qsTr("Zoom in")) : ["text", "code", "link", "color"].includes(box.kind) ? qsTr("Edit") : ""
 
                 back: Theme.quiet
                 height: 38
@@ -611,11 +627,11 @@ Item {
                 y: Theme.panelHeight - 48
 
                 onClicked: {
-                    if (name === "Cancel")
+                    if (name === qsTr("Cancel"))
                         preview.cancelClicked();
-                    else if (name === "Show")
+                    else if (name === qsTr("Show"))
                         preview.showClicked();
-                    else if (name === "Edit")
+                    else if (name === qsTr("Edit"))
                         preview.editClicked();
                     else if (preview.lines.length)
                         preview.lines = [];

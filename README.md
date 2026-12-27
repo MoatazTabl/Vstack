@@ -50,6 +50,9 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **What the system page can't show:** Linux only tells root how many watts the processor uses, and Windows only tells administrators the temperature. On Windows there are no signals.
 - **Tray icon:** a click opens Toolbelt, the window with every module. Its menu can open the clipboard history, pause or resume saving, clear the history, and open the settings.
 - **First start:** a window explains the most important keys and what happens to your copies. The settings show it again.
+- **Arabic:** all texts and the whole layout, from the right. Vstack follows the language of the system, or the one you pick in the settings.
+- **Several screens:** the popup opens beside the mouse, or always in the middle of the screen that you pick on the page "Popup" of the settings.
+- **Games and videos:** while one fills the screen, no drop falls beside the pointer. The shortcut still opens the popup.
 - **Themes:** light, dark, or like the system, each in the colors of Vstack or of one of 11 packs: Catppuccin, Dracula, Everforest, Flexoki, Gruvbox, Kanagawa, Nord, Rosé Pine, Solarized, Tokyo Night and High contrast. Pick them on the page "Themes" of the settings.
 - **Your own theme:** put a file such as `~/.config/vstack/themes/mine.json` beside the settings (`themes` in Vstack's settings folder on Windows and macOS). It is listed after the others when you open the settings again:
 
@@ -58,7 +61,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
   ```
 
   `glass` is the background and `main` the text. `light` can be there too, with colors for light windows, and `second`, `hint` and `text` for the quieter text and for copies of text. Colors that would be hard to read as text are made lighter or darker.
-- **Settings:** the shortcut, the theme, how much history to keep, whether to hide passwords, keys and one-time codes, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
+- **Settings:** the language, the shortcut, the screen, the theme, how see-through it is, how much history to keep, whether to hide passwords, keys and one-time codes, excluded apps, animations, and the drop beside the pointer. Open them from the list, with the button beside the search or Ctrl+comma, or from the tray icon.
 - **Shortcut:** click "Change" and press the new keys. Vstack names what uses them already, and only takes them if you want that. Keys that are needed to type, copy or paste are refused.
 - **Excluded apps:** copies made in these apps are never saved. Wayland doesn't tell which app a copy comes from, so Vstack goes by the app that has the focus, or had it half a second before.
 - **After an update:** if a part of the old version is still running, the list says so and has a button to restart it.

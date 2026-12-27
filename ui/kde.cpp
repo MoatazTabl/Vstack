@@ -150,6 +150,8 @@ void stopRecording() {
 
 QIcon systemIcon(const QString &path) { return path.startsWith(u'/') ? QIcon(path) : QIcon(); }
 
+void languageChanged() {}
+
 void comeToFront(QWindow *window) { window->requestActivate(); }
 
 bool canBlur() { return KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind); }

@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
+use vstack_app::tr;
 
 use vstack_app::settings::Updates;
 use vstack_app::{Mailbox, News, Update, Wish, state};
@@ -106,8 +107,8 @@ impl Updater {
 
     fn show(&self, update: Update) {
         let offer = match &update {
-            Update::Ready { version } => format!("Restart to update to {version}"),
-            Update::Available { version } => format!("Update to {version}"),
+            Update::Ready { version } => tr!("Restart to update to %1", version),
+            Update::Available { version } => tr!("Update to %1", version),
             _ => String::new(),
         };
         qt::show_update(&offer);
@@ -158,8 +159,9 @@ impl Updater {
                     }
                 } else {
                     self.show(Update::Available { version: version.to_string() });
-                    let text = format!(
-                        "Vstack {version} is available. Get it in the menu of this icon, or in the settings."
+                    let text = tr!(
+                        "Vstack %1 is available. Get it in the menu of this icon, or in the settings.",
+                        version
                     );
                     self.tell("available", version, &text);
                 }
@@ -206,15 +208,16 @@ impl Updater {
 
     fn ready(&self, version: Version) {
         self.show(Update::Ready { version: version.to_string() });
-        let text = format!(
-            "Vstack {version} is ready. It is installed when Vstack starts again, or now with \"Restart to update\" in the menu of this icon."
+        let text = tr!(
+            "Vstack %1 is ready. It is installed when Vstack starts again, or now in the menu of this icon.",
+            version
         );
         self.tell("ready", version, &text);
     }
 
     fn failed(&self, version: Version, reason: String) {
         let text =
-            format!("Vstack {version} could not be installed, so you still have the old one: {reason}");
+            tr!("Vstack %1 could not be installed, so you still have the old one: %2", version, reason);
         self.show(Update::Failed { version: version.to_string(), reason });
         self.tell("failed", version, &text);
     }
@@ -222,7 +225,7 @@ impl Updater {
     fn install(&self) {
         // macOS runs a downloaded app from a place that can't be changed until the user moves it.
         if program_folder().is_ok_and(|folder| folder.to_string_lossy().contains("/AppTranslocation/")) {
-            let reason = "Move Vstack to your Applications folder first, and open it there.".to_string();
+            let reason = tr!("Move Vstack to your Applications folder first, and open it there.").to_string();
             qt::notify(&reason);
             return self.trouble(reason);
         }

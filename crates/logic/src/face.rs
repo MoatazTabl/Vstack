@@ -11,6 +11,8 @@ use crate::large::is_image;
 use crate::links;
 use crate::list::Excerpt;
 use crate::qr;
+use crate::tr;
+use crate::words::{count, is_arabic, list};
 
 /// Of a title.
 const TITLE: usize = 200;
@@ -47,10 +49,10 @@ pub enum Secret {
 impl Secret {
     fn about(self, text: &str, pinned: bool) -> &'static str {
         match self {
-            _ if pinned => "Pinned, password or key",
-            Self::Certain if is_code(text) => "Code, deleted soon",
-            Self::Certain => "Password or key, deleted soon",
-            Self::Guessed => "Looks like a password",
+            _ if pinned => tr!("Pinned, password or key"),
+            Self::Certain if is_code(text) => tr!("Code, deleted soon"),
+            Self::Certain => tr!("Password or key, deleted soon"),
+            Self::Guessed => tr!("Looks like a password"),
         }
     }
 }
@@ -77,23 +79,31 @@ pub fn face(item: &Item, kind: Kind, around: Around, excerpt: Option<&Excerpt>, 
             let names = item.text.lines().take(20).map(|path| files::split(path).0);
             (names.collect::<Vec<_>>().join(", "), String::new())
         }
+        // It is saved in English, so a search finds it in any language.
+        Kind::Image if is_arabic() => {
+            let sides = text.trim_start_matches("Image").trim();
+            (format!("{} \u{2066}{sides}\u{2069}", tr!("Image")), String::new())
+        }
         _ => title(text, marks, matches!(kind, Kind::Code(_))),
     };
     let mut details = details(item.pinned, around.app, around.used_at);
     let mut paths = item.text.lines();
     let is_gone = |path: &str| around.files.get(path) == Some(&None);
     let gone = kind == Kind::Files && paths.clone().any(is_gone);
-    let count = if kind == Kind::Files { paths.clone().count() } else { 0 };
+    let number = if kind == Kind::Files { paths.clone().count() } else { 0 };
     if gone {
-        details =
-            if count == 1 { "Moved or deleted".into() } else { format!("{count} files, some are gone") };
-    } else if count > 1 {
-        details = format!("{count} files, {details}");
+        details = if number == 1 {
+            tr!("Moved or deleted").into()
+        } else {
+            list(&[&count("%n files", number as u64), tr!("some are gone")])
+        };
+    } else if number > 1 {
+        details = list(&[&count("%n files", number as u64), &details]);
     }
     let first = paths.next().filter(|_| kind == Kind::Files);
     let picture = match first {
         _ if kind == Kind::Image => format!("clip/{}", item.id),
-        Some(path) if count == 1 && !gone => picture(path, around.files),
+        Some(path) if number == 1 && !gone => picture(path, around.files),
         _ => String::new(),
     };
     json!({
@@ -106,7 +116,7 @@ pub fn face(item: &Item, kind: Kind, around: Around, excerpt: Option<&Excerpt>, 
         "icon": around.icon,
         "picture": picture,
         "file": first.map_or(String::new(), |path| file_icon(path, around.files)),
-        "gone": gone && count == 1,
+        "gone": gone && number == 1,
         "kind": name(kind),
         "tracked": kind == Kind::Link && links::clean(&item.text) != item.text.trim(),
         "color": if let Kind::Color(color) = kind { color_values(color)[0].clone() } else { String::new() },
@@ -166,12 +176,12 @@ pub fn covered(item: &Item, secret: Secret, around: Around) -> Value {
     json!({
         "id": item.id,
         "kind": "secret",
-        "title": if is_code { "Code" } else { "Password or key" },
+        "title": if is_code { tr!("One-time code") } else { tr!("Password or key") },
         "text": match secret {
-            _ if item.pinned => "Hidden, but kept because it is pinned.",
-            _ if is_code => "Hidden, and deleted five minutes after its last use.\nPin it to keep it.",
-            Secret::Certain => "Hidden, and deleted a minute after its last use.\nPin it to keep it.",
-            Secret::Guessed => "Hidden, because it looks like a password.\nThat is only a guess, so it is kept.",
+            _ if item.pinned => tr!("Hidden, but kept because it is pinned."),
+            _ if is_code => tr!("Hidden, and deleted five minutes after its last use.\nPin it to keep it."),
+            Secret::Certain => tr!("Hidden, and deleted a minute after its last use.\nPin it to keep it."),
+            Secret::Guessed => tr!("Hidden, because it looks like a password.\nThat is only a guess, so it is kept."),
         },
         "details": details(item.pinned, around.app, around.used_at),
     })
@@ -183,14 +193,14 @@ pub fn qr(item: &Item, kind: Kind, text: Option<&str>, partial: bool) -> Value {
     json!({
         "id": item.id,
         "kind": "qr",
-        "title": "QR code",
+        "title": tr!("QR code"),
         "details": match (&code, partial) {
-            (_, true) => "Loading the rest",
-            (Some(_), _) if kind == Kind::Link => "Scan it with a phone to open the link",
-            (Some(_), _) => "Scan it with a phone to get the text",
+            (_, true) => tr!("Loading the rest"),
+            (Some(_), _) if kind == Kind::Link => tr!("Scan it with a phone to open the link"),
+            (Some(_), _) => tr!("Scan it with a phone to get the text"),
             (None, _) => "",
         },
-        "text": if code.is_none() && !partial { "This copy is too long for a QR code." } else { "" },
+        "text": if code.is_none() && !partial { tr!("This copy is too long for a QR code.") } else { "" },
         "code": code,
     })
 }
@@ -207,20 +217,18 @@ pub fn preview(item: &Item, kind: Kind, around: Around, partial: bool) -> Value 
             longest = longest.max(line.chars().count());
             lines.push(parts(&line, language).into_iter().map(colored).collect::<String>());
         }
-        let count = if lines.len() == 1 { "1 line".into() } else { format!("{} lines", lines.len()) };
-        details = format!("{count}, {details}");
+        details = list(&[&count("%n lines", lines.len() as u64), &details]);
     }
     if let Some((mime, size)) = item.large.iter().find(|(mime, _)| is_image(mime)) {
         let format = mime.trim_start_matches("image/").trim_end_matches("+xml").to_uppercase();
         let sides = item.text.trim_start_matches("Image").trim();
-        let parts = [sides, &format, &files::size(*size), &details];
-        details = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ");
+        details = list(&[sides, &format, &files::size(*size), &details]);
     }
     let paths: Vec<&str> = if kind == Kind::Files { item.text.lines().collect() } else { Vec::new() };
     let of_files = paths.iter().take(MAX_FILES).map(|path| {
         let (name, folder) = files::split(path);
         let about = match around.files.get(*path) {
-            Some(None) => "Moved or deleted".into(),
+            Some(None) => tr!("Moved or deleted").into(),
             Some(Some(files::Found { size: Some(size) })) => format!("{}, {folder}", files::size(*size)),
             _ => folder.to_string(),
         };
@@ -229,14 +237,14 @@ pub fn preview(item: &Item, kind: Kind, around: Around, partial: bool) -> Value 
     });
     let of_files: Vec<Value> = of_files.collect();
     if paths.len() > MAX_FILES {
-        details = format!("The first {MAX_FILES} of {} files, {details}", paths.len());
+        details = list(&[&tr!("The first %1 of %2 files", MAX_FILES, paths.len()), &details]);
     } else if paths.len() > 1 {
-        details = format!("{} files, {details}", paths.len());
+        details = list(&[&count("%n files", paths.len() as u64), &details]);
     } else if let Some(file) = of_files.first() {
-        details = format!("{}, {details}", file["about"].as_str().unwrap_or_default());
+        details = list(&[file["about"].as_str().unwrap_or_default(), &details]);
     }
     if partial {
-        details = "Loading the rest".into();
+        details = tr!("Loading the rest").into();
     }
     let text = match kind {
         Kind::Text | Kind::Link => match item.text.char_indices().nth(MAX_CHARS) {
@@ -249,12 +257,12 @@ pub fn preview(item: &Item, kind: Kind, around: Around, partial: bool) -> Value 
         "id": item.id,
         "kind": name(kind),
         "title": match kind {
-            Kind::Text => "Text",
-            Kind::Link => "Link",
-            Kind::Color(_) => "Color",
+            Kind::Text => tr!("Text"),
+            Kind::Link => tr!("Link"),
+            Kind::Color(_) => tr!("Color"),
             Kind::Code(language) => language.name(),
-            Kind::Image => "Image",
-            Kind::Files => if paths.len() == 1 { "File" } else { "Files" },
+            Kind::Image => tr!("Image"),
+            Kind::Files => if paths.len() == 1 { tr!("File") } else { tr!("Files") },
         },
         "details": details,
         "rtl": starts_right_to_left(&text),
@@ -314,9 +322,8 @@ fn colored((text, part): (&str, Part)) -> String {
 /// The app and the time, as far as they are known.
 fn details(pinned: bool, app: &str, used_at: i64) -> String {
     let time = ago(used_at);
-    let pinned = if pinned { "Pinned" } else { "" };
-    let parts = [pinned, app, time.as_str()].into_iter().filter(|part| !part.is_empty());
-    let mut details = parts.collect::<Vec<_>>().join(", ");
+    let pinned = if pinned { tr!("Pinned") } else { "" };
+    let mut details = list(&[pinned, app, &time]);
     if let Some(first) = details.get_mut(..1) {
         first.make_ascii_uppercase();
     }
@@ -328,12 +335,10 @@ fn ago(used_at: i64) -> String {
     let minutes = (now - used_at).max(0) / 60;
     match minutes {
         _ if used_at <= 0 => String::new(),
-        0 => "just now".into(),
-        1..60 => format!("{minutes} min ago"),
-        60..120 => "1 hour ago".into(),
-        120..1440 => format!("{} hours ago", minutes / 60),
-        1440..2880 => "1 day ago".into(),
-        _ => format!("{} days ago", minutes / 1440),
+        0 => tr!("just now").into(),
+        1..60 => count("%n min ago", minutes as u64),
+        60..1440 => count("%n hours ago", minutes as u64 / 60),
+        _ => count("%n days ago", minutes as u64 / 1440),
     }
 }
 

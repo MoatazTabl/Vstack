@@ -9,9 +9,16 @@ Item {
     property color color: Theme.main
     property real size: 16
     property real stroke: 1.5
+    // Whether it points to a side.
+    property bool points: false
 
     height: size
     width: size
+
+    transform: Flip {
+        flips: !icon.points
+        item: icon
+    }
 
     Shape {
         height: 16

@@ -1,0 +1,50 @@
+{
+"%n files": [
+"%n file",
+"%n files"
+],
+"%n lines": [
+"%n line",
+"%n lines"
+],
+"%n min ago": [
+"%n min ago",
+"%n min ago"
+],
+"%n hours ago": [
+"%n hour ago",
+"%n hours ago"
+],
+"%n days ago": [
+"%n day ago",
+"%n days ago"
+],
+"%n bytes": [
+"%n byte",
+"%n bytes"
+],
+"%n days": [
+"%n day",
+"%n days"
+],
+"%n copies": [
+"%n copy",
+"%n copies"
+],
+"%n copies deleted": [
+"Copy deleted",
+"%n copies deleted"
+],
+"Paste %n lines": [
+"Paste 1 line",
+"Paste %n lines"
+],
+"%n cores": [
+"%n core",
+"%n cores"
+],
+"Search %n programs": [
+"Search %n program",
+"Search %n programs"
+]
+}

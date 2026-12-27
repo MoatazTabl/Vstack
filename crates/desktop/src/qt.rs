@@ -28,6 +28,7 @@ unsafe extern "C" {
     fn desktop_open(address: *const c_char);
     fn desktop_is_light() -> bool;
     fn desktop_is_calm() -> bool;
+    fn desktop_is_covered() -> bool;
     fn desktop_mouse(x: *mut f64, y: *mut f64);
     fn desktop_programs(to: *mut c_void, sink: Sink);
     fn desktop_types(to: *mut c_void, sink: Sink);
@@ -134,6 +135,12 @@ pub fn is_light() -> bool {
 pub fn is_calm() -> bool {
     // SAFETY: nothing is passed.
     unsafe { desktop_is_calm() }
+}
+
+/// Whether something fills the screen, such as a game or a video.
+pub fn is_covered() -> bool {
+    // SAFETY: nothing is passed.
+    unsafe { desktop_is_covered() }
 }
 
 pub fn mouse() -> (f64, f64) {

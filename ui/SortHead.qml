@@ -12,7 +12,7 @@ Pill {
 
     signal picked(string sort, bool reversed)
 
-    Accessible.name: "Sort by " + text
+    Accessible.name: qsTr("Sort by %1").arg(text)
     activeFocusOnTab: true
     border.color: Theme.focus
     border.width: activeFocus ? 2 : 0
@@ -26,7 +26,7 @@ Pill {
     Label {
         anchors.fill: parent
         color: root.sort === root.name ? Theme.main : Theme.hint
-        horizontalAlignment: root.leads ? Text.AlignLeft : Text.AlignRight
+        horizontalAlignment: root.leads ? Theme.start : Theme.end
         size: 12
         text: root.text + (root.sort !== root.name ? "" : root.reversed ? " ↑" : " ↓")
         weight: root.sort === root.name ? 600 : 400

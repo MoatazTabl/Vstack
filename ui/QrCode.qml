@@ -10,6 +10,10 @@ Canvas {
     property color back
     readonly property color ink: "#1d2b64" // of the logo
 
+    transform: Flip {
+        item: root
+    }
+
     // Whether a square is dark. The corners and the logo are drawn on their own.
     function isDark(x: int, y: int): bool {
         const {size, squares, logo} = pattern;
@@ -28,7 +32,7 @@ Canvas {
         context.fill();
     }
 
-    Accessible.name: "QR code"
+    Accessible.name: qsTr("QR code")
     Accessible.role: Accessible.Graphic
 
     onBackChanged: requestPaint()

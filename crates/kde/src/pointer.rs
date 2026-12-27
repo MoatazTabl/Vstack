@@ -14,6 +14,18 @@ use crate::state;
 const PATH: &str = "/io/github/MoatazTabl/Vstack/Pointer";
 const NAME: &str = "vstack-pointer";
 
+/// Whether the window on top of the screen with the mouse fills all of it, such as a game or a video.
+const COVERED: &str = "let covered = false;
+try {
+    const screen = workspace.screenAt(workspace.cursorPos);
+    const here = window => window.output === screen && !window.minimized && (window.normalWindow || window.fullScreen) &&
+        (!window.desktops.length || window.desktops.includes(workspace.currentDesktop));
+    covered = workspace.stackingOrder.filter(here).pop()?.fullScreen === true;
+} catch (error) {
+    print(`vstack: ${error}`);
+}
+";
+
 #[proxy(interface = "org.kde.kwin.Scripting", default_service = "org.kde.KWin", default_path = "/Scripting")]
 trait Scripting {
     #[zbus(name = "loadScript")]
@@ -32,18 +44,19 @@ struct Pointer(Mailbox);
 
 #[interface(name = "io.github.MoatazTabl.Vstack.Pointer1")]
 impl Pointer {
-    /// Called by our script, with a place on the whole desktop.
+    /// Called by our script, with a place on the whole desktop, and whether a window fills the screen there.
     fn at(&self, place: &str) {
-        if let Some((x, y)) = parse(place) {
-            self.0.send(News::Pointer(x, y));
+        if let Some((x, y, is_covered)) = parse(place) {
+            self.0.send(News::Pointer(x, y, is_covered));
         }
     }
 }
 
-fn parse(place: &str) -> Option<(f64, f64)> {
+fn parse(place: &str) -> Option<(f64, f64, bool)> {
+    let (place, is_covered) = place.rsplit_once(',')?;
     let (x, y) = place.split_once(',')?;
     let (x, y): (f64, f64) = (x.parse().ok()?, y.parse().ok()?);
-    (x.is_finite() && y.is_finite()).then_some((x, y))
+    (x.is_finite() && y.is_finite()).then_some((x, y, is_covered == "true"))
 }
 
 /// Send something to get a `News::Pointer`.
@@ -64,8 +77,8 @@ async fn answer(asked: Receiver<()>, news: Mailbox) -> Result<(), Box<dyn std::e
     let folder = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).ok_or("no XDG_RUNTIME_DIR")?;
     let file = folder.join("vstack/pointer.js");
     let script = format!(
-        "callDBus(\"{me}\", \"{PATH}\", \"io.github.MoatazTabl.Vstack.Pointer1\", \"At\", \
-         workspace.cursorPos.x + \",\" + workspace.cursorPos.y);\n"
+        "{COVERED}callDBus(\"{me}\", \"{PATH}\", \"io.github.MoatazTabl.Vstack.Pointer1\", \"At\", \
+         workspace.cursorPos.x + \",\" + workspace.cursorPos.y + \",\" + covered);\n"
     );
     state::write(&file, &script)?;
     let file = file.to_str().ok_or("XDG_RUNTIME_DIR is not text")?;
@@ -94,7 +107,7 @@ mod tests {
 
     #[test]
     fn only_places_are_accepted() {
-        assert_eq!(parse("1700,333.5"), Some((1700.0, 333.5)));
-        assert_eq!((parse("1700"), parse("NaN,1"), parse("a,b")), (None, None, None));
+        assert_eq!(parse("1700,333.5,true"), Some((1700.0, 333.5, true)));
+        assert_eq!((parse("1700,false"), parse("NaN,1,true"), parse("a,b,false")), (None, None, None));
     }
 }

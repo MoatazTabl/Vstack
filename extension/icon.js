@@ -15,9 +15,12 @@ export class Icon {
         this._image = new St.Icon({icon_name: `${APP}-symbolic`, style_class: 'system-status-icon'});
         this._button.add_child(this._image);
         const {menu} = this._button;
+        this._words = {};
+        this._labels = [];  // each with its text in English
         const add = (label, what, to = menu) => {
             const item = to.addAction(label, () => onPicked(what, Icon.token()));
             item.what = what;
+            this._labels.push([item.label, label]);
             return item;
         };
         add('Open Vstack', 'open');
@@ -27,7 +30,8 @@ export class Icon {
         this._keep = add('Keep paused', 'keep');
         this._resume = add('Resume', 'resume');
         const clear = new PopupMenu.PopupSubMenuMenuItem('Clear all');
-        add('Delete everything that isn’t pinned', 'clear', clear.menu);
+        this._labels.push([clear.label, 'Clear all']);
+        add('Delete everything that isn\'t pinned', 'clear', clear.menu);
         menu.addMenuItem(clear);
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         add('Settings…', 'settings');
@@ -47,12 +51,26 @@ export class Icon {
         this._ends = 0;
     }
 
+    /** @param {Object<string, string>} words the texts in the language of the user, by those in English */
+    showWords(words) {
+        this._words = words;
+        for (const [label, text] of this._labels)
+            label.text = words[text] ?? text;
+        this._nameButton();
+    }
+
+    _nameButton() {
+        const paused = 'Paused, not saving copies';
+        this._button.accessible_name = this._isPaused ? `Vstack: ${this._words[paused] ?? paused}` : 'Vstack';
+    }
+
     /** @param {number} pause how many seconds are left, 0 until the user resumes, below 0 if copies are saved */
     showPause(pause) {
         this._forget();
         const isPaused = pause >= 0;
         this._image.icon_name = isPaused ? `${APP}-paused-symbolic` : `${APP}-symbolic`;
-        this._button.accessible_name = isPaused ? 'Vstack is paused, not saving copies' : 'Vstack';
+        this._isPaused = isPaused;
+        this._nameButton();
         this._pause.visible = !isPaused;
         this._keep.visible = pause > 0;
         this._resume.visible = isPaused;

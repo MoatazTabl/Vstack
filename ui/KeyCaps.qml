@@ -11,6 +11,11 @@ Row {
 
     spacing: 5
 
+    // It is always written from the left.
+    transform: Flip {
+        item: caps
+    }
+
     Repeater {
         model: caps.shortcut ? Ui.keyNames(caps.shortcut) : []
 
@@ -28,6 +33,7 @@ Row {
                 id: name
 
                 anchors.centerIn: parent
+                flips: false
                 size: caps.size
                 text: parent.modelData
                 weight: 600

@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn ui_send(json: *const c_char);
     fn ui_wake();
     fn ui_today() -> i64;
+    fn ui_system_is_arabic() -> bool;
 }
 
 /// Qt reads numbers from it in place.
@@ -66,6 +67,12 @@ fn with_app(action: impl FnOnce(&mut App) -> Value) -> Value {
 pub fn today() -> i64 {
     // SAFETY: only a number, and Qt allows this on any thread.
     unsafe { ui_today() }
+}
+
+/// Whether the user has the system in Arabic.
+pub fn system_is_arabic() -> bool {
+    // SAFETY: it only reads the settings of the system.
+    unsafe { ui_system_is_arabic() }
 }
 
 #[unsafe(no_mangle)]

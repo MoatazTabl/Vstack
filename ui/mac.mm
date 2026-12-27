@@ -216,6 +216,11 @@ void adjustWindow(QWindow *window, bool isOverlay) {
                                 NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary;
 }
 
+bool isCovered() {
+    // Those of the program in front, also if that isn't us.
+    return NSApp.currentSystemPresentationOptions & NSApplicationPresentationFullScreen;
+}
+
 bool isCalm() { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
 
 bool opensAtLogin() { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }

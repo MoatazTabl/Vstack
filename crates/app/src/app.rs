@@ -1,6 +1,7 @@
 //! The shell around the modules: the settings, the updates and the first start, and which modules are on. What
 //! belongs to a module is passed on to it.
 
+use crate::{tr, words};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -172,6 +173,7 @@ impl App {
             shows_network: false,
         };
         app.messages.push(app.colors());
+        app.messages.push(app.shown());
         if app.settings.modules.clipboard && system().has_clipboard() {
             app.clipboard = Some(app.new_clipboard());
         }
@@ -206,8 +208,9 @@ impl App {
     /// Returns whether the list of the clipboard is different now.
     fn hear(&mut self, news: News) -> bool {
         match news {
-            News::Pointer(x, y) => {
-                if self.settings.drop && self.clipboard.is_some() {
+            News::Pointer(x, y, is_covered) => {
+                let is_quiet = is_covered && self.settings.quiet;
+                if self.settings.drop && !is_quiet && self.clipboard.is_some() {
                     self.messages.push(json!({"copied": [x, y], "calm": self.is_calm()}));
                 }
             }
@@ -295,10 +298,19 @@ impl App {
                     ..settings
                 };
                 self.save_settings();
+                let was_arabic = words::is_arabic();
+                self.settings.language.speak();
                 system().changed(&self.settings);
+                self.messages.push(self.shown());
                 self.messages.push(
                     json!({"calm": self.is_calm(), "light": self.is_light(), "pack": self.settings.pack}),
                 );
+                if was_arabic != words::is_arabic() {
+                    self.refresh_settings(Showing::Update); // some of what they show comes from here
+                    if let Some(clipboard) = &mut self.clipboard {
+                        clipboard.show(false);
+                    }
+                }
             }
             Call::Settings { token } => self.open_settings(token),
             Call::Welcome => self.welcome(),
@@ -413,13 +425,14 @@ impl App {
         }
         if !on && !system().has_tray() {
             // Without its shortcut and an icon, nothing could open the settings again.
-            return Err(
-                "The clipboard can't be turned off without a system tray: nothing else opens Vstack.".into(),
-            );
+            return Err(tr!(
+                "The clipboard can't be turned off without a system tray: nothing else opens Vstack."
+            )
+            .into());
         }
         system().switch(module, on, &self.settings).map_err(|error| {
             eprintln!("vstack: a module can't be started: {error}");
-            "The clipboard could not be started.".to_string()
+            tr!("The clipboard could not be started.").to_string()
         })?;
         if on {
             self.clipboard = Some(self.new_clipboard());
@@ -471,7 +484,7 @@ impl App {
     fn save_settings(&self) {
         if let Err(error) = self.settings.write(system().folders().settings.as_deref()) {
             eprintln!("vstack: the settings can't be saved: {error}");
-            system().notify("The setting could not be saved.");
+            system().notify(tr!("The setting could not be saved."));
         }
     }
 
@@ -497,17 +510,12 @@ impl App {
             Showing::Home(token) => (None, Some(token)),
             Showing::Update => (None, None),
         };
-        let count = known.map(|(_, (count, _), _)| match count {
-            1 => "1 copy".into(),
-            0..1000 => format!("{count} copies"),
-            _ => format!("{},{:03} copies", count / 1000, count % 1000),
-        });
+        let count = known.map(|(_, (count, _), _)| words::count("%n copies", count.into()));
         let space = |megabytes| match megabytes {
             0..1000 => format!("{megabytes} MB"),
             _ => format!("{} GB", f64::from(megabytes) / 1e3),
         };
-        let used =
-            known.map(|((.., most), (_, bytes), _)| format!("{} of {}", files::size(bytes), space(most)));
+        let used = known.map(|((.., most), (_, bytes), _)| tr!("%1 of %2", files::size(bytes), space(most)));
         let full = known.map(|((.., most), (_, bytes), _)| bytes as f64 / (f64::from(most) * 1e6));
         let excluded = self.excluded();
         self.messages.push(self.colors()); // a new file of the user shows up when the settings open
@@ -539,6 +547,11 @@ impl App {
     fn colors(&self) -> Value {
         let own = own_packs(system().folders().settings.as_deref());
         json!({"light": self.is_light(), "ownPacks": own, "pack": self.settings.pack})
+    }
+
+    /// What the interface needs at once, besides the colours.
+    fn shown(&self) -> Value {
+        json!({"arabic": words::is_arabic(), "glass": self.settings.glass, "screen": self.settings.screen})
     }
 
     fn is_light(&self) -> bool {

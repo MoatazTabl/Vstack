@@ -15,24 +15,24 @@ Item {
         {
             id: "clipboard",
             name: "Vstack",
-            more: "Clipboard",
-            about: "Saves what you copy, and pastes it again",
+            more: qsTr("Clipboard"),
+            about: qsTr("Saves what you copy, and pastes it again"),
             accent: Theme.code,
             path: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3"
         },
         {
             id: "network",
-            name: "Network",
-            more: "Speed and use",
-            about: "How fast it is, and how much each app uses. Saved for 3 months, on this computer",
+            name: qsTr("Network"),
+            more: qsTr("Speed and use"),
+            about: qsTr("How fast it is, and how much each app uses. Saved for 3 months, on this computer"),
             accent: Theme.link,
             path: "M5 13V3M2.500 5.500 5 3l2.500 2.500M11 3v10M8.500 10.500 11 13l2.500-2.500"
         },
         {
             id: "system",
-            name: "System",
-            more: "What it does now",
-            about: "The processor, memory, disks and programs. It only looks while this page is open",
+            name: qsTr("System"),
+            more: qsTr("What it does now"),
+            about: qsTr("The processor, memory, disks and programs. It only looks while this page is open"),
             accent: Theme.image,
             path: "M3 3h10v10H3zM6 6h4v4H6zM6 1v2M10 1v2M6 13v2M10 13v2M1 6h2M1 10h2M13 6h2M13 10h2"
         }
@@ -168,7 +168,7 @@ Item {
                             color: Theme.second
                             height: 15
                             size: 11
-                            text: entry.isOn ? entry.modelData.more : "Off"
+                            text: entry.isOn ? entry.modelData.more : qsTr("Off")
                             x: 52
                             y: 27
                         }
@@ -176,7 +176,7 @@ Item {
                 }
             }
             Button {
-                text: "Settings"
+                text: qsTr("Settings")
                 width: parent.width - 16
                 x: 8
                 y: parent.height - height - 8
@@ -203,7 +203,7 @@ Item {
                 y: 20
             }
             Pill {
-                Accessible.name: "Close"
+                Accessible.name: qsTr("Close")
                 back: Theme.over(0.08)
                 height: 32
                 width: 32
@@ -231,7 +231,7 @@ Item {
                     more: root.current.about
                     on: root.isOn
                     path: root.current.path
-                    title: root.isOn ? "On" : "Off"
+                    title: root.isOn ? qsTr("On") : qsTr("Off")
                     width: parent.width
                     y: 10
 

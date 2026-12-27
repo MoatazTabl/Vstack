@@ -17,6 +17,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+use vstack_app::tr;
 
 use vstack_app::modules::Module;
 use vstack_app::network::Meter;
@@ -107,9 +108,9 @@ impl System for Gnome {
             thread::spawn(|| {
                 thread::sleep(Duration::from_secs(15));
                 if !shell::is_there() {
-                    session::notify(
-                        "Turn on Vstack in the app Extensions, and then log out and back in. Without that, GNOME lets no program see what you copy.",
-                    );
+                    session::notify(tr!(
+                        "Turn on Vstack in the app Extensions, and then log out and back in. Without that, GNOME lets no program see what you copy."
+                    ));
                 }
             });
         }
@@ -137,6 +138,12 @@ impl System for Gnome {
     fn pause_changed(&self) {
         let pause = shell::seconds(&self.pause);
         thread::spawn(move || block_on(async { shell::shell().await?.show_pause(pause).await }));
+    }
+
+    fn changed(&self, _: &Settings) {
+        if self.is_on() {
+            thread::spawn(|| block_on(async { shell::show_words(&shell::shell().await?).await }));
+        }
     }
 
     fn ask_shortcut(&self) {

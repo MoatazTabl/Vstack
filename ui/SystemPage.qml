@@ -24,41 +24,41 @@ Item {
         const tiles = [
             {
                 id: "processor",
-                name: "Processor",
+                name: qsTr("Processor"),
                 value: processor.text,
                 more: [processor.speed, processor.heat].filter(text => text).join(" · "),
                 colors: [Theme.code]
             },
             {
                 id: "memory",
-                name: "Memory",
+                name: qsTr("Memory"),
                 value: memory.text,
-                more: `${memory.parts[0][1]} of ${memory.all}`,
+                more: qsTr("%1 of %2").arg(memory.parts[0][1]).arg(memory.all),
                 colors: [Theme.link]
             }
         ];
         if (disk)
             tiles.push({
                 id: "disks",
-                name: disks.length > 1 ? "Disks" : "Disk",
+                name: disks.length > 1 ? qsTr("Disks") : qsTr("Disk"),
                 value: Math.round(disk.used * 100) + "%",
-                more: disk.text.replace(" of ", " / "),
+                more: disk.text,
                 colors: [Theme.image, Theme.file]
             });
         if (card)
             tiles.push({
                 id: "cards",
-                name: "Graphics",
-                value: card.asleep ? "Asleep" : card.text ?? "–",
+                name: qsTr("Graphics"),
+                value: card.asleep ? qsTr("Asleep") : card.text ?? "–",
                 more: [card.heat, card.memory].filter(text => text).join(" · ") || card.name,
                 colors: [Theme.file]
             });
         if (battery)
             tiles.push({
                 id: "battery",
-                name: "Battery",
+                name: qsTr("Battery"),
                 value: battery.text,
-                more: [battery.state, battery.watts].filter(text => text).join(" · "),
+                more: [qsTr(battery.state ?? ""), battery.watts].filter(text => text).join(" · "),
                 colors: [Theme.image]
             });
         return tiles;
@@ -265,7 +265,7 @@ Item {
                 color: Theme.second
                 height: 16
                 size: 12
-                text: [root.now.processor?.name, root.now.processor?.physical ? root.now.processor.physical + " cores" : ""].filter(text => text).join(" · ")
+                text: [root.now.processor?.name, root.now.processor?.physical ? qsTr("%n cores", "", root.now.processor.physical) : ""].filter(text => text).join(" · ")
                 width: 400
                 x: 16
                 y: 10
@@ -273,7 +273,7 @@ Item {
             Button {
                 Accessible.checked: root.perCore
                 strong: root.perCore
-                text: "Percent of one core"
+                text: qsTr("Percent of one core")
                 width: 140
                 x: parent.width - width - 14
                 y: 8
@@ -299,7 +299,7 @@ Item {
                     Rectangle {
                         required property int index
 
-                        Accessible.name: `Core ${index + 1}, ${Math.round((cores.all[index] ?? 0) * 100)}%`
+                        Accessible.name: qsTr("Core %1").arg(index + 1) + ` ${Math.round((cores.all[index] ?? 0) * 100)}%`
                         Accessible.role: Accessible.StaticText
                         color: Theme.well
                         height: 32
@@ -321,24 +321,24 @@ Item {
                 y: 79
 
                 Fact {
-                    name: "Fastest core"
+                    name: qsTr("Fastest core")
                     value: root.now.processor?.speed ?? ""
                 }
                 Fact {
-                    name: "Temperature"
+                    name: qsTr("Temperature")
                     value: root.now.processor?.heat ?? ""
                 }
                 Fact {
-                    name: "Power"
+                    name: qsTr("Power")
                     value: root.now.processor?.watts ?? ""
                 }
                 Fact {
-                    name: "Load, 1, 5 and 15 min"
+                    name: qsTr("Load, 1, 5 and 15 min")
                     value: root.now.processor?.load ?? ""
                     width: 150
                 }
                 Fact {
-                    name: "Running for"
+                    name: qsTr("Running for")
                     value: root.now.processor?.uptime ?? ""
                     width: 120
                 }
@@ -384,7 +384,7 @@ Item {
                     }
                     Label {
                         height: 20
-                        horizontalAlignment: Text.AlignRight
+                        horizontalAlignment: Theme.end
                         size: 12
                         text: part.modelData[1]
                         width: 140
@@ -454,9 +454,9 @@ Item {
                 }
                 Label {
                     height: 36
-                    horizontalAlignment: Text.AlignRight
+                    horizontalAlignment: Theme.end
                     size: 12
-                    text: `Read ${disk.about.read}   Write ${disk.about.written}`
+                    text: qsTr("Read %1").arg(disk.about.read ?? "") + "   " + qsTr("Write %1").arg(disk.about.written ?? "")
                     width: parent.width - 420
                     x: 404
                 }
@@ -483,7 +483,7 @@ Item {
                 Label {
                     height: 16
                     size: 12
-                    text: (card.about.name ?? "") + (card.about.asleep ? ", asleep to save power" : card.about.partly ? ", only what your programs use" : "")
+                    text: (card.about.name ?? "") + (card.about.asleep ? " · " + qsTr("Asleep to save power") : card.about.partly ? " · " + qsTr("Only what your programs use") : "")
                     weight: 600
                     width: parent.width - 32
                     x: 16
@@ -493,24 +493,24 @@ Item {
                     y: 18
 
                     Fact {
-                        name: "Used"
+                        name: qsTr("Used")
                         value: card.about.text ?? ""
                     }
                     Fact {
-                        name: "Memory"
+                        name: qsTr("Memory")
                         value: card.about.memory ?? ""
                         width: 150
                     }
                     Fact {
-                        name: "Temperature"
+                        name: qsTr("Temperature")
                         value: card.about.heat ?? ""
                     }
                     Fact {
-                        name: "Power"
+                        name: qsTr("Power")
                         value: card.about.watts ?? ""
                     }
                     Fact {
-                        name: "Speed"
+                        name: qsTr("Speed")
                         value: card.about.speed ?? ""
                     }
                 }
@@ -522,25 +522,25 @@ Item {
             y: 40
 
             Fact {
-                name: "Charge"
+                name: qsTr("Charge")
                 value: root.now.battery?.text ?? ""
             }
             Fact {
-                name: "State"
-                value: root.now.battery?.state ?? ""
+                name: qsTr("State")
+                value: qsTr(root.now.battery?.state ?? "")
                 width: 110
             }
             Fact {
-                name: "Power"
+                name: qsTr("Power")
                 value: root.now.battery?.watts ?? ""
             }
             Fact {
-                name: "Time left"
+                name: qsTr("Time left")
                 value: root.now.battery?.time ?? ""
                 width: 120
             }
             Fact {
-                name: "Of its first capacity"
+                name: qsTr("Of its first capacity")
                 value: root.now.battery?.health ?? ""
                 width: 140
             }
@@ -558,7 +558,7 @@ Item {
             spacing: 6
 
             Repeater {
-                model: [["apps", "Apps"], ["programs", "Programs"], ["tree", "Tree"]]
+                model: [["apps", qsTr("Apps")], ["programs", qsTr("Programs")], ["tree", qsTr("Tree")]]
 
                 Button {
                     required property var modelData
@@ -586,7 +586,7 @@ Item {
             Search {
                 id: search
 
-                hint: root.now.count ? `Search ${root.now.count} programs` : "Search"
+                hint: root.now.count ? qsTr("Search %n programs", "", root.now.count) : qsTr("Search")
                 width: 170
 
                 onTextChanged: {
@@ -595,7 +595,7 @@ Item {
                 }
             }
             Button {
-                Accessible.name: "Look every " + text
+                Accessible.name: qsTr("Look every %1").arg(text)
                 text: root.every / 1000 + " s"
                 width: 50
 
@@ -606,7 +606,7 @@ Item {
             }
             Button {
                 strong: root.paused
-                text: root.paused ? "Resume" : "Pause"
+                text: root.paused ? qsTr("Resume") : qsTr("Pause")
                 width: 72
 
                 onClicked: {
@@ -633,7 +633,7 @@ Item {
 
                 color: root.sort === modelData ? Theme.main : Theme.second
                 height: 32
-                horizontalAlignment: Text.AlignRight
+                horizontalAlignment: Theme.end
                 size: 12
                 text: numbers.row[modelData] ?? ""
                 width: 84
@@ -654,7 +654,7 @@ Item {
             name: "name"
             reversed: root.reversed
             sort: root.sort
-            text: root.mode === "apps" ? "App" : "Program"
+            text: root.mode === "apps" ? qsTr("App") : qsTr("Program")
             width: 120
             x: 16
             y: 6
@@ -676,7 +676,7 @@ Item {
             y: 6
 
             Repeater {
-                model: root.showsNetwork ? [["processor", "Processor"], ["memory", "Memory"], ["disk", "Disk"], ["network", "Network"]] : [["processor", "Processor"], ["memory", "Memory"], ["disk", "Disk"]]
+                model: root.showsNetwork ? [["processor", qsTr("Processor")], ["memory", qsTr("Memory")], ["disk", qsTr("Disk")], ["network", qsTr("Network")]] : [["processor", qsTr("Processor")], ["memory", qsTr("Memory")], ["disk", qsTr("Disk")]]
 
                 SortHead {
                     required property var modelData
@@ -705,7 +705,7 @@ Item {
                     contentY = Math.max(0, Math.min(place, contentHeight - height));
             }
 
-            Accessible.name: "Programs"
+            Accessible.name: qsTr("Programs")
             Accessible.role: Accessible.List
             activeFocusOnTab: true
             boundsBehavior: Flickable.StopAtBounds
@@ -758,7 +758,7 @@ Item {
                     }
                 }
                 Pill {
-                    Accessible.name: row.about.closed ? "Show those below" : "Hide those below"
+                    Accessible.name: row.about.closed ? qsTr("Show those below") : qsTr("Hide those below")
                     height: 20
                     text: row.about.closed ? "+" : "−"
                     visible: row.about.more ?? false
@@ -772,7 +772,7 @@ Item {
                         root.look();
                     }
                 }
-                Image {
+                Picture {
                     asynchronous: true
                     height: 20
                     source: row.about.icon ? "image://app/" + encodeURIComponent(row.about.icon) : ""
@@ -799,7 +799,7 @@ Item {
         Label {
             anchors.centerIn: parent
             color: Theme.second
-            text: root.now.processor ? "Nothing found" : "Measuring…"
+            text: root.now.processor ? qsTr("Nothing found") : qsTr("Measuring…")
             visible: root.rows.length === 0
         }
     }
@@ -823,7 +823,7 @@ Item {
             y: 9
         }
         Pill {
-            Accessible.name: "Close the details"
+            Accessible.name: qsTr("Close the details")
             height: 24
             width: 24
             x: parent.width - width - 10
@@ -846,26 +846,32 @@ Item {
                 const one = root.one;
                 if (!one)
                     return "";
-                const count = one.count > 1 ? `${one.count} programs, the first is ${one.id}` : `Number ${one.id}`;
-                const network = one.network ? `Network ↓ ${one.network[0]} ↑ ${one.network[1]}` : "";
-                return [count, one.user, one.state, `for ${one.time}`, `Read ${one.read}`, `Write ${one.written}`, network].filter(text => text).join(" · ");
+                const count = one.count > 1 ? qsTr("%1 programs, the first is %2").arg(one.count).arg(one.id) : qsTr("Number %1").arg(one.id);
+                const network = one.network ? `${qsTr("Network")} ↓ ${one.network[0]} ↑ ${one.network[1]}` : "";
+                return [count, one.user, qsTr(one.state ?? ""), qsTr("for %1").arg(one.time), qsTr("Read %1").arg(one.read), qsTr("Write %1").arg(one.written), network].filter(text => text).join(" · ");
             }
             width: parent.width - 32
             x: 16
             y: 29
         }
         Text {
+            id: command
+
             color: Ui.trouble ? Theme.fileInk : Theme.hint
             elide: Text.ElideRight
             font.family: Ui.trouble ? Theme.sans : Theme.mono
             font.pixelSize: 11
             height: 16
-            text: Ui.trouble || (root.one?.command ?? "").replace(/\s+/g, " ")
+            text: qsTr(Ui.trouble) || (root.one?.command ?? "").replace(/\s+/g, " ")
             textFormat: Text.PlainText
             verticalAlignment: Text.AlignVCenter
             width: parent.width - 32
             x: 16
             y: 49
+
+            transform: Flip {
+                item: command
+            }
         }
         Row {
             spacing: 6
@@ -874,19 +880,19 @@ Item {
             y: 76
 
             Button {
-                text: "Quit"
+                text: qsTr("Quit")
                 width: 60
 
                 onClicked: root.act("quit", root.one.first)
             }
             Button {
-                text: "Force quit"
+                text: qsTr("Force quit")
                 width: 86
 
                 onClicked: root.asks = "force"
             }
             Button {
-                text: "Send a signal"
+                text: qsTr("Send a signal")
                 visible: Qt.platform.os !== "windows"
                 width: 104
 
@@ -895,7 +901,7 @@ Item {
             Button {
                 Accessible.checked: root.follows
                 strong: root.follows
-                text: "Follow"
+                text: qsTr("Follow")
                 width: 68
 
                 onClicked: {
@@ -908,11 +914,11 @@ Item {
                 height: 28
                 leftPadding: 10
                 size: 12
-                text: "Priority"
+                text: qsTr("Priority")
                 visible: priority.isKnown
             }
             Button {
-                Accessible.name: "Less important"
+                Accessible.name: qsTr("Less important")
                 text: "−"
                 visible: priority.isKnown
                 width: 30
@@ -935,7 +941,7 @@ Item {
                 width: 26
             }
             Button {
-                Accessible.name: "More important"
+                Accessible.name: qsTr("More important")
                 text: "+"
                 visible: priority.isKnown
                 width: 30
@@ -953,13 +959,13 @@ Item {
 
             Button {
                 strong: true
-                text: "Really force quit"
+                text: qsTr("Really force quit")
                 width: 130
 
                 onClicked: root.act("force", root.one.all)
             }
             Button {
-                text: "Cancel"
+                text: qsTr("Cancel")
                 width: 70
 
                 onClicked: root.asks = ""
@@ -969,7 +975,7 @@ Item {
                 height: 28
                 leftPadding: 6
                 size: 12
-                text: "What isn't saved there is lost"
+                text: qsTr("What isn't saved there is lost")
             }
         }
         Row {
@@ -993,7 +999,7 @@ Item {
                 }
             }
             Button {
-                text: "Cancel"
+                text: qsTr("Cancel")
                 width: 66
 
                 onClicked: root.asks = ""

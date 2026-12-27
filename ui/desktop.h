@@ -67,6 +67,7 @@ QJsonObject readTraffic();
 void stopTraffic();
 
 /// Whether the user turned animations off.
+bool isCovered(); // whether a game, a video or a presentation fills the screen
 bool isCalm();
 /// Give a window what Qt can't.
 void adjustWindow(QWindow *window, bool isOverlay);

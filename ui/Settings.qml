@@ -14,7 +14,7 @@ Sheet {
     readonly property var update: Ui.settings.update ?? null
     readonly property bool hasClipboard: (Ui.settings.hasClipboard ?? true) && (chosen.modules?.clipboard ?? true)
     // Those about the clipboard are only there while it is on.
-    readonly property var pages: ["General", "Themes"].concat(hasClipboard ? ["History", "Privacy"] : [], update ? ["Updates"] : [], ["Modules"])
+    readonly property var pages: ["General", "Themes"].concat(hasClipboard ? ["Popup", "History", "Privacy"] : [], update ? ["Updates"] : [], ["Modules"])
     // By name, because the others move when a module is turned on or off.
     property string shown: "General"
     readonly property int page: Math.max(0, pages.indexOf(shown))
@@ -46,7 +46,7 @@ Sheet {
     }
 
     panelHeight: 440
-    title: "Settings"
+    title: qsTr("Settings")
 
     Component.onDestruction: Ui.stopRecording()
     Keys.onPressed: event => {
@@ -198,7 +198,7 @@ Sheet {
                 back: "transparent"
                 backHover: isChosen ? "transparent" : Theme.hover
                 ink: isChosen ? Theme.strongInk : Theme.second
-                text: modelData
+                text: qsTr(modelData)
                 weight: isChosen ? 600 : 500
                 width: bar.part
                 x: 3 + index * bar.part
@@ -227,39 +227,51 @@ Sheet {
                 width: parent.width
                 y: 10
 
-                ShortcutRow {
-                    visible: root.hasClipboard
-                    width: parent.width
+                Choice {
+                    readonly property var values: ["system", "english", "arabic"]
+
+                    accent: Theme.link
+                    current: values.indexOf(root.chosen.language ?? "system")
+                    more: qsTr("Of all texts")
+                    names: [qsTr("Like the system"), "English", "العربية"]
+                    path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM2 8h12M8 2c-3.300 3.500-3.300 8.500 0 12M8 2c3.300 3.500 3.300 8.500 0 12"
+                    title: qsTr("Language")
+
+                    onPicked: index => root.set("language", values[index])
                 }
                 Switch {
                     accent: Theme.file
-                    more: "In the popup and the preview"
+                    more: qsTr("In the popup and the preview")
                     on: root.chosen.animations ?? true
                     path: "M8 2l1.600 4.400L14 8l-4.400 1.600L8 14l-1.600-4.400L2 8l4.400-1.600z"
-                    title: "Animations"
+                    title: qsTr("Animations")
 
                     onFlipped: on => root.set("animations", on)
                 }
-                Switch {
-                    accent: Theme.text
-                    more: "Falls beside the pointer when a copy is saved"
-                    on: root.chosen.drop ?? true
-                    path: "M8 2c2.500 3 4.200 5.300 4.200 7.600a4.200 4.200 0 0 1-8.400 0C3.800 7.300 5.500 5 8 2z"
-                    title: "Drop"
-                    visible: root.hasClipboard
+                // Only where the system can blur what is behind it. Otherwise it would be hard to read.
+                Choice {
+                    readonly property var values: ["clear", "normal", "solid"]
 
-                    onFlipped: on => root.set("drop", on)
+                    accent: Theme.text
+                    current: values.indexOf(root.chosen.glass ?? "normal")
+                    more: qsTr("Of all windows")
+                    names: [qsTr("More"), qsTr("Normal"), qsTr("Not at all")]
+                    path: "M2.500 2.500h7.500v7.500h-7.500zM6 10v3.500h7.500V6H10"
+                    title: qsTr("See-through")
+                    visible: Ui.blurs
+
+                    onPicked: index => root.set("glass", values[index])
                 }
                 About {
                     accent: Theme.image
-                    more: "The keys, and what happens to your copies"
+                    more: qsTr("The keys, and what happens to your copies")
                     path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 7.500v3.500M8 5h.010"
-                    title: "How Vstack works"
+                    title: qsTr("How Vstack works")
                     visible: root.hasClipboard
                     width: parent.width
 
                     Button {
-                        text: "Show"
+                        text: qsTr("Show")
                         width: 74
                         x: parent.width - width - 14
                         y: 12
@@ -270,12 +282,6 @@ Sheet {
                     }
                 }
             }
-        }
-        ShortcutNote {
-            visible: root.hasClipboard
-            y: 228
-
-            onForced: root.forceActiveFocus()
         }
     }
 
@@ -295,10 +301,10 @@ Sheet {
 
                 accent: Theme.code
                 current: themes.indexOf(root.chosen.theme ?? "system")
-                more: "Of all windows"
-                names: ["Like the system", "Light", "Dark"]
+                more: qsTr("Of all windows")
+                names: [qsTr("Like the system"), qsTr("Light"), qsTr("Dark")]
                 path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 2v12M8 5l4-1M8 8h6M8 11l4 1"
-                title: "Light or dark"
+                title: qsTr("Light or dark")
 
                 onPicked: index => root.set("theme", themes[index])
             }
@@ -316,6 +322,66 @@ Sheet {
         }
     }
 
+    // Popup
+    Item {
+        visible: root.shown === "Popup"
+        width: 580
+        y: 104
+
+        Card {
+            height: popup.height + 20
+
+            Column {
+                id: popup
+
+                width: parent.width
+                y: 10
+
+                ShortcutRow {
+                    width: parent.width
+                }
+                Choice {
+                    // Also the picked one if it isn't there now.
+                    readonly property var values: ["", ...new Set(screens.concat(root.chosen.screen || []))]
+                    property var screens: Ui.screens()
+
+                    accent: Theme.code
+                    current: values.indexOf(root.chosen.screen ?? "")
+                    more: qsTr("Where it opens")
+                    names: values.map(name => name || qsTr("With the mouse"))
+                    path: "M2 3h12v8H2zM6 14h4M8 11v3"
+                    title: qsTr("Screen")
+                    visible: values.length > 2
+
+                    onPicked: index => root.set("screen", values[index])
+                }
+                Switch {
+                    accent: Theme.text
+                    more: qsTr("Falls beside the pointer when a copy is saved")
+                    on: root.chosen.drop ?? true
+                    path: "M8 2c2.500 3 4.200 5.300 4.200 7.600a4.200 4.200 0 0 1-8.400 0C3.800 7.300 5.500 5 8 2z"
+                    title: qsTr("Drop")
+
+                    onFlipped: on => root.set("drop", on)
+                }
+                Switch {
+                    accent: Theme.image
+                    more: qsTr("No drop while a game or a video fills the screen")
+                    on: root.chosen.quiet ?? true
+                    path: "M2 5.500V2h3.500M10.500 2H14v3.500M14 10.500V14h-3.500M5.500 14H2v-3.500"
+                    title: qsTr("Quiet in full screen")
+
+                    onFlipped: on => root.set("quiet", on)
+                }
+            }
+        }
+        ShortcutNote {
+            y: popup.height + 20
+
+            onForced: root.forceActiveFocus()
+        }
+    }
+
     // History
     Item {
         visible: root.shown === "History"
@@ -330,7 +396,7 @@ Sheet {
             Label {
                 height: 20
                 size: 14
-                text: Ui.settings.count ?? "The history can't be reached"
+                text: Ui.settings.count ?? qsTr("The history can't be reached")
                 weight: 600
                 x: 14
                 y: 13
@@ -338,7 +404,7 @@ Sheet {
             Label {
                 color: Theme.second
                 height: 20
-                horizontalAlignment: Text.AlignRight
+                horizontalAlignment: Theme.end
                 size: 12
                 text: Ui.settings.used ?? ""
                 width: parent.width - 14
@@ -376,29 +442,29 @@ Sheet {
 
                 Limit {
                     accent: Theme.code
-                    more: "Since last use"
-                    names: ["7 days", "15 days", "30 days", "90 days", "1 year", "Forever"]
+                    more: qsTr("Since last use")
+                    names: [7, 15, 30, 90].map(days => qsTr("%n days", "", days)).concat(qsTr("1 year"), qsTr("Forever"))
                     path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 4.500V8l2.500 1.500"
                     place: 1
-                    title: "Keep for"
+                    title: qsTr("Keep for")
                     values: [7, 15, 30, 90, 365, 0]
                 }
                 Limit {
                     accent: Theme.link
-                    more: "Oldest go first"
+                    more: qsTr("Oldest go first")
                     names: ["1,000", "2,500", "5,000", "10,000"]
                     path: "M8 2 14 5 8 8 2 5zM2 8l6 3 6-3M2 11l6 3 6-3"
                     place: 0
-                    title: "Copies"
+                    title: qsTr("Copies")
                     values: [1000, 2500, 5000, 10000]
                 }
                 Limit {
                     accent: Theme.image
-                    more: "With images"
+                    more: qsTr("With images")
                     names: ["250 MB", "500 MB", "1 GB", "5 GB"]
                     path: "M3.500 3h9l1.500 6v4H2V9zM2 9h12M11 11h.500"
                     place: 2
-                    title: "Space"
+                    title: qsTr("Space")
                     values: [250, 500, 1000, 5000]
                 }
             }
@@ -415,7 +481,7 @@ Sheet {
                 anchors.leftMargin: 30
                 color: Theme.second
                 size: 12
-                text: "Pinned copies always stay."
+                text: qsTr("Pinned copies always stay.")
                 visible: !root.before
             }
             Rectangle {
@@ -431,13 +497,13 @@ Sheet {
                 anchors.fill: parent
                 anchors.leftMargin: 44
                 size: 12
-                text: "Copies over the new limit are deleted for good in a minute."
+                text: qsTr("Copies over the new limit are deleted for good in a minute.")
                 visible: !!root.before
                 weight: 500
             }
             Button {
                 strong: true
-                text: "Undo"
+                text: qsTr("Undo")
                 visible: !!root.before
                 width: 68
                 x: parent.width - width - 30
@@ -469,10 +535,10 @@ Sheet {
             }
             Switch {
                 accent: Theme.code
-                more: "Copies of only 6 to 8 digits. They are deleted after five minutes"
+                more: qsTr("Copies of only 6 to 8 digits. They are deleted after five minutes")
                 on: Ui.settings.codes ?? false
                 path: "M2 5.250h12v5.500h-12zM4.750 8h0.010M8 8h0.010M11.250 8h0.010"
-                title: "Hide one-time codes"
+                title: qsTr("Hide one-time codes")
                 width: parent.width
                 y: 62
 
@@ -515,10 +581,10 @@ Sheet {
 
             Switch {
                 accent: Theme.text
-                more: "Saves what you copy, and pastes it again"
+                more: qsTr("Saves what you copy, and pastes it again")
                 on: root.hasClipboard
                 path: "M5.500 3H3.500v11h9V3h-2M5.500 1.750h5v2.500h-5zM6 8h4M6 11h4"
-                title: "Vstack, the clipboard"
+                title: qsTr("Vstack, the clipboard")
                 visible: modules.offersClipboard
                 width: parent.width
                 y: 10
@@ -531,10 +597,10 @@ Sheet {
             }
             Switch {
                 accent: Theme.link
-                more: "How fast it is, and how much is used each day"
+                more: qsTr("How fast it is, and how much is used each day")
                 on: root.chosen.modules?.network ?? false
                 path: "M5 13V3M2.500 5.500 5 3l2.500 2.500M11 3v10M8.500 10.500 11 13l2.500-2.500"
-                title: "Network"
+                title: qsTr("Network")
                 width: parent.width
                 y: modules.offersClipboard ? 62 : 10
 
@@ -546,10 +612,10 @@ Sheet {
             }
             Switch {
                 accent: Theme.image
-                more: "The processor, memory, disks and programs. It only looks while its page is open"
+                more: qsTr("The processor, memory, disks and programs. It only looks while its page is open")
                 on: root.chosen.modules?.system ?? false
                 path: "M3 3h10v10H3zM6 6h4v4H6zM6 1v2M10 1v2M6 13v2M10 13v2M1 6h2M1 10h2M13 6h2M13 10h2"
-                title: "System"
+                title: qsTr("System")
                 width: parent.width
                 y: modules.offersClipboard ? 114 : 62
 
@@ -564,7 +630,7 @@ Sheet {
             color: Theme.second
             height: 60
             size: 12
-            text: !modules.offersClipboard ? "A module that is off does nothing, and gives its memory back." : root.hasClipboard ? "A module that is off does nothing, and gives its memory back. Your history stays, but passwords and keys that aren't pinned are deleted at once." : "Nothing you copy is saved now, and the shortcut is free for other programs. Your history is still there."
+            text: !modules.offersClipboard ? qsTr("A module that is off does nothing, and gives its memory back.") : root.hasClipboard ? qsTr("A module that is off does nothing, and gives its memory back. Your history stays, but passwords and keys that aren't pinned are deleted at once.") : qsTr("Nothing you copy is saved now, and the shortcut is free for other programs. Your history is still there.")
             verticalAlignment: Text.AlignTop
             width: 520
             wrapMode: Text.Wrap
@@ -596,25 +662,25 @@ Sheet {
 
                     accent: Theme.link
                     current: values.indexOf(root.chosen.updates ?? "install")
-                    more: "Asks once a day"
-                    names: ["Automatic", "Only tell me", "Off"]
+                    more: qsTr("Asks once a day")
+                    names: [qsTr("Automatic"), qsTr("Only tell me"), qsTr("Off")]
                     path: "M13.500 8A5.500 5.500 0 1 1 11.500 3.800M13.500 2v3h-3"
-                    title: "Updates"
+                    title: qsTr("Updates")
 
                     onPicked: index => root.set("updates", values[index])
                 }
                 About {
                     readonly property var titles: ({
-                            looking: "Looking for a new version…",
-                            newest: "This is the newest version",
-                            available: `${Ui.appName} ${updates.next} is available`,
-                            loading: `Downloading ${Ui.appName} ${updates.next}…`,
-                            ready: `${Ui.appName} ${updates.next} is ready`,
-                            failed: "The update didn't work"
+                            looking: qsTr("Looking for a new version…"),
+                            newest: qsTr("This is the newest version"),
+                            available: qsTr("%1 is available").arg(`${Ui.appName} ${updates.next}`),
+                            loading: qsTr("Downloading %1…").arg(`${Ui.appName} ${updates.next}`),
+                            ready: qsTr("%1 is ready").arg(`${Ui.appName} ${updates.next}`),
+                            failed: qsTr("The update didn't work")
                         })
 
                     accent: updates.now === "failed" ? Theme.file : Theme.code
-                    more: updates.now === "ready" ? `It is installed when ${Ui.appName} starts again` : `You have ${Ui.settings.version ?? ""}`
+                    more: updates.now === "ready" ? qsTr("It is installed when %1 starts again").arg(Ui.appName) : qsTr("You have %1").arg(Ui.settings.version ?? "")
                     path: "M8 2.500v8M4.500 7.500 8 11l3.500-3.500M3 13.500h10"
                     title: titles[updates.now] ?? Ui.appName
                     width: parent.width
@@ -625,7 +691,7 @@ Sheet {
                         enabled: updates.now !== "looking" && updates.now !== "loading"
                         opacity: enabled ? 1 : 0.5
                         strong: isNew
-                        text: updates.now === "ready" ? "Restart to update" : updates.now === "failed" ? "Try again" : isNew ? "Update" : "Look now"
+                        text: updates.now === "ready" ? qsTr("Restart to update") : updates.now === "failed" ? qsTr("Try again") : isNew ? qsTr("Update") : qsTr("Look now")
                         width: 134
                         x: parent.width - width - 14
                         y: 12
@@ -641,7 +707,7 @@ Sheet {
             color: Theme.second
             height: 60
             size: 12
-            text: updates.now === "failed" ? root.update.reason : `${Ui.appName} asks GitHub for new versions. Nothing about your copies is sent.`
+            text: updates.now === "failed" ? root.update.reason : qsTr("%1 asks GitHub for new versions. Nothing about your copies is sent.").arg(Ui.appName)
             verticalAlignment: Text.AlignTop
             width: 520
             wrapMode: Text.Wrap

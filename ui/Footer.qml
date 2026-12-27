@@ -59,6 +59,7 @@ Item {
 
             Label {
                 color: Theme.strong
+                height: 16 // Arabic letters need more than Latin ones
                 size: 11
                 text: hint.keyName
                 visible: text
@@ -67,6 +68,7 @@ Item {
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
                 color: Theme.strong
+                points: true
                 path: "M1 8h13M9 3.5 14 8l-5 4.5"
                 size: 10
                 stroke: 2.4
@@ -74,6 +76,7 @@ Item {
             }
             Label {
                 color: Theme.second
+                height: 16
                 size: 11
                 text: hint.label
                 weight: 500
@@ -97,18 +100,18 @@ Item {
 
         Hint {
             keyName: "Enter"
-            label: "Paste"
+            label: qsTr("Paste")
 
             onClicked: footer.pasteClicked()
         }
         Hint {
-            label: "Preview"
+            label: qsTr("Preview")
 
             onClicked: footer.previewClicked()
         }
         Hint {
             keyName: "Tab"
-            label: "Actions"
+            label: qsTr("Actions")
 
             onClicked: footer.actionsClicked()
         }
@@ -122,7 +125,7 @@ Item {
             backHover: Theme.strongHover
             height: 32
             ink: Theme.strongInk
-            text: `Paste ${footer.ordered} in order`
+            text: qsTr("Paste %1 in order").arg(footer.ordered)
             weight: 600
             width: 236
             x: 8
@@ -133,7 +136,7 @@ Item {
         Pill {
             back: Theme.quiet
             height: 32
-            text: "Clear"
+            text: qsTr("Clear")
             weight: 600
             width: 70
             x: 250
@@ -150,14 +153,14 @@ Item {
             color: Theme.second
             height: 16
             size: 12
-            text: footer.undoable === 1 ? "Copy deleted" : `${footer.undoable} copies deleted`
+            text: qsTr("%n copies deleted", "", footer.undoable)
             x: 16
             y: 14
         }
         Label {
             color: Theme.hint
             height: 16
-            horizontalAlignment: Text.AlignRight
+            horizontalAlignment: Theme.end
             size: 11
             text: `${Ui.control}+Z`
             width: 60
@@ -170,7 +173,7 @@ Item {
             height: 28
             ink: Theme.strongInk
             size: 11
-            text: "Undo"
+            text: qsTr("Undo")
             weight: 600
             width: 68
             x: 250
@@ -194,7 +197,7 @@ Item {
         Label {
             height: 16
             size: 11
-            text: footer.restarting ? "Restarting…" : "Vstack was updated"
+            text: footer.restarting ? qsTr("Restarting…") : qsTr("Vstack was updated")
             weight: 500
             x: 28
             y: 14
@@ -205,7 +208,7 @@ Item {
             height: 28
             ink: Theme.strongInk
             size: 11
-            text: "Restart"
+            text: qsTr("Restart")
             visible: !footer.restarting
             weight: 600
             width: 68
@@ -233,7 +236,7 @@ Item {
         Label {
             height: 16
             size: 11
-            text: footer.pause > 0 ? `Paused, ${footer.pause} min left` : "Paused, not saving copies"
+            text: footer.pause > 0 ? qsTr("Paused, %1 min left").arg(footer.pause) : qsTr("Paused, not saving copies")
             weight: 500
             x: 28
             y: 14
@@ -242,7 +245,7 @@ Item {
             back: Theme.quiet
             height: 28
             size: 11
-            text: "Keep paused"
+            text: qsTr("Keep paused")
             visible: footer.pause > 0
             weight: 600
             width: 86
@@ -257,7 +260,7 @@ Item {
             height: 28
             ink: Theme.strongInk
             size: 11
-            text: "Resume"
+            text: qsTr("Resume")
             weight: 600
             width: 68
             x: 250

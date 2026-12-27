@@ -7,6 +7,10 @@ Item {
 
     property alias shadow: shadow.opacity
 
+    transform: Flip {
+        item: glass
+    }
+
     Shadow {
         id: shadow
 

@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vstack_logic::files::size;
+use vstack_logic::tr;
 use vstack_logic::traffic::speed;
+use vstack_logic::words::count;
 
 use crate::act::priority;
 use crate::{Card, Program, Reading};
@@ -175,10 +177,9 @@ fn percent(value: f64) -> String {
 fn time(seconds: u64) -> String {
     let (days, hours, minutes) = (seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60);
     match (days, hours) {
-        (0, 0) => format!("{minutes} min"),
-        (0, _) => format!("{hours} h {minutes} min"),
-        (1, _) => format!("1 day {hours} h"),
-        _ => format!("{days} days {hours} h"),
+        (0, 0) => tr!("%1 min", minutes),
+        (0, _) => tr!("%1 h %2 min", hours, minutes),
+        _ => format!("{} {}", count("%n days", days), tr!("%1 h", hours)),
     }
 }
 
@@ -225,7 +226,7 @@ fn card(card: &Card) -> Value {
         "partly": card.is_partly,
         "used": card.used,
         "text": card.used.map(percent),
-        "memory": card.memory.map(|(used, all)| if all > 0 { format!("{} of {}", size(used), size(all)) } else { size(used) }),
+        "memory": card.memory.map(|(used, all)| if all > 0 { tr!("%1 of %2", size(used), size(all)) } else { size(used) }),
         "heat": card.celsius.map(|heat| format!("{heat:.0} °C")),
         "watts": card.watts.map(|watts| format!("{watts:.1} W")),
         "speed": card.megahertz.map(|speed| format!("{speed} MHz")),
@@ -304,13 +305,13 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
             "text": percent(part(memory.used, memory.total) * 100.0),
             "all": size(memory.total),
             "parts": [
-                ["Used", size(memory.used), part(memory.used, memory.total)],
-                ["Available", size(memory.available), part(memory.available, memory.total)],
-                ["Cached", memory.cached.map(size), part(memory.cached.unwrap_or_default(), memory.total)],
-                ["Free", size(memory.free), part(memory.free, memory.total)],
+                [tr!("Used"), size(memory.used), part(memory.used, memory.total)],
+                [tr!("Available"), size(memory.available), part(memory.available, memory.total)],
+                [tr!("Cached"), memory.cached.map(size), part(memory.cached.unwrap_or_default(), memory.total)],
+                [tr!("Free"), size(memory.free), part(memory.free, memory.total)],
             ],
             "swap": (memory.swap_total > 0).then(|| json!([
-                "Swap", format!("{} of {}", size(memory.swap_used), size(memory.swap_total)),
+                tr!("Swap"), tr!("%1 of %2", size(memory.swap_used), size(memory.swap_total)),
                 part(memory.swap_used, memory.swap_total),
             ])),
         },
@@ -319,7 +320,7 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
             "place": disk.place,
             "kind": disk.kind,
             "used": part(disk.total.saturating_sub(disk.free), disk.total),
-            "text": format!("{} free of {}", size(disk.free), size(disk.total)),
+            "text": tr!("%1 free of %2", size(disk.free), size(disk.total)),
             "read": speed(disk.read),
             "written": speed(disk.written),
             "bytes": [disk.read, disk.written],

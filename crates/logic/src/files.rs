@@ -1,6 +1,7 @@
 //! Copied files. The history keeps where they are, not what is in them. Paths have `/` on every system,
 //! which Windows and Qt understand too.
 
+use crate::words::count;
 use std::collections::HashMap;
 use std::fs;
 
@@ -103,7 +104,7 @@ pub fn is_picture(name: &str) -> bool {
 
 pub fn size(bytes: u64) -> String {
     match bytes {
-        0..1000 => format!("{bytes} bytes"),
+        0..1000 => count("%n bytes", bytes),
         1000..1_000_000 => format!("{} KB", bytes.div_ceil(1000)),
         1_000_000..1_000_000_000 => format!("{:.1} MB", bytes as f64 / 1e6),
         _ => format!("{:.1} GB", bytes as f64 / 1e9),

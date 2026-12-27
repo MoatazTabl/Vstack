@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::thread;
+use vstack_app::tr;
 
 use zbus::{Connection, OwnedObjectPath, Variant, block_on, proxy};
 
@@ -52,7 +53,7 @@ pub fn open_link(address: String, token: String) {
         });
         if let Err(error) = opened {
             eprintln!("vstack: a link can't be opened: {error}");
-            notify("That link could not be opened.");
+            notify(tr!("That link could not be opened."));
         }
     });
 }

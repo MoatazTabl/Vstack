@@ -1,6 +1,7 @@
 //! Our extension of GNOME Shell. It does what GNOME allows no other program: see every copy, know which window has the
 //! focus and where the mouse is, open the popup with a shortcut, and press the paste keys. See `extension/extension.js`.
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_double, c_int};
 use std::io::{self, Read};
@@ -10,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+use vstack_app::tr;
 
 use futures_util::StreamExt;
 use futures_util::stream::select;
@@ -50,6 +52,10 @@ pub trait Shell {
     fn offer_text(&self, text: &str) -> zbus::Result<()>;
     /// The screen with the mouse, and the place on that.
     fn pointer(&self) -> zbus::Result<(String, f64, f64)>;
+    /// Whether a window fills the screen with the mouse, such as a game or a video.
+    fn covered(&self) -> zbus::Result<bool>;
+    /// The texts of the icon in the top bar in another language, by those in English.
+    fn show_words(&self, words: HashMap<&str, &str>) -> zbus::Result<()>;
     /// Give the focus back to the window from before the popup.
     fn restore(&self) -> zbus::Result<()>;
     /// The same, and then press the paste keys. Returns whether that worked.
@@ -223,12 +229,45 @@ fn set_mouse(screen: &str, x: f64, y: f64) {
     unsafe { vstack_gnome_mouse(screen.as_ptr(), x, y) }
 }
 
+/// Have the icon in the top bar in the language of the user.
+pub async fn show_words(shell: &ShellProxy<'_>) -> zbus::Result<()> {
+    let words = [
+        tr!("Open Vstack"),
+        tr!("Open Toolbelt"),
+        tr!("Pause for 10 minutes"),
+        tr!("Keep paused"),
+        tr!("Resume"),
+        tr!("Clear all"),
+        tr!("Delete everything that isn't pinned"),
+        tr!("Settings…"),
+        tr!("Paused, not saving copies"),
+    ];
+    let english = [
+        "Open Vstack",
+        "Open Toolbelt",
+        "Pause for 10 minutes",
+        "Keep paused",
+        "Resume",
+        "Clear all",
+        "Delete everything that isn't pinned",
+        "Settings…",
+        "Paused, not saving copies",
+    ];
+    shell.show_words(english.into_iter().zip(words).collect()).await
+}
+
 /// Tell where the mouse is.
 pub fn find_pointer(news: Mailbox) {
     thread::spawn(move || {
-        if let Ok((screen, x, y)) = block_on(async { shell().await?.pointer().await }) {
+        let ask = async {
+            let shell = shell().await?;
+            // The extension from before an update doesn't know that. It stays until the next login.
+            let is_covered = shell.covered().await.unwrap_or_default();
+            shell.pointer().await.map(|place| (place, is_covered))
+        };
+        if let Ok(((screen, x, y), is_covered)) = block_on(ask) {
             set_mouse(&screen, x, y);
-            news.send(News::Pointer(x, y)); // the interface asks for the place on the whole desktop
+            news.send(News::Pointer(x, y, is_covered)); // the interface asks for the place on the whole desktop
         }
     });
 }
@@ -266,6 +305,7 @@ impl State {
             Ok((calm, light)) => {
                 self.looks.set(calm, light);
                 connect();
+                let _ = show_words(shell).await;
                 self.news.send(News::Shortcut(shortcut::current(shell).await));
             }
             Err(error) => eprintln!("vstack: the extension doesn't answer: {error}"),
@@ -351,7 +391,7 @@ impl State {
                 let offered = formats(&item, &files, false, true);
                 if let Err(error) = self.offers.offer(&offered, Some(number)) {
                     eprintln!("vstack: pasting in order needs Xwayland: {error}");
-                    notify("Pasting in order did not work. You can still paste copies one by one.");
+                    notify(tr!("Pasting in order did not work. You can still paste copies one by one."));
                     return self.news.send(News::Replaced(number));
                 }
                 Self::wait(arrivals);

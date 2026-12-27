@@ -66,11 +66,16 @@ Item {
         color: Theme.fade(Theme.glass, 0.95)
         radius: height / 2
 
-        transform: Scale {
-            origin.x: bar.width / 2
-            xScale: 2 - bar.stretch
-            yScale: bar.stretch
-        }
+        transform: [
+            Scale {
+                origin.x: bar.width / 2
+                xScale: 2 - bar.stretch
+                yScale: bar.stretch
+            },
+            Flip {
+                item: bar
+            }
+        ]
 
         Rectangle {
             id: honey
@@ -101,7 +106,7 @@ Item {
             radius: parent.radius
         }
         MouseArea {
-            Accessible.name: "Back to the clips"
+            Accessible.name: qsTr("Back to the clips")
             Accessible.role: Accessible.Button
             anchors.fill: parent
             enabled: root.done === 0
@@ -127,14 +132,14 @@ Item {
                 color: Theme.second
                 height: 14
                 size: 11
-                text: "Next to paste"
+                text: qsTr("Next to paste")
                 x: 36
                 y: 9
             }
             Label {
                 font.family: root.next.kind === "code" ? Theme.mono : Theme.sans
                 height: 16
-                horizontalAlignment: Text.AlignLeft
+                horizontalAlignment: Theme.start
                 text: root.next.title ?? ""
                 weight: 500
                 width: 164
@@ -143,16 +148,16 @@ Item {
             }
             Label {
                 height: 50
-                horizontalAlignment: Text.AlignRight
+                horizontalAlignment: Theme.end
                 size: 12
-                text: `${root.next.place} of ${root.next.count}`
+                text: qsTr("%1 of %2").arg(root.next.place ?? "").arg(root.next.count ?? "")
                 weight: 600
                 width: 50
                 x: 204
             }
         }
         Pill {
-            Accessible.name: "Stop pasting in order"
+            Accessible.name: qsTr("Stop pasting in order")
             height: 30
             visible: root.done === 0
             width: 30
@@ -176,13 +181,17 @@ Item {
 
             anchors.verticalCenter: parent.verticalCenter
             visible: root.done > 0
+
+            transform: Flip {
+                item: tick
+            }
         }
         Label {
             id: total
 
             color: Theme.dark
             height: 50
-            text: root.done === 1 ? "Pasted" : `All ${root.done} pasted`
+            text: root.done === 1 ? qsTr("Pasted") : qsTr("All %1 pasted").arg(root.done)
             visible: root.done > 0
             weight: 600
             x: 108

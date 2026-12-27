@@ -1,6 +1,7 @@
 //! Keeps the popup and the history in step, in a thread of its own, so the popup never waits. The history may be
 //! in another program, which can be away for a while.
 
+use crate::{tr, words};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -164,7 +165,7 @@ pub fn run(
 fn tell_unsaved(result: Result<()>) {
     if let Err(error) = result {
         eprintln!("vstack: {error}");
-        system().notify("The setting could not be saved.");
+        system().notify(tr!("The setting could not be saved."));
     }
 }
 
@@ -205,7 +206,7 @@ impl<H: History> Sync<'_, H> {
                 if matches!(error, Trouble::Newer) {
                     self.tell_newer();
                 } else if down >= TELL {
-                    self.tell("The history can't be reached. Vstack will keep trying.", &error);
+                    self.tell(tr!("The history can't be reached. Vstack will keep trying."), &error);
                 }
             }
         }
@@ -234,7 +235,7 @@ impl<H: History> Sync<'_, H> {
                 }
                 Err(error @ Trouble::Refused(_)) => {
                     self.queue.refused(index, Instant::now());
-                    self.tell("Some changes could not be saved. Vstack will keep trying.", &error);
+                    self.tell(tr!("Some changes could not be saved. Vstack will keep trying."), &error);
                 }
                 Err(error) => return Err(error),
             }
@@ -264,7 +265,7 @@ impl<H: History> Sync<'_, H> {
             if let Some(build) = other {
                 eprintln!("vstack: this is {}, but the daemon is '{build}'", vstack_ipc::BUILD);
                 system().notify(
-                    "Vstack was updated, but a part of the old version is still running. Open Vstack and press Restart.",
+                    tr!("Vstack was updated, but a part of the old version is still running. Open Vstack and press Restart."),
                 );
             }
         }
@@ -284,7 +285,7 @@ impl<H: History> Sync<'_, H> {
         }
         if let Err(error) = result {
             eprintln!("vstack: the restart failed: {error}");
-            system().notify("Vstack could not restart itself. Log out and back in instead.");
+            system().notify(tr!("Vstack could not restart itself. Log out and back in instead."));
             self.news.send(News::Outdated(self.outdated));
         }
     }
@@ -385,7 +386,7 @@ impl<H: History> Sync<'_, H> {
         if !self.told_newer && !self.outdated {
             self.told_newer = true;
             eprintln!("vstack: {NEWER}");
-            system().notify(NEWER);
+            system().notify(words::tr(NEWER));
         }
     }
 

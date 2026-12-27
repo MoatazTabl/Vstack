@@ -25,7 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use vstack_ipc::Item;
-pub use vstack_logic::{files, kind, links, list, pause, queue, speed, state, traffic};
+pub use vstack_logic::{files, kind, links, list, pause, queue, speed, state, tr, traffic, words};
 
 use copy::Copied;
 use files::Known;
@@ -48,7 +48,7 @@ pub trait System: Send + Sync {
     fn order(&self, order: Order);
     /// For the history. Done in this order.
     fn request(&self, request: Request);
-    /// `News::Pointer` tells where the mouse is, if that can be known.
+    /// `News::Pointer` tells where the mouse is, if that can be known, and whether a window fills the screen there.
     fn find_pointer(&self);
     /// Saving copies was paused or resumed.
     fn pause_changed(&self);
@@ -278,7 +278,7 @@ pub enum News {
     /// A result of the speed test that belongs to this.
     SpeedTest(Arc<AtomicBool>, speed::Step),
     /// Where the mouse is on the whole desktop.
-    Pointer(f64, f64),
+    Pointer(f64, f64, bool),
     /// The offer with this number was pasted.
     Pasted(u64),
     /// Something else is on the clipboard now, instead of the offer with this number.
@@ -380,6 +380,7 @@ pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System
     let news = Mailbox(sender);
     let pause = Arc::new(Mutex::new(Pause::open(folders.state("paused"))));
     let settings = Settings::read(folders.settings.as_deref());
+    settings.language.speak();
     let searches = Arc::new(AtomicU64::new(0));
     let begin = Start {
         news: news.clone(),
@@ -400,7 +401,8 @@ pub fn run(folders: &Folders, start: impl FnOnce(Start) -> Result<Box<dyn System
         return ExitCode::FAILURE;
     }
     if has_clipboard && lock(&pause).left() == Some(Left::UntilResumed) {
-        system().notify("Vstack is still paused. Copies are not saved until you resume it in the popup.");
+        system()
+            .notify(tr!("Vstack is still paused. Copies are not saved until you resume it in the popup."));
     }
     ExitCode::from(ui::run(app::App::new(inbox, news, searches, pause, settings)) as u8)
 }

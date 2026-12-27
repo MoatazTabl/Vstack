@@ -22,9 +22,11 @@
 #include <QQuickItem>
 #include <QQuickView>
 #include <QRasterWindow>
+#include <QRegularExpression>
 #include <QResource>
 #include <QPainter>
 #include <QTimer>
+#include <QTranslator>
 #include <algorithm>
 #include <cmath>
 
@@ -40,6 +42,44 @@ void vstack_keep_thumbnail(const char *id, const uint8_t *picture, size_t size);
 
 /// The app around the modules. Vstack is the one for the clipboard.
 static const char *const appName = "Toolbelt";
+
+/// The texts in Arabic, and in English those with a number. `crates/logic/src/words.rs` reads the same files.
+class Words : public QTranslator {
+public:
+    void read(bool arabic) {
+        m_isArabic = arabic;
+        QFile file(arabic ? QStringLiteral(":/ar.json") : QStringLiteral(":/en.json"));
+        if (file.open(QIODevice::ReadOnly))
+            m_words = QJsonDocument::fromJson(file.readAll()).object().toVariantHash();
+    }
+    bool isEmpty() const override { return false; }
+    QString translate(const char *, const char *text, const char *, int number) const override {
+        const auto found = m_words.constFind(QString::fromUtf8(text));
+        if (found == m_words.constEnd())
+            return {};
+        const bool isSame = found->typeId() == QMetaType::QString;
+        const QString word = isSame ? found->toString() : found->toList().value(form(number)).toString();
+        return m_isArabic ? fromRight(word) : word;
+    }
+
+private:
+    /// Keep the order of values and names in Latin letters.
+    static QString fromRight(QString text) {
+        static const QRegularExpression value(QStringLiteral("(%[1-9])"));
+        text.replace(value, QStringLiteral("\u2068\\1\u2069"));
+        return text.at(0).unicode() < 128 && text.at(0).isLetter() ? QChar(0x200f) + text : text;
+    }
+
+    int form(int number) const {
+        const int end = number % 100;
+        if (number == 1 || !m_isArabic)
+            return number == 1 ? 0 : 1;
+        return number == 2 ? 1 : end >= 3 && end <= 10 ? 2 : end >= 11 ? 3 : 4;
+    }
+
+    QVariantHash m_words;
+    bool m_isArabic = false;
+};
 
 /// The clips of the list. There may be thousands, so the views only get those around the visible ones.
 /// Only what changed is touched, so the rest can move to its new place.
@@ -90,6 +130,14 @@ public:
         return days;
     }
 
+    /// The names of days are in another language now.
+    void rename() {
+        m_withDays = false;
+        QVariantList none;
+        const bool withDays = std::exchange(m_hadDays, false);
+        update(none, count(), 0, withDays);
+    }
+
     /// The visible clips start here.
     Q_INVOKABLE void look(int y) {
         const int first = firstFrom(y);
@@ -106,7 +154,7 @@ public:
         m_all << rest;
         const QDate today = QDate::currentDate();
         const bool again = withDays != m_withDays || today != m_today;
-        m_withDays = withDays;
+        m_withDays = m_hadDays = withDays;
         m_today = today;
         place(again ? 0 : before);
         update(qBound(0, m_from, qMax(0, count() - Window)));
@@ -136,9 +184,9 @@ private:
         if (seconds <= 0 || ago <= 0)
             return {};
         if (ago == 1)
-            return QStringLiteral("Yesterday");
+            return QCoreApplication::translate("", "Yesterday");
         const char *format = ago < 7 ? "dddd" : date.year() == today.year() ? "dddd, d MMMM" : "d MMMM yyyy";
-        return QLocale::c().toString(date, QLatin1String(format));
+        return QLocale().toString(date, QLatin1String(format));
     }
 
     /// Tell each clip from this one on where it is, and which day starts there.
@@ -212,7 +260,7 @@ private:
     QList<QVariantMap> m_all, m_rows;
     QList<int> m_tops;
     QDate m_today;
-    bool m_withDays = false;
+    bool m_withDays = false, m_hadDays = false;
     int m_from = 0, m_height = 0, m_pitch = 0, m_heading = 0, m_revision = 0;
 };
 
@@ -293,6 +341,9 @@ class Ui : public QObject {
 
 public:
     explicit Ui(QQuickView *view) : m_view(view) {
+        QLocale::setDefault(QLocale::c());
+        m_words.read(false);
+        QCoreApplication::installTranslator(&m_words);
         view->installEventFilter(this);
         connect(view, &QWindow::activeChanged, this, [this] {
             // Something else took the keyboard.
@@ -324,6 +375,30 @@ public:
         return value;
     }
 
+    /// Have all texts in Arabic, or in English.
+    Q_INVOKABLE void speak(bool arabic) {
+        if (arabic == m_isArabic)
+            return;
+        m_isArabic = arabic;
+        // With the digits that sizes and versions have too.
+        QLocale::setDefault(arabic ? QLocale(QStringLiteral("ar_AE")) : QLocale::c());
+        m_words.read(arabic);
+        m_view->engine()->retranslate();
+        m_rows.rename();
+        for (const auto &[window, title] : {std::pair{m_settings, "Vstack settings"}, {m_welcome, "Welcome to Vstack"}})
+            if (window)
+                window->setTitle(QCoreApplication::translate("", title));
+        languageChanged();
+    }
+
+    /// The name of each screen.
+    Q_INVOKABLE QStringList screens() const {
+        QStringList names;
+        for (const QScreen *screen : QGuiApplication::screens())
+            names << screen->name();
+        return names;
+    }
+
     /// Draw once, without keys or clicks. The first time takes long, and nobody should wait for it.
     Q_INVOKABLE void warmUp() {
         if (!canCover()) {
@@ -351,7 +426,8 @@ public:
         emit warm();
     }
 
-    Q_INVOKABLE void show() {
+    /// `name` is the screen that the user wants it on, or empty for the one with the mouse.
+    Q_INVOKABLE void show(const QString &name) {
         m_clock.start();
         m_blurs = canBlur();
         emit blursChanged();
@@ -361,6 +437,11 @@ public:
         const auto screens = QGuiApplication::screens();
         if (mousePlace()) {
             // `showOn` comes next.
+        } else if (!name.isEmpty() && screens.size() > 1) {
+            showOn(name);
+            // They only tell that the mouse isn't on that one.
+            if (!coversOthers)
+                watchOthers();
         } else if (screens.size() > 1) {
             // The mouse can be on any of them. The popup comes once one tells where it is.
             for (QScreen *screen : screens)
@@ -391,12 +472,8 @@ public:
         m_view->resize((screen ? screen : m_view->screen())->size());
         m_view->show();
         m_moving = false;
-        if (!coversOthers)
-            return;
-        forgetOthers();
-        for (QScreen *other : QGuiApplication::screens())
-            if (other != m_view->screen())
-                watch(other);
+        if (coversOthers)
+            watchOthers();
     }
     Q_INVOKABLE bool isVisible() const { return m_view->isVisible(); }
 
@@ -476,11 +553,15 @@ public:
 
     /// Open the settings if there is a token, which lets them come to the front. Otherwise only update them.
     Q_INVOKABLE void showSettings(const QVariantMap &settings) {
+        if (m_blurs != canBlur()) {
+            m_blurs = !m_blurs;
+            emit blursChanged();
+        }
         m_shownSettings = settings;
         emit settingsChanged();
         const QVariant token = settings.value(QStringLiteral("token"));
         if (token.typeId() == QMetaType::QString)
-            showWindow(m_settings, "Settings", QStringLiteral("Vstack settings"), token.toString());
+            showWindow(m_settings, "Settings", QCoreApplication::translate("", "Vstack settings"), token.toString());
     }
     /// Open the window with all modules.
     Q_INVOKABLE void showHome(const QString &token) { showWindow(m_home, "Home", name(), token); }
@@ -488,7 +569,7 @@ public:
     Q_INVOKABLE void showWelcome(const QVariantMap &welcome) {
         m_shownWelcome = welcome;
         emit welcomeChanged();
-        if (showWindow(m_welcome, "Welcome", QStringLiteral("Welcome to Vstack"), {}))
+        if (showWindow(m_welcome, "Welcome", QCoreApplication::translate("", "Welcome to Vstack"), {}))
             connect(m_welcome, &QQuickWindow::closing, this, &Ui::welcomed);
     }
 
@@ -667,6 +748,12 @@ private:
             other->deleteLater(); // it may be the one that called us
         }
     }
+    void watchOthers() {
+        forgetOthers();
+        for (QScreen *other : QGuiApplication::screens())
+            if (other != m_view->screen())
+                watch(other);
+    }
     void watch(QScreen *screen) {
         auto *other = new OtherScreen;
         QSurfaceFormat format;
@@ -690,6 +777,8 @@ private:
     int m_paused = -1;
     QVariantList m_apps;
     Rows m_rows;
+    Words m_words;
+    bool m_isArabic = false;
     QList<OtherScreen *> m_others;
     QRegion m_region;
     QSet<int> m_held;
@@ -885,8 +974,12 @@ int ui_run() { return QCoreApplication::exec(); }
 /// Pass a message on to Popup.qml. Only from the thread of `ui_run`.
 void ui_send(const char *json) { s_ui->deliver(QJsonDocument::fromJson(json).toVariant().toMap()); }
 
-/// Call `vstack_wake` soon, on the thread of `ui_run`. From any thread.
+bool ui_system_is_arabic() {
+    const QStringList languages = QLocale::system().uiLanguages();
+    return !languages.isEmpty() && QLocale(languages.first()).language() == QLocale::Arabic;
+}
 qint64 ui_today() { return QDate::currentDate().toJulianDay(); }
+/// Call `vstack_wake` soon, on the thread of `ui_run`. From any thread.
 void ui_wake() { QMetaObject::invokeMethod(s_ui, vstack_wake, Qt::QueuedConnection); }
 }
 

@@ -1,5 +1,6 @@
 //! What is taken from the clipboard for a copy, and what is offered to paste it again.
 
+use crate::tr;
 use std::fs::File;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
@@ -219,7 +220,7 @@ impl Copy {
             self.files.push((mime.into(), Arc::new(file)));
         }
         if self.bytes > MAX_BYTES {
-            system().notify("That copy is over 50 MB, so it was not saved.");
+            system().notify(tr!("That copy is over 50 MB, so it was not saved."));
         }
         Ok(self.bytes <= MAX_BYTES)
     }

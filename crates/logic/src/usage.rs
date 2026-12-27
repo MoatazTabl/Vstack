@@ -1,5 +1,6 @@
 //! How much the network was used on each day, by the whole computer and by each app. Never what for, or where to.
 
+use crate::tr;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -138,33 +139,35 @@ impl Usage {
         // On the first day all of them are new.
         if limits.new_apps && self.days.first_key_value().is_some_and(|(first, _)| *first < today) {
             let names = new.iter().filter_map(|id| self.apps.get(id));
-            texts.extend(names.map(|app| format!("{} uses the network for the first time.", app.name)));
+            texts.extend(names.map(|app| tr!("%1 uses the network for the first time.", app.name)));
         }
         let told = &mut self.told;
         // Those of other days don't matter any more.
         told.retain(|key| {
             [format!("d{today}"), format!("m{month}")].iter().any(|start| key.starts_with(start))
         });
-        let mut check = |key: String, used: Bytes, limit: u32, what: &str, when: &str| {
+        let mut check = |key: String, used: Bytes, limit: u32, what: &str, is_month: bool| {
             if limit > 0 && used.0 + used.1 >= u64::from(limit) * 1_000_000_000 && told.insert(key) {
-                texts.push(format!(
-                    "{what} used {} {when}. You wanted to know at {limit} GB.",
-                    size(used.0 + used.1)
-                ));
+                let used = size(used.0 + used.1);
+                texts.push(if is_month {
+                    tr!("%1 used %2 this month. You wanted to know at %3 GB.", what, used, limit)
+                } else {
+                    tr!("%1 used %2 today. You wanted to know at %3 GB.", what, used, limit)
+                });
             }
         };
         if let Some(day) = self.days.get(&today) {
-            check(format!("d{today}:{}", limits.day), day.all, limits.day, "This computer", "today");
+            check(format!("d{today}:{}", limits.day), day.all, limits.day, tr!("This computer"), false);
             for (id, bytes) in &day.apps {
                 let name = self.apps.get(id).map_or(id, |app| &app.name);
-                check(format!("d{today}:{}:{id}", limits.app), *bytes, limits.app, name, "today");
+                check(format!("d{today}:{}:{id}", limits.app), *bytes, limits.app, name, false);
             }
         }
         let sum = self.days.range(month..=today).fold((0, 0), |mut sum, (_, day)| {
             plus(&mut sum, day.all);
             sum
         });
-        check(format!("m{month}:{}", limits.month), sum, limits.month, "This computer", "this month");
+        check(format!("m{month}:{}", limits.month), sum, limits.month, tr!("This computer"), true);
         texts
     }
 

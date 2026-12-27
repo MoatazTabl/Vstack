@@ -13,7 +13,7 @@ Every module can be turned off, and works without the others.
 
 | Module | What it does | Status |
 |---|---|---|
-| Clipboard | History, search, preview, pasting in order | Works on KDE. Early versions on Windows and macOS |
+| Clipboard | History, search, preview, pasting in order | Works on KDE and GNOME. Early versions on Windows and macOS |
 | Network speed | Which apps are downloading or uploading, and how fast | Works on KDE and GNOME. Not tried on real Windows and macOS |
 | File shelf | Holds files, images, text and links while you go where they belong | Milestone 7 |
 | LocalSend | Sends to and receives from phones and computers nearby | Milestone 8 |
@@ -97,8 +97,8 @@ On macOS the clipboard needs a timer, four times a second: the system tells nobo
 - Split `crates/app` into the shell and the clipboard module, without changing what the user sees. Done.
 - The three states, with a test that a module which is off costs nothing. Done, but switching was not tried on Windows so far.
 - A page in the settings to turn modules on and off. New modules start off after an update. Done.
-- Shared settings: on which screen, light or dark, how see-through, and hiding while a game or a video fills the screen.
-- Translations, with Arabic.
+- Shared settings: on which screen, light or dark, how see-through, and no drop while a game or a video fills the screen. Done. Not tried on real Windows and macOS. The popup still opens over a game when the shortcut is pressed. Only KDE can blur what is behind a window, so only it has the choice of how see-through.
+- Translations, with Arabic, written from the right. Done. A native speaker should still read all texts once.
 
 **Done when** the clipboard works as before, opens as fast, and needs no more memory.
 
@@ -334,11 +334,11 @@ What the module can do, and what is left. It is the same on every system; what c
 
 ### Images, files and full view
 
-**Images** (done on KDE)
+**Images** (done)
 - Saved and pasted byte for byte, never resized or recompressed.
 - Each is a file beside the database. The full image is loaded only when pasting or viewing.
 
-**Files** (done on KDE)
+**Files** (done)
 - Pasted with their exact name, type and path. Vstack stores where the file is, not its contents.
 - A file that was moved or deleted is marked.
 - A cut file is pasted from history as a copy, never moved.
@@ -351,16 +351,16 @@ What the module can do, and what is left. It is the same on every system; what c
 **Edit before pasting** (done)
 - Text can be edited in the full view. The edit is saved as a new copy, so the original stays exact.
 
-**Filter by type** (done on KDE, as tabs)
+**Filter by type** (done, as tabs)
 - One key switches between all, text, links, images and files. It works together with search, which finds old links, images and files too.
 
-**Small actions** (done on KDE)
+**Small actions** (done)
 - Open a link, show a color next to its code, and remove tracking codes from a web address.
 - Show a link or text as a QR code, for a phone.
 - Save an image as a file, or paste the path of one, for programs in a terminal.
 - All of it works offline. Only opening a link starts another app.
 
-**Size limit** (done on KDE)
+**Size limit** (done)
 - 50 MB per copy, instead of 100 KB.
 
 **Less memory**
@@ -372,13 +372,13 @@ Tinted glass, one color per kind of copy, and a preview that drips out of the li
 
 **Done:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
 
-**Timeline** (done on KDE)
+**Timeline** (done)
 - Scroll back through the history by day, with a heading for each day.
-- Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind. Done on KDE.
+- Each copy shows the icon of the app it came from, where the system tells which app that is. Otherwise it keeps the icon of its kind. Done.
 - The KDE version already saves the app's name and the time of each copy. Copies from before that have no app.
 
 **Copy feedback**
-- A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused. Done on KDE.
+- A tiny droplet beside the pointer when a copy is saved. Nothing appears for copies that are skipped, such as passwords, or while paused. Done.
 - It never takes the focus or a click, and it doesn't move if animations are turned off in the system.
 - On KDE a small KWin script tells where the pointer is. On Wayland an app only learns that while its own window is under it, so other systems need their own way.
 

@@ -8,7 +8,7 @@ Item {
 
     height: 36
 
-    Image {
+    Picture {
         asynchronous: true
         height: 22
         source: root.app?.icon ? "image://app/" + encodeURIComponent(root.app.icon) : ""

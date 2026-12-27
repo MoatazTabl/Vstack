@@ -6,7 +6,7 @@ Sheet {
     id: root
 
     panelHeight: 506 + (tray.visible ? 34 : 0)
-    title: "Welcome to Vstack"
+    title: qsTr("Welcome to Vstack")
 
     Component.onDestruction: Ui.stopRecording()
 
@@ -45,7 +45,7 @@ Sheet {
     Label {
         color: Theme.second
         height: 20
-        text: "Copy as usual. Everything is kept here, so you can paste it again later."
+        text: qsTr("Copy as usual. Everything is kept here, so you can paste it again later.")
         x: 30
         y: 46
     }
@@ -63,7 +63,7 @@ Sheet {
     ShortcutNote {
         id: note
 
-        idle: "Press it now to try it. Press it again to close the list."
+        idle: qsTr("Press it now to try it. Press it again to close the list.")
         y: opening.y + opening.height
 
         onForced: root.forceActiveFocus()
@@ -83,27 +83,27 @@ Sheet {
 
             Hint {
                 keyName: "Enter"
-                label: "Paste"
+                label: qsTr("Paste")
             }
             Hint {
-                keyName: "Any letter"
-                label: "Search"
+                keyName: qsTr("Any letter")
+                label: qsTr("Search")
             }
             Hint {
                 keyName: "Shift+Enter"
-                label: "Paste without formatting"
+                label: qsTr("Paste without formatting")
             }
             Hint {
                 keyName: "Tab"
-                label: "More actions"
+                label: qsTr("More actions")
             }
             Hint {
                 keyName: `${Ui.control}+P`
-                label: "Pin, so it always stays"
+                label: qsTr("Pin, so it always stays")
             }
             Hint {
                 keyName: "Right"
-                label: "Preview"
+                label: qsTr("Preview")
             }
         }
     }
@@ -122,7 +122,7 @@ Sheet {
         color: Theme.second
         height: 44
         size: 12
-        text: "Your copies stay on this computer, but they are not encrypted. In the settings you can exclude apps whose copies should never be saved."
+        text: qsTr("Your copies stay on this computer, but they are not encrypted. In the settings you can exclude apps whose copies should never be saved.")
         width: 520
         wrapMode: Text.Wrap
         x: 30
@@ -147,7 +147,7 @@ Sheet {
         Label {
             height: 32
             size: 12
-            text: "Your panels have no system tray, so there is no icon. The settings also open from the list, with the button beside the search."
+            text: qsTr("Your panels have no system tray, so there is no icon. The settings also open from the list, with the button beside the search.")
             width: 506
             wrapMode: Text.Wrap
             x: 44
@@ -155,7 +155,7 @@ Sheet {
     }
     Button {
         height: 32
-        text: "Settings"
+        text: qsTr("Settings")
         width: 90
         x: 358
         y: root.panelHeight - 46
@@ -168,7 +168,7 @@ Sheet {
     Button {
         height: 32
         strong: true
-        text: "Done"
+        text: qsTr("Done")
         width: 90
         x: 460
         y: root.panelHeight - 46

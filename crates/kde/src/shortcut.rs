@@ -1,6 +1,7 @@
 //! The global shortcut. KDE keeps it, and knows those of all other programs.
 
 use std::thread::{self, JoinHandle};
+use vstack_app::tr;
 
 use futures_util::StreamExt;
 use zbus::{Connection, proxy};
@@ -160,9 +161,9 @@ async fn take(shortcuts: &ShortcutsProxy<'_>, keys: &Keys) -> zbus::Result<()> {
     let current = used(&shortcuts.keys(&ACTION).await?);
     if current.iter().all(|key| OLD_SHORTCUTS.contains(key)) {
         if release(shortcuts, &KLIPPER, &used(keys)).await? {
-            notify(
-                "Meta+V now opens Vstack instead of KDE's own clipboard history. You can change that in Vstack's settings.",
-            );
+            notify(tr!(
+                "Meta+V now opens Vstack instead of KDE's own clipboard history. You can change that in Vstack's settings."
+            ));
         }
         shortcuts.set_keys(&ACTION, keys, SET_PRESENT | NO_AUTOLOADING).await?;
     }

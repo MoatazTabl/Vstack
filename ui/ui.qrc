@@ -38,6 +38,10 @@
     <file>Icon.qml</file>
     <file>Pill.qml</file>
     <file>QrCode.qml</file>
+    <file>ar.json</file>
+    <file>en.json</file>
+    <file>Flip.qml</file>
+    <file>Picture.qml</file>
     <file>honey.mjs</file>
     <file alias="packs.mjs">packs.mjs</file>
     <file alias="position.mjs">position.mjs</file>

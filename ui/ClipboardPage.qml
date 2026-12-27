@@ -12,7 +12,7 @@ Item {
 
     Label {
         height: 28
-        text: root.isPaused ? "Paused: copies are not saved" : Ui.settings.count ?? ""
+        text: root.isPaused ? qsTr("Paused: copies are not saved") : Ui.settings.count ?? ""
         weight: 600
         x: 8
     }
@@ -24,7 +24,7 @@ Item {
             color: Theme.second
             height: 28
             size: 12
-            text: "Open anywhere with"
+            text: qsTr("Open anywhere with")
             visible: keys.shortcut !== 0
         }
         KeyCaps {
@@ -36,7 +36,7 @@ Item {
         }
         Button {
             strong: root.isPaused
-            text: root.isPaused ? "Resume" : "Pause"
+            text: root.isPaused ? qsTr("Resume") : qsTr("Pause")
             width: 76
 
             onClicked: Ui.call({
@@ -87,7 +87,7 @@ Item {
                     color: Theme.imageInk
                     height: parent.height
                     size: 12
-                    text: "On the clipboard"
+                    text: qsTr("On the clipboard")
                     visible: root.taken === row.copy.id
                     weight: 600
                 }
@@ -113,7 +113,7 @@ Item {
         Label {
             anchors.centerIn: parent
             color: Theme.second
-            text: "What you copy appears here"
+            text: qsTr("What you copy appears here")
             visible: list.count === 0
         }
     }

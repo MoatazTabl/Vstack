@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vstack_logic::usage::Limits;
+use vstack_logic::words;
 
 use crate::modules::Modules;
 use crate::{App, state};
@@ -21,6 +22,38 @@ pub enum Theme {
     Dark,
 }
 
+/// The language of all texts.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// The one of the system, or English if there are no texts in that.
+    #[default]
+    System,
+    English,
+    Arabic,
+}
+
+impl Language {
+    /// Use it from now on.
+    pub fn speak(self) {
+        words::use_arabic(match self {
+            Self::System => crate::ui::system_is_arabic(),
+            Self::English => false,
+            Self::Arabic => true,
+        });
+    }
+}
+
+/// How much of what is behind the panels can be seen, where the system can blur that.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Glass {
+    Clear,
+    #[default]
+    Normal,
+    Solid,
+}
+
 /// What to do about new versions, where Vstack updates itself.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -34,12 +67,18 @@ pub enum Updates {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Settings {
+    pub language: Language,
     pub theme: Theme,
     /// The colours: the name of a pack in `ui/packs.mjs`, or `own:` and the name of a file of the user.
     pub pack: String,
+    pub glass: Glass,
+    /// The name of the screen for the popup. Empty for the one with the mouse, which is also used if it isn't there.
+    pub screen: String,
     pub animations: bool,
     /// Show a drop beside the pointer when something is copied.
     pub drop: bool,
+    /// But not while a game or a video fills the screen.
+    pub quiet: bool,
     pub updates: Updates,
     /// Copies from these apps are never saved.
     pub excluded: Vec<App>,
@@ -51,10 +90,14 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::System,
             theme: Theme::System,
             pack: "vstack".into(),
+            glass: Glass::Normal,
+            screen: String::new(),
             animations: true,
             drop: true,
+            quiet: true,
             updates: Updates::Install,
             excluded: Vec::new(),
             modules: Modules::default(),
@@ -128,6 +171,10 @@ mod tests {
         let mut changed = Settings {
             theme: Theme::Light,
             pack: "nord".into(),
+            language: Language::Arabic,
+            glass: Glass::Clear,
+            screen: "HDMI-A-1".into(),
+            quiet: false,
             drop: false,
             updates: Updates::Tell,
             ..Settings::default()

@@ -13,7 +13,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{Connection, ObjectPath, OwnedVariant, Variant, connection, fdo, interface};
 
 use vstack_app::pause::{Left, Pause};
-use vstack_app::{Mailbox, News, Picked, lock};
+use vstack_app::{Mailbox, News, Picked, lock, tr, words};
 
 use crate::state;
 
@@ -193,9 +193,9 @@ impl Item {
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Vec<Picture>, String, String) {
         let text = match self.clipboard.saving() {
-            Saving::Off => "The clipboard is turned off",
-            Saving::On => "Clipboard history",
-            Saving::Paused(_) => "Paused, not saving copies",
+            Saving::Off => tr!("The clipboard is turned off"),
+            Saving::On => tr!("Clipboard history"),
+            Saving::Paused(_) => tr!("Paused, not saving copies"),
         };
         (String::new(), Vec::new(), "Vstack".into(), text.into())
     }
@@ -248,18 +248,18 @@ fn entries(parent: i32, saving: Saving) -> Vec<i32> {
 fn look(id: i32, saving: Saving) -> Values {
     let values: Vec<(&str, Variant)> = match id {
         _ if LINES.contains(&id) => vec![("type", "separator".into())],
-        CLEAR => vec![("label", "Clear all".into()), ("children-display", "submenu".into())],
+        CLEAR => vec![("label", tr!("Clear all").into()), ("children-display", "submenu".into())],
         0 => vec![("children-display", "submenu".into())],
         _ => {
             let label = match id {
-                HOME => "Open Toolbelt",
-                OPEN => "Clipboard history",
-                PAUSE => "Pause for 10 minutes",
-                KEEP if matches!(saving, Saving::Paused(_)) => "Keep paused",
-                KEEP => "Pause until I resume",
-                RESUME => "Resume",
-                REALLY_CLEAR => "Delete everything that isn't pinned",
-                SETTINGS => "Settings…",
+                HOME => tr!("Open Toolbelt"),
+                OPEN => tr!("Clipboard history"),
+                PAUSE => tr!("Pause for 10 minutes"),
+                KEEP if matches!(saving, Saving::Paused(_)) => tr!("Keep paused"),
+                KEEP => tr!("Pause until I resume"),
+                RESUME => tr!("Resume"),
+                REALLY_CLEAR => tr!("Delete everything that isn't pinned"),
+                SETTINGS => tr!("Settings…"),
                 _ => "",
             };
             vec![("label", label.into())]
@@ -304,7 +304,7 @@ impl Menu {
 
     #[zbus(property)]
     fn text_direction(&self) -> &str {
-        "ltr"
+        if words::is_arabic() { "rtl" } else { "ltr" }
     }
 
     #[zbus(property)]

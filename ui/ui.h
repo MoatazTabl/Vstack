@@ -41,6 +41,8 @@ void stopRecording();
 QIcon systemIcon(const QString &path);
 /// Bring a window that is shown to the front, and give it the keys.
 void comeToFront(QWindow *window);
+/// The texts are in another language now. Those of the interface change by themselves.
+void languageChanged();
 bool canBlur();
 /// Blur what is behind this part of the window.
 void blurBehind(QWindow *window, const QRegion &region);

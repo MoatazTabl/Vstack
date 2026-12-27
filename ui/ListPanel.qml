@@ -30,7 +30,7 @@ Glass {
     readonly property int count: Ui.rows.count
     readonly property var current: Ui.rows.revision >= 0 && selected < count ? Ui.rows.get(selected) : null
     readonly property int fullHeight: acting ? 102 + 38 * actions.names.length : info.empty ? (undoable ? 370 : 340) : Theme.clipsY + Math.max(Theme.pitch, Math.min(Ui.rows.height, Theme.clipsHeight)) + Theme.footerHeight
-    readonly property var tabs: ["All", "Text", "Code", "Links", "Images", "Files", "Pinned"]
+    readonly property var tabs: [qsTr("All"), qsTr("Text"), qsTr("Code"), qsTr("Links"), qsTr("Images"), qsTr("Files"), qsTr("Pinned")]
     readonly property var tabColors: [Theme.strong, Theme.strong, Theme.code, Theme.link, Theme.image, Theme.file, Theme.strong]
     readonly property var tabInks: [Theme.strong, Theme.strong, Theme.codeInk, Theme.linkInk, Theme.imageInk, Theme.fileInk, Theme.strong]
     readonly property var tabWidths: [32, 38, 42, 44, 56, 44, 56]
@@ -122,7 +122,7 @@ Glass {
             color: Theme.hint
             height: 22
             size: 15
-            text: "Search clipboard"
+            text: qsTr("Search clipboard")
             visible: !input.text && !input.preeditText
             x: 42
             y: 12
@@ -130,7 +130,7 @@ Glass {
         TextInput {
             id: input
 
-            Accessible.name: "Search clipboard"
+            Accessible.name: qsTr("Search clipboard")
             Accessible.role: Accessible.EditableText
             Keys.forwardTo: [panel.keyTarget]
             clip: true
@@ -138,6 +138,7 @@ Glass {
             focus: true
             font.family: Theme.sans
             font.pixelSize: 15
+            horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
             height: 40 // Arabic letters need more than Latin ones
             selectByMouse: true
             selectedTextColor: Theme.dark
@@ -158,6 +159,10 @@ Glass {
                     width: 1.5
                     y: (input.cursorRectangle.height - height) / 2
                 }
+            }
+
+            transform: Flip {
+                item: input
             }
 
             onTextEdited: panel.searched(text)
@@ -225,7 +230,7 @@ Glass {
             }
         }
         Pill {
-            Accessible.name: "Settings"
+            Accessible.name: qsTr("Settings")
             backHover: Theme.quiet
             height: 26
             visible: !input.text
@@ -243,7 +248,7 @@ Glass {
             }
         }
         Pill {
-            Accessible.name: "Pause for 10 minutes"
+            Accessible.name: qsTr("Pause for 10 minutes")
             backHover: Theme.quiet
             height: 26
             visible: panel.pause < 0 && !input.text
@@ -265,7 +270,7 @@ Glass {
             height: 26
             ink: Theme.second
             size: 11
-            text: "Clear all"
+            text: qsTr("Clear all")
             visible: panel.info.clearable && !input.text
             width: 62
             x: 258
@@ -450,7 +455,7 @@ Glass {
             color: Theme.second
             height: 20
             horizontalAlignment: Text.AlignHCenter
-            text: "Nothing matches. Try another word or tab."
+            text: qsTr("Nothing matches. Try another word or tab.")
             visible: panel.count === 0 && !panel.info.empty
             width: Theme.clipWidth
             x: 8
@@ -477,7 +482,7 @@ Glass {
             Label {
                 height: 26
                 size: 18
-                text: "Nothing copied yet"
+                text: qsTr("Nothing copied yet")
                 weight: 600
                 x: 20
                 y: 250
@@ -487,7 +492,7 @@ Glass {
                 lineHeight: 20
                 lineHeightMode: Text.FixedHeight
                 size: 13
-                text: "Copy some text, an image or a file and it will appear here."
+                text: qsTr("Copy some text, an image or a file and it will appear here.")
                 width: 270
                 wrapMode: Text.Wrap
                 x: 20

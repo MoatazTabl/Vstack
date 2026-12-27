@@ -5,7 +5,7 @@ Rectangle {
     id: root
 
     property alias text: input.text
-    property string hint: "Search"
+    property string hint: qsTr("Search")
 
     border.color: Theme.focus
     border.width: input.activeFocus ? 2 : 0
@@ -36,8 +36,13 @@ Rectangle {
         selectedTextColor: Theme.dark
         selectionColor: Theme.link
         verticalAlignment: TextInput.AlignVCenter
+        horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
         width: parent.width - 24
         x: 12
+
+        transform: Flip {
+            item: input
+        }
 
         // The second time it closes the window, as everywhere.
         Keys.onEscapePressed: event => {

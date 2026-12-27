@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use vstack_app::tr;
 
 use serde::Deserialize;
 use vstack_app::copy::Origin;
@@ -197,9 +198,9 @@ extern "C" fn look() {
     match step {
         Step::Wait => qt::later(LOOK, look),
         Step::Press if qt::may_paste() => qt::paste(),
-        Step::Press => qt::notify(
-            "Vstack may not paste yet, so press Cmd+V. To change that, allow it in System Settings, under Privacy & Security, Accessibility.",
-        ),
+        Step::Press => qt::notify(tr!(
+            "Vstack may not paste yet, so press Cmd+V. To change that, allow it in System Settings, under Privacy & Security, Accessibility."
+        )),
         Step::GiveUp => desktop().news.send(News::NotPasted),
     }
 }
@@ -254,9 +255,9 @@ impl Vstack {
             history::run(here, Queue::open(file), &requested, &searches, &news);
         });
         if desktop().keys.start() {
-            qt::notify(
-                "Win+V now opens Vstack instead of the clipboard history of Windows. You can change that in Vstack's settings.",
-            );
+            qt::notify(tr!(
+                "Win+V now opens Vstack instead of the clipboard history of Windows. You can change that in Vstack's settings."
+            ));
         }
         qt::watch(true);
         show_pause();
@@ -311,7 +312,7 @@ impl System for Vstack {
 
     fn find_pointer(&self) {
         let (x, y) = qt::mouse();
-        desktop().news.send(News::Pointer(x, y));
+        desktop().news.send(News::Pointer(x, y, qt::is_covered()));
     }
 
     fn pause_changed(&self) {

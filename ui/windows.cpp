@@ -18,6 +18,7 @@
 #include <dwmapi.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
+#include <shellapi.h>
 
 const char *const systemName = "Windows";
 
@@ -218,6 +219,12 @@ void adjustWindow(QWindow *window, bool isOverlay) {
     DwmSetWindowAttribute(handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &noRounding, sizeof noRounding);
     const BOOL noAnimation = TRUE;
     DwmSetWindowAttribute(handle, DWMWA_TRANSITIONS_FORCEDISABLED, &noAnimation, sizeof noAnimation);
+}
+
+bool isCovered() {
+    QUERY_USER_NOTIFICATION_STATE state;
+    return SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+           (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE);
 }
 
 bool isCalm() {

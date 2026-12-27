@@ -1,6 +1,7 @@
 //! The clipboard module: what happens when the user does something with the history, or when there is news of it.
 //! It only exists while the module is on.
 
+use crate::tr;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -249,7 +250,7 @@ impl Clipboard {
             News::NotPasted => {
                 eprintln!("vstack: nothing was pasted: the window did not get the focus back");
                 system().notify(
-                    "Nothing was pasted, because the window is not in front anymore. The copy is on the clipboard.",
+                    tr!("Nothing was pasted, because the window is not in front anymore. The copy is on the clipboard."),
                 );
                 return false;
             }
@@ -293,8 +294,9 @@ impl Clipboard {
             }
             News::Pinned(id) => self.list.set_pinned(&id, true),
             News::Damaged(path) => {
-                system().notify(&format!(
-                    "The history file was damaged, so Vstack started a new one. The old file is kept: {path}"
+                system().notify(&tr!(
+                    "The history file was damaged, so Vstack started a new one. The old file is kept: %1",
+                    path
                 ));
                 // The new file is empty, but the latest copies are still here.
                 self.list.refill().into_iter().for_each(|change| self.change(Some(change)));
@@ -512,7 +514,7 @@ impl Clipboard {
                 let ordered = &self.ordered;
                 self.sequence.keep(|item| is_complete(item) || ordered.contains_key(&item.id));
                 if !self.offer_next() {
-                    system().notify("Those copies could not be loaded.");
+                    system().notify(tr!("Those copies could not be loaded."));
                 }
             }
             Call::Pause => self.change_pause(Pause::start),
@@ -654,7 +656,7 @@ impl Clipboard {
         }
         let item = self.full.as_ref().filter(|full| full.id == id).unwrap_or(item);
         if !item.large.is_empty() {
-            system().notify("That copy is too long to be edited.");
+            system().notify(tr!("That copy is too long to be edited."));
             return Value::Null;
         }
         if is_complete(item) {
@@ -670,7 +672,7 @@ impl Clipboard {
             Ok(item) => item,
             Err(error) => {
                 eprintln!("vstack: an edited copy can't be pasted: {error}");
-                system().notify("The edited copy could not be pasted.");
+                system().notify(tr!("The edited copy could not be pasted."));
                 return self.messages.push(json!({"close": true}));
             }
         };
@@ -728,7 +730,7 @@ impl Clipboard {
             Paste::Path => match lend(&item.id, &files) {
                 Some(path) => Some(path),
                 None => {
-                    system().notify("The image could not be written to a file.");
+                    system().notify(tr!("The image could not be written to a file."));
                     return self.messages.push(json!({"close": true}));
                 }
             },
@@ -760,7 +762,7 @@ impl Clipboard {
             if let Some((item, files)) = item {
                 self.offer(item, files, &how);
             } else {
-                system().notify("That copy could not be loaded.");
+                system().notify(tr!("That copy could not be loaded."));
                 self.messages.push(json!({"close": true}));
             }
         } else if let Some((item, _)) = item {
@@ -782,13 +784,13 @@ fn lend(id: &str, files: &Files) -> Option<String> {
 fn save(id: String, time: String) {
     thread::spawn(move || {
         let Some((mime, image)) = large::image(&id) else {
-            return system().notify("That image could not be loaded.");
+            return system().notify(tr!("That image could not be loaded."));
         };
         match export::save(&image, &mime, &time) {
-            Ok(path) => system().notify(&format!("The image was saved: {}", path.display())),
+            Ok(path) => system().notify(&tr!("The image was saved: %1", path.display())),
             Err(error) => {
                 eprintln!("vstack: an image can't be saved: {error}");
-                system().notify("The image could not be saved.");
+                system().notify(tr!("The image could not be saved."));
             }
         }
     });

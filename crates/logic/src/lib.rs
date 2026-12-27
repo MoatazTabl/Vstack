@@ -19,3 +19,4 @@ pub mod speed;
 pub mod state;
 pub mod traffic;
 pub mod usage;
+pub mod words;

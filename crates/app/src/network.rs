@@ -1,6 +1,7 @@
 //! The network module. While it is on, it counts what is used and saves that for each day. Often enough to show a
 //! speed only while its page is visible.
 
+use crate::tr;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -260,8 +261,8 @@ fn save_table(usage: &Usage) {
             },
         );
     system().notify(&match saved {
-        Ok(file) => format!("Saved as {}", file.display()),
-        Err(error) => format!("The network use could not be saved: {error}"),
+        Ok(file) => tr!("Saved as %1", file.display()),
+        Err(error) => tr!("The network use could not be saved: %1", error),
     });
 }
 

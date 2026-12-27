@@ -6,9 +6,9 @@ About {
     id: root
 
     accent: Theme.link
-    more: "Opens your copies beside the pointer"
+    more: qsTr("Opens your copies beside the pointer")
     path: "M1.500 4h13v8.500h-13zM4.500 7h.010M8 7h.010M11.500 7h.010M5.500 10h5"
-    title: "Shortcut"
+    title: qsTr("Shortcut")
 
     KeyCaps {
         anchors.right: change.left
@@ -23,7 +23,7 @@ About {
         color: Theme.linkInk
         height: 28
         size: 12
-        text: "Press the new keys…"
+        text: qsTr("Press the new keys…")
         visible: Ui.recording
         weight: 500
         y: 12
@@ -31,7 +31,7 @@ About {
     Button {
         id: change
 
-        text: Ui.recording ? "Cancel" : "Change"
+        text: Ui.recording ? qsTr("Cancel") : qsTr("Change")
         width: 74
         x: root.width - width - 14
         y: 12

@@ -46,16 +46,16 @@ Item {
 
         About {
             accent: Theme.file
-            more: "Copies made in these apps are ignored"
+            more: qsTr("Copies made in these apps are ignored")
             path: "M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM3.800 3.800l8.400 8.400"
-            title: "Excluded apps"
+            title: qsTr("Excluded apps")
             width: parent.width
             y: 6
         }
         Button {
             id: add
 
-            text: "Add app"
+            text: qsTr("Add app")
             width: 78
             x: root.width - width - 14
             y: 18
@@ -64,9 +64,10 @@ Item {
         }
         Label {
             color: Theme.second
-            height: 40
+            height: 56 // Arabic lines need more than Latin ones
             size: 12
-            text: "None yet. What you copy in a password manager is hidden and deleted after a minute, as long as \"Hide passwords and keys\" is on."
+            verticalAlignment: Text.AlignTop
+            text: qsTr("None yet. What you copy in a password manager is hidden and deleted after a minute, as long as \"Hide passwords and keys\" is on.")
             visible: root.excluded.length === 0
             width: root.width - 76
             wrapMode: Text.Wrap
@@ -90,9 +91,9 @@ Item {
                 width: ListView.view.width
 
                 Button {
-                    Accessible.name: `Save copies from ${row.modelData.name} again`
+                    Accessible.name: qsTr("Save copies from %1 again").arg(row.modelData.name)
                     height: 26
-                    text: "Remove"
+                    text: qsTr("Remove")
                     width: 72
                     x: row.width - width - 14
                     y: 5
@@ -121,7 +122,7 @@ Item {
             color: Theme.hint
             height: 40
             size: 14
-            text: "Search apps"
+            text: qsTr("Search apps")
             visible: !search.text && !search.preeditText
             x: 46
             y: 6
@@ -129,7 +130,7 @@ Item {
         TextInput {
             id: search
 
-            Accessible.name: "Search apps"
+            Accessible.name: qsTr("Search apps")
             Accessible.role: Accessible.EditableText
             activeFocusOnTab: true
             clip: true
@@ -137,6 +138,7 @@ Item {
             font.family: Theme.sans
             font.pixelSize: 14
             height: 40
+            horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
             selectByMouse: true
             selectedTextColor: Theme.dark
             selectionColor: Theme.link
@@ -145,6 +147,10 @@ Item {
             x: 46
             y: 6
 
+            transform: Flip {
+                item: search
+            }
+
             Keys.onDownPressed: list.incrementCurrentIndex()
             Keys.onEscapePressed: root.pick(false)
             Keys.onReturnPressed: root.choose(root.matches[list.currentIndex])
@@ -152,7 +158,7 @@ Item {
             onTextEdited: list.currentIndex = 0
         }
         Button {
-            text: "Cancel"
+            text: qsTr("Cancel")
             width: 74
             x: root.width - width - 14
             y: 12
@@ -195,9 +201,9 @@ Item {
                 Label {
                     color: Theme.second
                     height: 36
-                    horizontalAlignment: Text.AlignRight
+                    horizontalAlignment: Theme.end
                     size: 11
-                    text: choice.modelData.open ? "Open now" : ""
+                    text: choice.modelData.open ? qsTr("Open now") : ""
                     width: 90
                     x: choice.width - 110
                 }
@@ -215,7 +221,7 @@ Item {
             color: Theme.second
             height: 20
             horizontalAlignment: Text.AlignHCenter
-            text: "No app with that name"
+            text: qsTr("No app with that name")
             visible: list.count === 0 && search.text
             width: root.width
             y: 64

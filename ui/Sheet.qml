@@ -44,7 +44,7 @@ Item {
             y: 18
         }
         Pill {
-            Accessible.name: "Close"
+            Accessible.name: qsTr("Close")
             back: Theme.over(0.08)
             height: 32
             width: 32

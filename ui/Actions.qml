@@ -10,24 +10,24 @@ Item {
     readonly property color accent: Theme.solid(copy)
     readonly property var names: copy?.kind === "image" ? ["path", "save", "pin", "delete"] : [...(copy?.kind === "link" ? ["open"] : []), ...(copy?.tracked ? ["clean"] : []), ...(copy?.secret ? [] : ["special"]), "plain", ...(copy?.kind === "file" ? [] : ["edit"]), ...(copy?.secret ? ["show"] : ["text", "code"].includes(copy?.kind) ? ["hide"] : []), ...(copy?.kind === "file" || copy?.secret ? [] : ["qr"]), "pin", "delete"]
     readonly property var labels: ({
-            open: "Open in the browser",
-            clean: "Paste without tracking",
+            open: qsTr("Open in the browser"),
+            clean: qsTr("Paste without tracking"),
             special: ({
-                    text: "Paste in capitals",
-                    code: "Paste on one line",
-                    link: "Paste without https",
-                    color: "Paste as RGB",
-                    file: "Paste the name"
+                    text: qsTr("Paste in capitals"),
+                    code: qsTr("Paste on one line"),
+                    link: qsTr("Paste without https"),
+                    color: qsTr("Paste as RGB"),
+                    file: qsTr("Paste the name")
                 })[copy?.kind] ?? "",
-            path: "Paste as file path",
-            save: "Save as file",
-            plain: copy?.kind === "file" ? "Paste the path" : "Paste as plain text",
-            edit: "Edit before pasting",
-            qr: "Show QR code",
-            show: "Not a password",
-            hide: "It's a password",
-            pin: copy?.pinned ? "Unpin" : "Pin",
-            "delete": "Delete"
+            path: qsTr("Paste as file path"),
+            save: qsTr("Save as file"),
+            plain: copy?.kind === "file" ? qsTr("Paste the path") : qsTr("Paste as plain text"),
+            edit: qsTr("Edit before pasting"),
+            qr: qsTr("Show QR code"),
+            show: qsTr("Not a password"),
+            hide: qsTr("It's a password"),
+            pin: copy?.pinned ? qsTr("Unpin") : qsTr("Pin"),
+            "delete": qsTr("Delete")
         })
 
     signal back
@@ -49,6 +49,7 @@ Item {
     }
     Icon {
         path: "M10 3 5 8l5 5"
+        points: true
         stroke: 1.7
         x: 18
         y: 14
@@ -56,7 +57,7 @@ Item {
     MouseArea {
         id: backMouse
 
-        Accessible.name: "Back"
+        Accessible.name: qsTr("Back")
         Accessible.role: Accessible.Button
         height: 36
         hoverEnabled: true
@@ -69,7 +70,7 @@ Item {
     Label {
         height: 18
         size: 14
-        text: "Actions"
+        text: qsTr("Actions")
         weight: 600
         x: 46
         y: 13
@@ -139,7 +140,7 @@ Item {
                     anchors.fill: parent
                     anchors.rightMargin: 14
                     color: action.chosen ? action.ink : Theme.hint
-                    horizontalAlignment: Text.AlignRight
+                    horizontalAlignment: Theme.end
                     size: 11
                     text: ({
                             open: `${Ui.control}+O`,

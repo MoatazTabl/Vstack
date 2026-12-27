@@ -13,9 +13,9 @@ Item {
     property var past: []
     // Why there are no apps.
     readonly property string unknown: ({
-            linux: "Linux doesn't tell which app it is. If the system was just updated, restart the computer",
-            windows: "Windows only tells administrators which app it is"
-        })[Qt.platform.os] ?? "This system doesn't tell which app it is"
+            linux: qsTr("Linux doesn't tell which app it is. If the system was just updated, restart the computer"),
+            windows: qsTr("Windows only tells administrators which app it is")
+        })[Qt.platform.os] ?? qsTr("This system doesn't tell which app it is")
     readonly property real most: past.reduce((most, one) => Math.max(most, one[0], one[1]), 1000)
     // Only this day of them, or 0, and only this app in the graph.
     property int day: 0
@@ -68,7 +68,7 @@ Item {
     }
     function dateOf(day: int): string {
         // At noon, which is the same day almost everywhere.
-        return new Date((day - 2440587.5) * 86400000).toLocaleDateString(Qt.locale("en_US"), "ddd, d MMM");
+        return new Date((day - 2440587.5) * 86400000).toLocaleDateString(Theme.locale, "ddd, d MMM");
     }
     // As sizes are written elsewhere
     function speed(bytes: real): string {
@@ -149,13 +149,13 @@ Item {
 
         Speed {
             accent: Theme.link
-            name: "Download"
+            name: qsTr("Download")
             value: root.now.down ?? "…"
             y: 4
         }
         Speed {
             accent: Theme.file
-            name: "Upload"
+            name: qsTr("Upload")
             value: root.now.up ?? "…"
             x: 150
             y: 4
@@ -233,26 +233,26 @@ Item {
             x: 16
 
             Result {
-                name: "Latency"
+                name: qsTr("Latency")
                 value: root.test.latency ?? ""
                 width: 70
             }
             Result {
-                name: "When busy"
+                name: qsTr("When busy")
                 value: root.test.loaded ?? ""
                 width: 82
             }
             Result {
-                name: "Jitter"
+                name: qsTr("Jitter")
                 value: root.test.jitter ?? ""
                 width: 66
             }
             Result {
-                name: "Download"
+                name: qsTr("Download")
                 value: root.test.down ?? ""
             }
             Result {
-                name: "Upload"
+                name: qsTr("Upload")
                 value: root.test.up ?? ""
             }
         }
@@ -260,7 +260,7 @@ Item {
             color: Theme.second
             height: 64
             size: 12
-            text: root.test.trouble ? "The test failed: " + root.test.trouble : "Takes about 20 seconds, and loads as much as it can. Cloudflare sees your IP address"
+            text: root.test.trouble ? qsTr("The test failed: %1").arg(root.test.trouble) : qsTr("Takes about 20 seconds, and loads as much as it can. Cloudflare sees your IP address")
             visible: !results.visible
             width: parent.width - 140
             wrapMode: Text.Wrap
@@ -270,9 +270,9 @@ Item {
             anchors.right: button.right
             color: Theme.hint
             height: 14
-            horizontalAlignment: Text.AlignRight
+            horizontalAlignment: Theme.end
             size: 10
-            text: (root.test.stalled ? `Stood still for ${root.test.stalled} · ` : "") + (root.test.at ? new Date(root.test.at * 1000).toLocaleString(Qt.locale("en_US"), "d MMM, h:mm AP") : "")
+            text: (root.test.stalled ? qsTr("Stood still for %1").arg(root.test.stalled) + " · " : "") + (root.test.at ? new Date(root.test.at * 1000).toLocaleString(Theme.locale, "d MMM, h:mm AP") : "")
             visible: results.visible && !root.test.running
             y: 45
         }
@@ -281,7 +281,7 @@ Item {
 
             anchors.right: parent.right
             anchors.rightMargin: 14
-            text: root.test.running ? "Stop" : "Test speed"
+            text: root.test.running ? qsTr("Stop") : qsTr("Test speed")
             width: 100
             y: root.test.at && !root.test.running ? 12 : 18
 
@@ -302,12 +302,12 @@ Item {
 
         Label {
             readonly property var pointed: bars.pointed >= 0 ? root.graph[bars.pointed] : root.graph.find(one => one[0] === root.day)
-            readonly property string who: root.app ? (root.shown.apps ?? []).find(({id}) => id === root.app)?.name ?? "App" : "Whole computer"
+            readonly property string who: root.app ? (root.shown.apps ?? []).find(({id}) => id === root.app)?.name ?? qsTr("App") : qsTr("Whole computer")
 
             color: Theme.second
             height: 16
             size: 12
-            text: pointed ? `${who}, ${root.dateOf(pointed[0])}: ${pointed[3]} down, ${pointed[4]} up` : `${who}. Click a day or an app to see only that`
+            text: pointed ? qsTr("%1, %2: %3 down, %4 up").arg(who).arg(root.dateOf(pointed[0])).arg(pointed[3]).arg(pointed[4]) : qsTr("%1. Click a day or an app to see only that").arg(who)
             width: 480
             x: 16
             y: 8
@@ -316,7 +316,7 @@ Item {
             back: Theme.quiet
             height: 20
             size: 11
-            text: "Show all"
+            text: qsTr("Show all")
             visible: root.day > 0 || root.app !== ""
             width: 66
             x: parent.width - width - 14
@@ -399,7 +399,7 @@ Item {
         y: 94
 
         Repeater {
-            model: [[0, "Now"], [1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"]]
+            model: [[0, qsTr("Now")], [1, qsTr("Today")], ...[7, 30, 90].map(days => [days, qsTr("%n days", "", days)])]
 
             Button {
                 required property var modelData
@@ -422,7 +422,7 @@ Item {
         Search {
             id: search
 
-            hint: "Search apps"
+            hint: qsTr("Search apps")
             visible: !root.options
             width: 150
 
@@ -430,7 +430,7 @@ Item {
         }
         Button {
             strong: root.options
-            text: "Warnings and more"
+            text: qsTr("Warnings and more")
             width: 134
 
             onClicked: {
@@ -467,14 +467,14 @@ Item {
             TextInput {
                 id: number
 
-                Accessible.name: limit.title + ", in GB"
+                Accessible.name: limit.title + ", GB"
                 Accessible.role: Accessible.EditableText
                 activeFocusOnTab: true
                 color: Theme.main
                 font.family: Theme.sans
                 font.pixelSize: 12
                 height: 28
-                horizontalAlignment: TextInput.AlignRight
+                horizontalAlignment: Theme.end
                 selectByMouse: true
                 selectedTextColor: Theme.dark
                 selectionColor: Theme.link
@@ -483,6 +483,9 @@ Item {
                 width: 60
                 x: 12
 
+                transform: Flip {
+                    item: number
+                }
                 validator: IntValidator {
                     bottom: 0
                     top: 100000
@@ -495,7 +498,7 @@ Item {
                 color: Theme.hint
                 height: 28
                 size: 12
-                text: "never"
+                text: qsTr("never")
                 visible: !number.text && !number.activeFocus
                 x: 36
             }
@@ -522,28 +525,28 @@ Item {
 
             Limit {
                 name: "day"
-                title: "Warn when the computer used more in a day than"
+                title: qsTr("Warn when the computer used more in a day than")
             }
             Limit {
                 name: "month"
-                title: "Warn when it used more in a month than"
+                title: qsTr("Warn when it used more in a month than")
             }
             Limit {
                 name: "app"
-                title: "Warn when one app used more in a day than"
+                title: qsTr("Warn when one app used more in a day than")
             }
             Switch {
                 accent: Theme.link
-                more: "Once for each app that didn't use it in the last 3 months"
+                more: qsTr("Once for each app that didn't use it in the last 3 months")
                 on: root.limits.new_apps ?? false
                 path: "M8 2v7M8 12.500v.5"
-                title: "Tell when a new app uses the network"
+                title: qsTr("Tell when a new app uses the network")
 
                 onFlipped: on => root.warn("new_apps", on)
             }
         }
         Button {
-            text: "Save as CSV"
+            text: qsTr("Save as CSV")
             width: 104
             x: 14
             y: 200
@@ -554,7 +557,7 @@ Item {
         }
         // Asks once more, because nothing brings it back.
         Button {
-            text: root.clearing ? "Really delete" : "Delete saved use"
+            text: root.clearing ? qsTr("Really delete") : qsTr("Delete saved use")
             width: 130
             x: 126
             y: 200
@@ -572,7 +575,7 @@ Item {
             color: Theme.second
             height: 28
             size: 12
-            text: "The file goes into your folder for downloads"
+            text: qsTr("The file goes into your folder for downloads")
             x: 270
             y: 200
         }
@@ -595,7 +598,7 @@ Item {
 
                 color: Theme.second
                 height: 36
-                horizontalAlignment: Text.AlignRight
+                horizontalAlignment: Theme.end
                 size: 12
                 text: modelData
                 width: 100
@@ -615,7 +618,7 @@ Item {
             name: "name"
             reversed: root.reversed
             sort: root.sort
-            text: "App"
+            text: qsTr("App")
             visible: list.visible
             width: 100
             x: 16
@@ -638,7 +641,7 @@ Item {
             y: 6
 
             Repeater {
-                model: [["down", "Download"], ["up", "Upload"], ["used", root.isUsage ? "Together" : "Since opened"]]
+                model: [["down", qsTr("Download")], ["up", qsTr("Upload")], ["used", root.isUsage ? qsTr("Together") : qsTr("Since opened")]]
 
                 SortHead {
                     required property var modelData
@@ -712,7 +715,7 @@ Item {
 
                 Repeater {
                     // Now also each network, such as Wi-Fi and a VPN.
-                    model: search.text ? [] : root.isUsage ? [["Other", root.shown.other], ["Whole computer", root.shown.all]] : [["Other", root.shown.other]].concat((root.shown.networks ?? []).map(network => [network.name, network]))
+                    model: search.text ? [] : root.isUsage ? [[qsTr("Other"), root.shown.other], [qsTr("Whole computer"), root.shown.all]] : [[qsTr("Other"), root.shown.other]].concat((root.shown.networks ?? []).map(network => [network.name, network]))
 
                     Item {
                         id: sum
@@ -726,7 +729,7 @@ Item {
                             color: Theme.second
                             height: 36
                             text: sum.modelData[0]
-                            weight: sum.modelData[0] === "Whole computer" ? 600 : 400
+                            weight: sum.modelData[0] === qsTr("Whole computer") ? 600 : 400
                             x: 46
                         }
                         Numbers {
@@ -742,7 +745,7 @@ Item {
             anchors.centerIn: parent
             anchors.verticalCenterOffset: ask.visible ? -20 : 0
             color: Theme.second
-            text: root.isUsage || root.now.down === undefined ? "Measuring…" : root.unknown
+            text: root.isUsage || root.now.down === undefined ? qsTr("Measuring…") : root.unknown
             visible: !list.visible
         }
         // Then Windows asks, and Vstack starts a small helper. See crates/traffic.
@@ -751,7 +754,7 @@ Item {
 
             anchors.horizontalCenter: parent.horizontalCenter
             strong: true
-            text: "Show apps"
+            text: qsTr("Show apps")
             visible: !list.visible && Qt.platform.os === "windows" && root.now.down !== undefined
             width: 110
             y: parent.height / 2 + 6

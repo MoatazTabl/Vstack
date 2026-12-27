@@ -9,6 +9,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::os::unix::fs::DirEntryExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use vstack_app::tr;
 
 use rustix::fd::OwnedFd;
 use rustix::net::{self, AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, netlink};
@@ -273,11 +274,11 @@ fn networks(text: &str) -> Vec<(String, u64, u64)> {
         let kind = if is(&["wl"]) {
             "Wi-Fi"
         } else if is(&["en", "eth"]) {
-            "Cable"
+            tr!("Cable")
         } else if is(&["tun", "tap", "wg", "ppp", "proton", "tailscale"]) {
             "VPN"
         } else if is(&["ww"]) {
-            "Mobile"
+            tr!("Mobile")
         } else {
             return Some((name.to_string(), down, up));
         };
