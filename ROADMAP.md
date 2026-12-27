@@ -20,7 +20,7 @@ Every module can be turned off, and works without the others.
 | Media | What is playing, its controls, and what comes next | Milestone 9 |
 | Volume | The volume of the system and of each app | Milestone 9 |
 | Lock keys | Shows when Caps Lock, Num Lock or Scroll Lock changes | Milestone 9 |
-| System | Processor, memory, disks, temperatures, battery and programs, as in btop | Works on KDE and GNOME. Not tried on real Windows and macOS |
+| System | Processor, memory, disks, temperatures, battery and programs, as in btop | Works on KDE and GNOME. Not tried on real Windows and macOS. More in milestone 6c |
 | Panel widget | Media, the visualizer and the network speed in the taskbar, panel or menu bar | Milestone 10 |
 
 Every feature is for KDE, GNOME, Windows and macOS. All of them show the same windows, so each feature is built once. On GNOME (`vstack-gnome`) a small extension does what no other program may: see copies, place a window beside the pointer, and press keys.
@@ -163,6 +163,33 @@ What btop shows, in a page of its own. It measures nothing while it isn't visibl
 **Done when** it runs on all four systems, its numbers match those of btop, and it needs less than 2% of one core while visible.
 
 **Measured** on KDE in a virtual session, where the processor also draws: 3% of one core while the page is visible, and 0.1% once it is closed. Still to measure on a real desktop.
+
+## Milestone 6c: more for the system page
+
+Ideas from [Argus](https://github.com/Ray-lea/Argus), a task manager for Windows. Only the ideas: its code is under the AGPL, so none of it is copied. When this comes relative to the other milestones is still open.
+
+**1. Ports and files in use**
+- Search for a port such as 8080 and see which program listens on it, and which are connected to it.
+- Drop a file or folder on the page and see which programs use it.
+- End one of those programs from there.
+- It only looks when asked, so it costs nothing while the page is closed.
+
+**2. What starts by itself**
+- See the apps that start at login, and turn them off or on again.
+- See the services, and start or stop them, or choose whether they start with the computer. Where that needs more rights, the system asks for the password.
+
+**3. What was busy before**
+- Pick a moment in the last days, and see which programs used the processor, memory, disk and network most.
+- This has to measure all the time, unlike the rest of the page. So it is optional and off at first, and says what it costs. First step: measure that, and decide how often it looks and how long it keeps the numbers.
+- It stays on this computer, and can be deleted.
+
+**4. Smaller things**
+- Disk health, from what the disk itself reports. That may need more rights.
+- Rules, such as always starting an app with a low priority.
+
+Its access for AI programs is left out, see "Decided against".
+
+**Done when** each part works on KDE, GNOME, Windows and macOS, or the guide says what a system can't do, and the page needs no more than before while it is closed and the history is off.
 
 ## Milestone 7: the file shelf
 
