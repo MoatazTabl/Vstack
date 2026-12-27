@@ -298,9 +298,59 @@ static void trace(const char *what) {
         qInfo("vstack: %s at %lld", what, QDateTime::currentMSecsSinceEpoch());
 }
 
+/// Small and blurred, which is all that glass needs. A box three times is almost a bell curve.
+QImage blurred(const QImage &image) {
+    QImage small = image.scaled(qMax(1, image.width() / 3), qMax(1, image.height() / 3), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                       .convertToFormat(QImage::Format_RGB32);
+    constexpr int radius = 2;
+    const auto pass = [](const QRgb *from, QRgb *to, int count, int step) {
+        int red = 0, green = 0, blue = 0;
+        const auto add = [&](int at, int sign) {
+            const QRgb color = from[qBound(0, at, count - 1) * step];
+            red += sign * qRed(color), green += sign * qGreen(color), blue += sign * qBlue(color);
+        };
+        for (int at = -radius; at <= radius; ++at)
+            add(at, 1);
+        for (int at = 0; at < count; ++at) {
+            constexpr int all = 2 * radius + 1;
+            to[at * step] = qRgb(red / all, green / all, blue / all);
+            add(at + radius + 1, 1);
+            add(at - radius, -1);
+        }
+    };
+    QImage other(small.size(), small.format());
+    const int line = small.bytesPerLine() / 4;
+    for (int round = 0; round < 3; ++round) {
+        auto *here = reinterpret_cast<QRgb *>(small.bits()), *there = reinterpret_cast<QRgb *>(other.bits());
+        for (int y = 0; y < small.height(); ++y)
+            pass(here + y * line, there + y * line, small.width(), 1);
+        for (int x = 0; x < small.width(); ++x)
+            pass(there + x, here + x, small.height(), line);
+    }
+    return small;
+}
+
+/// What was behind the popup when it opened, only as long as that is open.
+class Behind : public QQuickImageProvider {
+public:
+    Behind() : QQuickImageProvider(Image) {}
+    static void picture(const QImage &image) { s_image = image; }
+    QImage requestImage(const QString &, QSize *size, const QSize &) override {
+        if (size)
+            *size = s_image.size();
+        return s_image;
+    }
+
+private:
+    static inline QImage s_image; // only on the thread of Qt
+};
+
 class Ui : public QObject {
     Q_OBJECT
     Q_PROPERTY(Rows *rows READ rows CONSTANT)
+    /// A blurred picture of what is behind the popup, or empty, and the size of that screen.
+    Q_PROPERTY(QString behind READ behind NOTIFY behindChanged)
+    Q_PROPERTY(QSizeF behindSize READ behindSize NOTIFY behindChanged)
     Q_PROPERTY(bool blurs READ blurs NOTIFY blursChanged)
     /// The names of the system and of its Meta key, for texts.
     Q_PROPERTY(QString system READ system CONSTANT)
@@ -347,6 +397,8 @@ public:
     }
 
     Rows *rows() { return &m_rows; }
+    QString behind() const { return m_behind; }
+    QSizeF behindSize() const { return m_behindSize; }
     bool blurs() const { return m_blurs; }
     QString name() const { return QString::fromUtf8(appName); }
     QString system() const { return QString::fromUtf8(systemName); }
@@ -443,6 +495,12 @@ public:
     Q_INVOKABLE void hide() {
         m_shown = false;
         m_view->hide();
+        ++m_asked;
+        if (!m_behind.isEmpty()) {
+            m_behind.clear();
+            Behind::picture({});
+            emit behindChanged();
+        }
         forgetOthers();
     }
 
@@ -465,13 +523,26 @@ public:
     }
     Q_INVOKABLE bool isVisible() const { return m_view->isVisible(); }
 
+    /// Get the picture for `behind`. It is gone when the popup closes.
+    Q_INVOKABLE void lookBehind() {
+        const int asked = ++m_asked;
+        const QSizeF size = m_view->screen()->size();
+        ::lookBehind(m_view->screen(), [this, asked, size](const QImage &image) {
+            if (asked != m_asked || image.isNull())
+                return;
+            Behind::picture(image);
+            m_behindSize = size;
+            m_behind = QStringLiteral("image://behind/%1").arg(asked);
+            emit behindChanged();
+        });
+    }
     /// Blur what is behind these panels: x, y, width, height and radius of each.
     Q_INVOKABLE void blur(const QVariantList &panels) {
         QList<Panel> areas;
         for (const QVariant &panel : panels) {
             const QVariantList values = panel.toList();
             const auto number = [&](int index) { return qRound(values.value(index).toReal()); };
-            areas << Panel{QRect(number(0), number(1), number(2), number(3)), number(4)};
+            areas << Panel{QRect(number(0), number(1), number(2), number(3)), number(4), number(5)};
         }
         if (areas != m_blurred) {
             m_blurred = areas;
@@ -684,6 +755,7 @@ public:
 signals:
     void warm();
     void blursChanged();
+    void behindChanged();
     void settingsChanged();
     void welcomeChanged();
     void shortcutChanged();
@@ -726,12 +798,7 @@ private:
                 qWarning("vstack: %s", qPrintable(error.toString()));
             window->setMinimumSize(window->size());
             window->setMaximumSize(window->size());
-            // The window is larger than the panel, for the shadow. Clicks there go to what is below.
-            if (const auto *root = window->rootObject()) {
-                const QRect panel = root->property("area").toRectF().toRect();
-                window->setMask(panel);
-                blurWindow(window);
-            }
+            blurWindow(window);
             connect(window, &QQuickWindow::closing, window, &QObject::deleteLater);
         }
         // KDE and others on Wayland want it there.
@@ -747,8 +814,11 @@ private:
     void blurWindow(QQuickView *window) {
         const auto *root = window->rootObject();
         QList<Panel> panels;
+        // The window is larger than the panel, for the shadow. Clicks there go to what is below.
+        if (root)
+            window->setMask(root->property("area").toRectF().toRect());
         if (root && m_seeThrough)
-            panels << Panel{root->property("area").toRectF().toRect(), root->property("radius").toInt()};
+            panels << Panel{root->property("area").toRectF().toRect(), root->property("radius").toInt(), root->property("bend").toInt()};
         blurBehind(window, panels);
     }
 
@@ -791,6 +861,9 @@ private:
     bool m_isArabic = false;
     QList<OtherScreen *> m_others;
     QList<Panel> m_blurred;
+    int m_asked = 0;
+    QString m_behind;
+    QSizeF m_behindSize;
     QHash<QString, bool> m_fonts;
     QSet<int> m_held;
     QElapsedTimer m_clock;
@@ -815,6 +888,21 @@ public:
             if (size)
                 *size = lines.size();
             return lines;
+        }
+        if (id == u"dots" || id == u"grain") {
+            const int side = id == u"dots" ? 2 : 96;
+            QImage tile(side, side == 2 ? 1 : side, QImage::Format_ARGB32_Premultiplied);
+            tile.fill(Qt::transparent);
+            quint32 seed = 7;
+            for (int y = 0; y < tile.height(); ++y)
+                for (int x = 0; x < side; ++x) {
+                    seed = seed * 1664525 + 1013904223;
+                    const int gray = side == 2 ? 255 * (x == 0) : int(seed >> 27) < 16 ? 0 : 255;
+                    tile.setPixelColor(x, y, QColor(gray, gray, gray, side == 2 ? 255 * (x == 0) : int(seed >> 24) % 22));
+                }
+            if (size)
+                *size = tile.size();
+            return tile;
         }
         const qreal radius = qMax(0.0, id.section(u'/', 1).toDouble() - 0.5);
         const int left = 60, top = 34, bottom = 92, panel = 400;
@@ -977,6 +1065,7 @@ bool ui_init(const uchar *resources) {
     s_ui = new Ui(view);
     qmlRegisterSingletonInstance("Vstack", 1, 0, "Ui", s_ui);
     view->engine()->addImageProvider(QStringLiteral("vstack"), new Shadow);
+    view->engine()->addImageProvider(QStringLiteral("behind"), new Behind);
     view->engine()->addImageProvider(QStringLiteral("app"), new AppIcons);
     view->engine()->addImageProvider(QStringLiteral("picture"), new Pictures);
     view->setColor(Qt::transparent);

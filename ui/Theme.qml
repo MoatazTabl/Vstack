@@ -17,6 +17,8 @@ QtObject {
     property string designId: "vstack"
     readonly property var design: Designs.find(designId)
     readonly property var designs: Designs.designs
+    // How it draws its parts: a Look, or null for the first one.
+    property var look: null
     // Null for the first design with its own colours, which are here. "vstack" is the design itself in all of them.
     readonly property var pack: Packs.find(packId, ownPacks, wantsLight) ?? Packs.of(Designs.packOf(design), wantsLight)
     // A pack of the user may have only one of the two.
@@ -44,15 +46,21 @@ QtObject {
     // How see-through it is, where what is behind it is blurred: "clear", "normal" or "solid".
     property string glassKind: "normal"
     readonly property bool seeThrough: Ui.blurs && !design.solid && glassKind !== "solid"
-    readonly property real glassOpacity: seeThrough ? design.glass[light ? "light" : "dark"][glassKind === "clear" ? 1 : 0] : 1
+    // That of the design, and what is used: nothing can be seen through it where it isn't blurred.
+    readonly property real glassAim: design.glass[light ? "light" : "dark"][glassKind === "clear" ? 1 : 0]
+    readonly property real glassOpacity: seeThrough ? glassAim : 1
+    // How far the edge of a panel bends what is behind it, below 0 if the panel is light.
+    readonly property int bend: design.bends && glassKind !== "solid" ? (light ? -26 : 26) : 0
     readonly property color code: pack ? pack.code : light ? "#f2cf3f" : "#f6dc6b"
     readonly property color link: pack ? pack.link : light ? "#84bdea" : "#a9d0ee"
     readonly property color text: pack ? pack.text : light ? "#2a313b" : "#f8f9fc"
     readonly property color image: pack ? pack.image : light ? "#8fd0a3" : "#b4dcc0"
     readonly property color file: pack ? pack.file : light ? "#f094ad" : "#f5b5c6"
     // The lines around a panel, and around what is on it.
-    readonly property color edge: ({cut: code, lines: fade(main, 0.6), bevel: "#000000"})[design.extra] ?? (design.edge > 1 ? main : over(0.13))
-    readonly property color line: design.line > 1 ? main : fade(design.extra === "cut" ? link : main, 0.45)
+    readonly property color edge: design.id === "edgerunner" ? code : fade(main, 0.6)
+    readonly property color line: fade(main, 0.45)
+    // On the chosen one of several values.
+    readonly property color thumbInk: ({main: main, code: inkOn(code)})[design.thumb] ?? strongInk
     readonly property color quiet: over(0.13)
     readonly property color hover: over(0.08)
     // What stands out most, such as what is chosen, and what is written on it.
@@ -153,16 +161,20 @@ QtObject {
     }
     // Behind the clip that is chosen, and what is written on that.
     function chosen(clip: var): color {
-        return design.chosen === "kind" || clip?.kind === "color" ? solid(clip) : design.chosen === "accent" ? theme[design.accent] : over(0.14);
+        return design.chosen === "kind" || design.chosen === "accent" && clip?.kind === "color" ? solid(clip) : design.chosen === "accent" ? theme[design.accent] : over(0.14);
     }
     function chosenInk(clip: var): color {
-        return design.chosen === "quiet" && clip?.kind !== "color" ? strong : inkOn(chosen(clip));
+        return design.chosen === "quiet" ? main : inkOn(chosen(clip));
     }
     function tint(clip: var): color {
         if (!design.rows)
             return "transparent";
         const amount = light ? {text: 0.07, code: 0.34, link: 0.34, color: 0.36, image: 0.36, file: 0.32} : {text: 0.12, code: 0.2, link: 0.22, color: 0.5, image: 0.22, file: 0.22};
         return fade(solid(clip), amount[clip?.kind] ?? 0.12);
+    }
+    // On a button that matters most, whose design may not use its colour.
+    function inkOnBack(back: color, wanted: color): color {
+        return ({plain: main, main: strongInk})[design.button] ?? wanted;
     }
     // Text on a solid colour: white or dark, whichever is easier to read.
     function inkOn(color: color): color {

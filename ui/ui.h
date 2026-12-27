@@ -3,6 +3,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QImage>
 #include <QRect>
 #include <QScreen>
 #include <QWindow>
@@ -49,6 +50,11 @@ bool canBlur();
 struct Panel {
     QRect area;
     int radius;
+    int bend = 0; ///< how far the edge bends what is behind it, in pixels, where the system lets us do that
     bool operator==(const Panel &) const = default;
 };
 void blurBehind(QWindow *window, const QList<Panel> &panels);
+/// Get a picture of a screen without our windows. It may never answer, where that isn't possible.
+void lookBehind(QScreen *screen, std::function<void(QImage)> answer);
+/// The picture for that, small and blurred.
+QImage blurred(const QImage &image);

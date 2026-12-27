@@ -10,6 +10,7 @@ Item {
     // Where the panel is in the window
     readonly property rect area: Qt.rect(panel.x, panel.y, panel.width, panel.height)
     readonly property int radius: Theme.radius
+    readonly property int bend: Theme.bend
 
     function dismiss(): void {
         Window.window.close();
@@ -19,6 +20,9 @@ Item {
     width: 700
 
     Component.onCompleted: forceActiveFocus()
+    // What had it may be gone, and the keys of the window have to work then.
+    Window.onActiveFocusItemChanged: if (Window.activeFocusItem && Window.activeFocusItem === Window.contentItem)
+        forceActiveFocus()
     Keys.onEscapePressed: dismiss()
 
     Glass {
@@ -35,10 +39,24 @@ Item {
 
             onPressed: root.Window.window.startSystemMove()
         }
+        Part {
+            id: caption
+
+            readonly property string title: root.title
+
+            function dismiss(): void {
+                root.dismiss();
+            }
+
+            height: 56
+            part: "caption"
+            width: parent.width
+        }
         Label {
             height: 22
             size: 17
             text: root.title
+            visible: !caption.isOwn
             weight: 600
             x: 30
             y: 18
@@ -46,6 +64,7 @@ Item {
         Pill {
             Accessible.name: qsTr("Close")
             back: Theme.over(0.08)
+            visible: !caption.isOwn
             height: 32
             width: 32
             x: panel.width - 62

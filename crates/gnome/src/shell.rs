@@ -31,7 +31,7 @@ pub const NAME: &str = "io.github.MoatazTabl.Vstack.Shell";
 /// GNOME may have to start Xwayland first.
 const ARRIVAL: Duration = Duration::from_secs(3);
 
-type Area = (i32, i32, i32, i32, i32);
+type Area = (i32, i32, i32, i32, i32, i32);
 
 /// Its signals are read in `State::hear`.
 #[proxy(
@@ -59,7 +59,8 @@ pub trait Shell {
     fn show_words(&self, words: HashMap<&str, &str>) -> zbus::Result<()>;
     /// Whether it can blur what is behind our windows.
     fn can_blur(&self) -> zbus::Result<bool>;
-    /// Blur what is behind these parts of the window with this title: x, y, width, height and the radius of the corners.
+    /// Blur what is behind these parts of the window with this title: x, y, width, height, the radius of the corners,
+    /// and how far the edge bends it.
     /// The popup has no title here.
     fn blur(&self, title: &str, areas: &[Area]) -> zbus::Result<()>;
     /// Give the focus back to the window from before the popup.
@@ -258,7 +259,7 @@ fn blur(order: &str) {
 fn area(line: &str) -> Option<Area> {
     let mut values = line.split(',').map(|value| value.parse().ok());
     let mut next = || values.next().flatten();
-    Some((next()?, next()?, next()?, next()?, next()?))
+    Some((next()?, next()?, next()?, next()?, next()?, next()?))
 }
 
 /// The extension is new, or on again.

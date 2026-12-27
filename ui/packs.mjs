@@ -113,13 +113,13 @@ export function fromFile(id, file) {
     return {id, name: String(file.name || id).slice(0, 40), dark: dark ?? light, light: light ?? dark, isOwn: true};
 }
 
+export const of = (pack, isLight) => pack ? complete(isLight ? pack.light : pack.dark) : null;
+
 // The colours to use, or null for the design itself, also if the file of a pack is gone.
 export function find(id, own, isLight) {
     const found = packs.concat(own).find(pack => pack.id === id);
     return of(found, isLight);
 }
-
-export const of = (pack, isLight) => pack ? complete(isLight ? pack.light : pack.dark) : null;
 
 // Whether a palette is one for dark windows. A file may have only one of them for both.
 export const isLight = palette => brightness(palette.glass) > 0.3;

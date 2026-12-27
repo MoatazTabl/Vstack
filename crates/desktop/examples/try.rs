@@ -219,6 +219,19 @@ mod windows {
         }
     }
 
+    /// A picture of the whole screen.
+    fn photo(file: &Path) {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms, System.Drawing;
+            $all = [Windows.Forms.Screen]::PrimaryScreen.Bounds;
+            $picture = New-Object Drawing.Bitmap $all.Width, $all.Height;
+            [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size);
+            $picture.Save('{}')",
+            std::path::absolute(file).unwrap().display()
+        );
+        let _ = Command::new("powershell").args(["-NoProfile", "-Command", &script]).status();
+    }
+
     struct Vstack {
         program: PathBuf,
         folder: PathBuf,
@@ -440,10 +453,34 @@ mod windows {
                 break;
             }
         }
+
+        // Every design has drawings of its own, that this Qt and this graphics driver have to understand.
+        let mut vstack = vstack;
+        let designs = ["liquid", "minimal", "retro", "terminal", "edgerunner", "paper", "bold", "vstack"];
+        let opened = vstack.says("first frame");
+        for design in designs {
+            let settings = format!("{{\"design\": \"{design}\", \"theme\": \"light\"}}");
+            fs::write(folder.join("Vstack/settings.json"), settings).unwrap();
+            vstack = vstack.restart();
+            field.focus();
+            field.clear();
+            vstack.open();
+            pump(400);
+            if let Some(pictures) = std::env::args().nth(2) {
+                photo(&Path::new(&pictures).join(format!("{design}.png")));
+            }
+            press(&[VK_RETURN]);
+            let pasted = field.pasted();
+            check(&format!("the design {design} works"), pasted == "first copy", &format!(": {pasted:?}"));
+        }
         let log = vstack.log();
+        let mistakes: Vec<&str> =
+            log.lines().filter(|line| line.contains("qrc:/") || line.contains("hader")).collect();
+        check("no design has a mistake", mistakes.is_empty(), &format!(": {mistakes:#?}"));
         let mut times: Vec<f64> = log
             .lines()
             .filter_map(|line| line.split_once("first frame ")?.1.split(' ').next()?.parse().ok())
+            .take(opened) // with the first design
             .collect();
         times.sort_by(f64::total_cmp);
         if !times.is_empty() {

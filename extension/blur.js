@@ -8,12 +8,31 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const RADIUS = 48;
+const BENT_RADIUS = 20;  // clear enough to see that it is bent
 
-/** Cuts off the corners. */
+// The edge shows what is further in, and nothing is too bright or too dark for what is written on it.
+const BENT = `
+    float right = OUTSIDE(point + vec2(1.0, 0.0));
+    float left = OUTSIDE(point - vec2(1.0, 0.0));
+    float below = OUTSIDE(point + vec2(0.0, 1.0));
+    float above = OUTSIDE(point - vec2(0.0, 1.0));
+    float edge = clamp(1.0 + far / SHIFT, 0.0, 1.0);
+    vec2 shift = normalize(vec2(right - left, below - above) + 0.00001) * edge * edge * edge * SHIFT;
+    vec2 whole = place / max(cogl_tex_coord_in[0].xy, 0.00001);
+    vec3 seen = vec3(texture2D(cogl_sampler0, (place - shift * 0.92) / whole).r, texture2D(cogl_sampler0, (place - shift) / whole).g,
+        texture2D(cogl_sampler0, (place - shift * 1.08) / whole).b);
+    float gray = dot(seen, vec3(0.2126, 0.7152, 0.0722));
+    seen = mix(vec3(gray), seen, 1.35);
+    seen = LIGHT ? mix(seen, vec3(1.0), clamp((0.74 - gray) / 0.74, 0.0, 1.0) * 0.8) 
+        : seen * min(1.0, 0.36 / max(max(gray, 0.62 * max(seen.r, max(seen.g, seen.b))), 0.001));
+    cogl_color_out = vec4(clamp(seen, 0.0, 1.0), 1.0);`;
+
+/** Cuts off the corners, and makes glass with a thick edge of it. The same as ui/shaders/glass.frag. */
 const Corners = GObject.registerClass(class VstackCorners extends Clutter.OffscreenEffect {
-    _init(width, height, radius) {
+    _init(width, height, radius, bend) {
         super._init();
         this._size = [width, height, radius];
+        this._bend = bend;
     }
 
     vfunc_paint_target(...target) {
@@ -28,8 +47,13 @@ const Corners = GObject.registerClass(class VstackCorners extends Clutter.Offscr
                 // GNOME draws a bit around it, one pixel of that after the end.
                 vec2 margin = vec2(${texture.get_width() - 1}.0, ${texture.get_height() - 1}.0) - size;
                 vec2 place = cogl_tex_coord_in[0].xy * vec2(${texture.get_width()}.0, ${texture.get_height()}.0);
-                vec2 beyond = abs(place - margin - size / 2.0) - size / 2.0 + ${radius};
-                cogl_color_out *= clamp(0.5 + ${radius} - length(max(beyond, 0.0)), 0.0, 1.0);`));
+                vec2 point = place - margin - size / 2.0;
+                float far = OUTSIDE(point);
+                BEND
+                cogl_color_out *= clamp(0.5 - far, 0.0, 1.0);`.replace('BEND', this._bend ? BENT : '')
+                .replaceAll('LIGHT', this._bend < 0).replaceAll('SHIFT', Math.abs(this._bend).toFixed(1))
+                .replaceAll(/OUTSIDE\((.*?)\);/g, (_, at) => `length(max(abs(${at}) - size / 2.0 + ${radius}, 0.0)) +
+                    min(max(abs(${at}).x - size.x / 2.0, abs(${at}).y - size.y / 2.0) + ${radius}, 0.0) - ${radius};`)));
         }
         super.vfunc_paint_target(...target);
     }
@@ -37,7 +61,7 @@ const Corners = GObject.registerClass(class VstackCorners extends Clutter.Offscr
 
 /** One panel. It is a part of the window, below what that shows. */
 class Panel {
-    constructor(actor, [x, y, width, height, radius], blur) {
+    constructor(actor, [x, y, width, height, radius, bend], blur) {
         this._place = [x, y];
         this._actor = actor;
         this._blur = blur;
@@ -48,7 +72,7 @@ class Panel {
         blurred.add_effect(new Shell.BlurEffect({mode: Shell.BlurMode.ACTOR, radius: blur, brightness: 1}));
         this._root = new Clutter.Actor({x, y, width, height, clip_to_allocation: true});
         this._root.add_child(blurred);
-        this._root.add_effect(new Corners(width, height, radius));
+        this._root.add_effect(new Corners(width, height, radius, bend));
         actor.insert_child_at_index(this._root, 0);
         this.copy();
         this.move();
@@ -84,15 +108,16 @@ class Panel {
 export class Blur {
     /**
      * @param {Meta.Window} window one that can be seen
-     * @param {number[][]} areas each with x, y, width, height and radius, in the window
+     * @param {number[][]} areas each with x, y, width, height, radius and how far its edge bends, in the window
      */
     constructor(window, areas) {
         this._actor = window.get_compositor_private();
         const {scale_factor: scale} = St.ThemeContext.get_for_stage(global.stage);
         const [frame, buffer] = [window.get_frame_rect(), window.get_buffer_rect()];
         this._panels = areas.map(area => {
-            const [x, y, width, height, radius] = area.map(value => value * scale);
-            return new Panel(this._actor, [x + frame.x - buffer.x, y + frame.y - buffer.y, width, height, radius], RADIUS * scale);
+            const [x, y, width, height, radius, bend] = area.map(value => value * scale);
+            return new Panel(this._actor, [x + frame.x - buffer.x, y + frame.y - buffer.y, width, height, radius, bend],
+                (bend ? BENT_RADIUS : RADIUS) * scale);
         });
         this._actor.connectObject('notify::x', () => this._move(), 'notify::y', () => this._move(),
             'destroy', () => this.destroy(), this);

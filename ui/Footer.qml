@@ -51,7 +51,15 @@ Item {
             anchors.fill: parent
             color: Theme.hover
             radius: Theme.round(16)
-            visible: mouse.containsMouse
+            visible: mouse.containsMouse && !own.isOwn
+        }
+        Part {
+            id: own
+
+            readonly property bool hovered: mouse.containsMouse
+
+            anchors.fill: parent
+            part: "hint"
         }
         Row {
             anchors.centerIn: parent

@@ -68,8 +68,24 @@ kill $vstack
 wait $vstack 2> /dev/null
 start
 check "the history is still there after a restart" "1" "$(saved 'count(*)' "WHERE text = 'first copy'")"
+# Every design has drawings of its own, that this Qt has to understand.
+opened=$(grep -c 'popup drawn' "$log")
+for design in liquid minimal retro terminal edgerunner paper bold vstack; do
+    kill $vstack
+    wait $vstack 2> /dev/null
+    echo "{\"design\": \"$design\", \"theme\": \"light\"}" > "$folder/settings.json"
+    start
+    before=$(grep -c 'popup drawn' "$log")
+    [ -z "$(key 9 "using {control down, command down}")" ] || break
+    sleep 1.5
+    screencapture -x "$pictures/$design.png"
+    check "the design $design opens" $((before + 1)) "$(grep -c 'popup drawn' "$log")"
+    key 53 > /dev/null
+    sleep 0.5
+done
+check "no design has a mistake" "" "$(grep -E 'qrc:/|[Ss]hader' "$log")"
 check "no errors in the log" "" "$(grep -E "Error|error|can't" "$log")"
-sed -n 's/.*popup drawn after \([0-9.]*\) ms/\1/p' "$log" | sort -n |
+sed -n 's/.*popup drawn after \([0-9.]*\) ms/\1/p' "$log" | head -n "$opened" | sort -n |
     awk '{ all[NR] = $1 } END { if (NR) print "The popup was drawn after " all[int((NR + 1) / 2)] " ms (median of " NR ", slowest " all[NR] " ms)" }'
 [ $failed = 0 ] || cat "$log"
 exit $failed

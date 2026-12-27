@@ -97,7 +97,7 @@ On macOS the clipboard needs a timer, four times a second: the system tells nobo
 - Split `crates/app` into the shell and the clipboard module, without changing what the user sees. Done.
 - The three states, with a test that a module which is off costs nothing. Done, but switching was not tried on Windows so far.
 - A page in the settings to turn modules on and off. New modules start off after an update. Done.
-- Shared settings: on which screen, light or dark, how see-through, and no drop while a game or a video fills the screen. Done. Not tried on real Windows and macOS. The popup still opens over a game when the shortcut is pressed. Only KDE can blur what is behind a window, so only it has the choice of how see-through.
+- Shared settings: on which screen, light or dark, how see-through, and no drop while a game or a video fills the screen. Done. Not tried on real Windows and macOS. The popup still opens over a game when the shortcut is pressed. KDE and GNOME blur what is behind the windows.
 - Translations, with Arabic, written from the right. Done. A native speaker should still read all texts once.
 
 **Done when** the clipboard works as before, opens as fast, and needs no more memory.
@@ -368,7 +368,7 @@ What the module can do, and what is left. It is the same on every system; what c
 
 ### The design
 
-Tinted glass, one color per kind of copy, and a preview that drips out of the list like honey. GNOME can't blur what is behind a window, so the glass is solid there.
+Tinted glass, one color per kind of copy, and a preview that drips out of the list like honey. GNOME has no blur for windows, so the extension draws it. This is the first of eight designs. The others have their own drawings in `ui/Look*.qml`, and share everything that happens on a click or a key.
 
 **Done:** the list with its tabs, search, actions, and the preview for text, code, links, colors, images and files.
 

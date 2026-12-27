@@ -19,7 +19,8 @@ fn main() {
     let mut build = cc::Build::new();
     build.cpp(true).std("c++20").flag_if_supported("-fPIC").cargo_metadata(false);
     // Not our code, so its warnings don't matter.
-    let modules = ["", "QtCore", "QtGui", "QtQml", "QtQuick", "QtNetwork"].map(|module| headers.join(module));
+    let modules =
+        ["", "QtCore", "QtGui", "QtQml", "QtQuick", "QtNetwork", "QtDBus"].map(|module| headers.join(module));
     let others = ["KF6/KGuiAddons", "KF6/KWindowSystem", "LayerShellQt"];
     for folder in modules.into_iter().chain(others.map(|library| headers.with_file_name(library))) {
         build.flag("-isystem").flag(folder.to_str().unwrap());
@@ -27,7 +28,8 @@ fn main() {
     build.file("../../ui/kde.cpp").compile("ui_kde");
     println!("cargo:rustc-link-search=native={}", env::var("OUT_DIR").unwrap());
     println!("cargo:rustc-link-lib=static:+whole-archive=ui_kde");
-    for library in ["LayerShellQtInterface", "KF6GuiAddons", "KF6WindowSystem", "Qt6Gui", "Qt6Core", "stdc++"]
+    for library in
+        ["LayerShellQtInterface", "KF6GuiAddons", "KF6WindowSystem", "Qt6DBus", "Qt6Gui", "Qt6Core", "stdc++"]
     {
         println!("cargo:rustc-link-lib={library}");
     }

@@ -63,6 +63,11 @@ Item {
     // Everything is drawn once at the start, too faint to see.
     property int warming: 0
 
+    // How the design draws its parts.
+    Loader {
+        id: look
+    }
+
     function warmUp(): void {
         warming = 1;
         preview.moves = false;
@@ -127,6 +132,8 @@ Item {
         origin = at;
         placed = true;
         blur();
+        if (Theme.bend)
+            Ui.lookBehind();
         panel.fanned();
         Ui.placed();
         askForMore();
@@ -163,9 +170,9 @@ Item {
     function blur(): void {
         const areas = [];
         if (placed && !chosen && Theme.seeThrough) {
-            areas.push([panel.x, panel.y, panel.width, panel.height, Theme.radius]);
+            areas.push([panel.x, panel.y, panel.width, panel.height, Theme.radius, Theme.bend]);
             if (preview.done)
-                areas.push([preview.x, preview.y, preview.width, preview.height, Theme.radius]);
+                areas.push([preview.x, preview.y, preview.width, preview.height, Theme.radius, Theme.bend]);
         }
         Ui.blur(areas);
     }
@@ -399,11 +406,12 @@ Item {
 
     // Messages from the Rust side
     // The other windows are blurred by themselves.
-    readonly property string look: Theme.seeThrough + "," + Theme.radius
+    readonly property string glassState: Theme.seeThrough + "," + Theme.designId + "," + Theme.bend
 
-    onLookChanged: {
+    onGlassStateChanged: {
         blur();
-        Ui.blurWindows(Theme.seeThrough);
+        // Once the windows know it too.
+        Qt.callLater(() => Ui.blurWindows(Theme.seeThrough));
     }
 
     Connections {
@@ -506,8 +514,12 @@ Item {
             if (message.glass)
                 Theme.glassKind = message.glass;
             if (message.design && message.design !== Theme.designId) {
-                Ui.loadFonts(Designs.find(message.design).fonts);
-                Theme.designId = message.design;
+                const design = Designs.find(message.design);
+                Ui.loadFonts(design.fonts);
+                Theme.look = null;
+                Theme.designId = design.id;
+                look.source = design.look ? design.look + ".qml" : "";
+                Theme.look = look.item;
             }
             if (message.screen !== undefined)
                 root.pickedScreen = message.screen;
@@ -877,6 +889,7 @@ Item {
         ListPanel {
             id: panel
 
+            at: Qt.point(x, y)
             info: root.info
             keyTarget: keys
             live: root.placed
@@ -891,6 +904,7 @@ Item {
             onActionsClicked: root.act(true)
             onBackClicked: root.act(false)
             onClearClicked: root.tell("clear")
+            onDismissed: root.close(false)
             onClipClicked: (index, part) => {
                 root.stopEditing();
                 const same = index === selected;

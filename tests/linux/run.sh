@@ -457,7 +457,7 @@ if [ "${PART:-}" = days ]; then
     drops() { grep -c 'drop at' ~/vstack.log; }
     before=$(drops)
     pick settings
-    days7="wait 500 key 29+15 wait 200 key 29+15 wait 200 key 29+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 500" # the fourth page, and over the six pages
+    days7="wait 500 key 29+15 wait 200 key 29+15 wait 200 key 29+15 wait 200 key 29+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 500" # the fifth page, and over the seven pages
     press $days7
     expect 'the settings change the limits' 'uuu 5000 7 500' "$(vstack Limits)"
     tabs=$(printf 'key 15 %.0s' {1..14})
@@ -467,7 +467,7 @@ if [ "${PART:-}" = days ]; then
     pick settings
     press $days7
     expect 'and are there again after it was closed' 'uuu 5000 7 500' "$(vstack Limits)"
-    # The second page, over the six pages to the light theme, and over the dark one to the second pack
+    # The third page, over the seven pages to the light theme, and over the dark one to the second pack
     press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 400
     press key 15 key 15 key 15 key 57 wait 400
     [ -n "${PICTURES:-}" ] && photo "$PICTURES/themes.png"
@@ -513,7 +513,7 @@ if [ "${PART:-}" = basics ]; then
     # The design after the first one, on the page after the first one.
     design() { grep -oP '"(design|pack)": "\K[^"]*' ~/.config/vstack/settings.json | xargs; }
     pick settings; sleep 0.6
-    press key 29+15 wait 300 $(printf 'key 15 %.0s' {1..9}) key 57 wait 900
+    press wait 600 key 29+15 wait 300 $(printf 'key 15 %.0s' {1..9}) key 57 wait 900
     [ -n "${PICTURES:-}" ] && photo "$PICTURES/design.png"
     expect 'another design can be picked' 'vstack liquid' "$(design)"
     if [ $desktop = gnome ]; then
@@ -523,7 +523,7 @@ if [ "${PART:-}" = basics ]; then
     fi
     press key 1 wait 400
     [ $desktop = gnome ] && expect 'nothing is blurred when all is closed' 0 "$(blurred)"
-    press move 640,360 click wait 200 $clean $open wait 500 key 108 wait 100 key 28 wait 500
+    press move 640,360 click wait 200 $clean $open wait 500 key 28 wait 500
     check 'the popup pastes with another design too' 'in a game'
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     exit $failed
@@ -545,8 +545,8 @@ if [ "${PART:-}" = start ]; then
     printf 'put back' | wl-copy; sleep 0.4 # the first copy may be Plasma's
     printf three | wl-copy; sleep 0.4
 
-    # The third page, and over the six pages to "Change"
-    record="wait 200 key 29+15 wait 200 key 29+15 wait 200 $(printf 'key 15 %.0s' {1..7}) key 57 wait 400"
+    # The fourth page, and over the seven pages to "Change"
+    record="wait 200 key 29+15 wait 200 key 29+15 wait 200 key 29+15 wait 200 $(printf 'key 15 %.0s' {1..8}) key 57 wait 400"
     settings
     press $record key 125+48 wait 800 key 1 wait 400 # Meta+B
     expect 'another shortcut can be picked' 'yes yes no' "$(has Meta+B) $(has Meta+Arabic) $(has Meta+V)"
@@ -584,7 +584,7 @@ if [ "${PART:-}" = start ]; then
 
     copy="$clean key 25 key 24 key 24 key 23" # p o o i
     settings
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..9}) key 57 wait 900 # "Add app" on the page before the last one
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..10}) key 57 wait 900 # "Add app" on the page before the last one
     press $editor_keys wait 200 key 28 wait 500 key 1 wait 400 # the start of its name
     expect 'an app can be excluded' "*\"id\": \"$editor_id\"*" "$(cat ~/.config/vstack/settings.json)"
     press move 640,360 click wait 200 $copy key 42+105 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
@@ -595,7 +595,7 @@ if [ "${PART:-}" = start ]; then
     press key 107 key 42+105 key 42+105 key 42+105 key 29+46 wait 600
     expect 'not after a restart either' 'ooi 0' "$(wl-paste --no-newline) $(count ooi)"
     settings
-    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..10}) key 57 wait 500 key 1 wait 400 # "Remove"
+    press key 29+42+15 wait 200 key 29+42+15 wait 200 $(printf 'key 15 %.0s' {1..11}) key 57 wait 500 key 1 wait 400 # "Remove"
     press move 640,360 click wait 200 key 107 key 42+105 key 42+105 key 29+46 wait 600
     expect 'until it is taken off the list' 'oi 1' "$(wl-paste --no-newline) $(count oi)"
 

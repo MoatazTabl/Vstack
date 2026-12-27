@@ -6,7 +6,8 @@ Item {
     id: root
 
     // Where the panel is in the window
-    readonly property rect area: Qt.rect(panel.x, panel.y, panel.width, panel.height)
+    readonly property rect area: Qt.rect(panel.x, panel.y - panel.hat, panel.width, panel.height + panel.hat)
+    readonly property int bend: Theme.bend
     readonly property int radius: Theme.radius
     readonly property var modules: Ui.settings.chosen?.modules ?? ({})
     // Not on GNOME without our extension.
@@ -54,6 +55,9 @@ Item {
     width: 1020
 
     Component.onCompleted: forceActiveFocus()
+    // What had it may be gone, and the keys of the window have to work then.
+    Window.onActiveFocusItemChanged: if (Window.activeFocusItem && Window.activeFocusItem === Window.contentItem)
+        forceActiveFocus()
     Component.onDestruction: if (measures || monitors)
         Ui.call({
             do: measures ? "network" : "system",
@@ -81,6 +85,7 @@ Item {
     Glass {
         id: panel
 
+        hat: Theme.design.bar ? 24 : 0
         height: 600
         width: 900
         x: 60
@@ -89,8 +94,22 @@ Item {
         // There is no frame, so the panel itself moves the window.
         MouseArea {
             anchors.fill: parent
+            anchors.topMargin: -panel.hat
 
             onPressed: root.Window.window.startSystemMove()
+        }
+        Part {
+            readonly property string title: Ui.appName
+
+            function dismiss(): void {
+                root.dismiss();
+            }
+
+            active: panel.hat > 0
+            height: 28
+            part: "caption"
+            width: parent.width
+            y: -panel.hat
         }
 
         // The modules
@@ -205,6 +224,7 @@ Item {
             Pill {
                 Accessible.name: qsTr("Close")
                 back: Theme.over(0.08)
+                visible: panel.hat === 0
                 height: 32
                 width: 32
                 x: parent.width - width - 2

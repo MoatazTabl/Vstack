@@ -97,7 +97,7 @@ Item {
         y: 92
 
         Rectangle {
-            color: actions.accent
+            color: mark.isOwn ? "transparent" : actions.accent
             height: 38
             radius: Theme.round(12)
             width: Theme.clipWidth
@@ -110,6 +110,15 @@ Item {
                     duration: Theme.time(240)
                     easing.bezierCurve: Theme.highlightCurve
                 }
+            }
+
+            Part {
+                id: mark
+
+                readonly property color color: actions.accent
+
+                anchors.fill: parent
+                part: "highlight"
             }
         }
         Repeater {

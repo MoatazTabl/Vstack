@@ -1,10 +1,19 @@
 #include "ui.h"
 
 #include <cmath>
+#include <fcntl.h>
+#include <thread>
+#include <unistd.h>
 #include <KKeySequenceRecorder>
 #include <KWaylandExtras>
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusUnixFileDescriptor>
+#include <QFile>
 #include <QIcon>
 #include <QPointer>
 #include <QSettings>
@@ -175,4 +184,51 @@ void blurBehind(QWindow *window, const QList<Panel> &panels) {
         region += rounded(panel.area, panel.radius);
     // An empty region would blur the whole window.
     KWindowEffects::enableBlurBehind(window, !region.isEmpty(), region);
+}
+
+void lookBehind(QScreen *screen, std::function<void(QImage)> answer) {
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC))
+        return;
+    // KWin only does this for programs whose .desktop file asks for it. It leaves out our own windows.
+    static const QString name = qEnvironmentVariable("VSTACK_SCREENSHOTS", QStringLiteral("org.kde.KWin"));
+    QDBusMessage ask = QDBusMessage::createMethodCall(name, QStringLiteral("/org/kde/KWin/ScreenShot2"),
+        QStringLiteral("org.kde.KWin.ScreenShot2"), QStringLiteral("CaptureArea"));
+    const QRect area = screen->geometry();
+    ask << area.x() << area.y() << uint(area.width()) << uint(area.height())
+        << QVariantMap{{QStringLiteral("hide-caller-windows"), true}} << QVariant::fromValue(QDBusUnixFileDescriptor(ends[1]));
+    close(ends[1]);
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(ask, 2000), qApp);
+    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, qApp, [watcher, from = ends[0], answer = std::move(answer)] {
+        watcher->deleteLater();
+        const QDBusPendingReply<QVariantMap> reply = *watcher;
+        const QVariantMap about = reply.isError() ? QVariantMap() : reply.value();
+        const auto number = [&](const char *name) { return about.value(QLatin1String(name)).toInt(); };
+        const int width = number("width"), height = number("height"), stride = number("stride"), format = number("format");
+        const bool isFine = about.value(QStringLiteral("type")) == QStringLiteral("raw") && width > 0 && height > 0 && width <= 16384 &&
+            height <= 16384 && format > QImage::Format_Invalid && format < QImage::NImageFormats && stride >= width && stride <= 16 * 16384;
+        if (!isFine) {
+            if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+                qInfo("vstack: no picture of what is behind: %s", qPrintable(reply.error().message()));
+            close(from);
+            return;
+        }
+        // KWin writes while we read, so not on this thread.
+        std::thread([=] {
+            QByteArray bytes(qsizetype(stride) * height, Qt::Uninitialized);
+            qsizetype got = 0;
+            while (got < bytes.size()) {
+                const ssize_t more = read(from, bytes.data() + got, bytes.size() - got);
+                if (more < 0 && errno == EINTR)
+                    continue;
+                if (more <= 0)
+                    break;
+                got += more;
+            }
+            close(from);
+            const QImage image(reinterpret_cast<const uchar *>(bytes.constData()), width, height, stride, QImage::Format(format));
+            if (got == bytes.size() && !image.isNull())
+                QMetaObject::invokeMethod(qApp, [answer, small = blurred(image)] { answer(small); }, Qt::QueuedConnection);
+        }).detach();
+    });
 }

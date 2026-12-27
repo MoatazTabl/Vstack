@@ -17,6 +17,8 @@ Item {
     // Whether the icon is on a field in its colour.
     readonly property bool hasChip: Theme.design.chips || isColor
     readonly property bool isColor: copy.kind === "color"
+    // The two at the end. They can be clicked either way.
+    readonly property bool hasButtons: chosen || !Theme.design.calmRows
 
     Accessible.description: copy.details
     Accessible.name: copy.title
@@ -30,12 +32,33 @@ Item {
         anchors.fill: parent
         color: Theme.tint(root.copy)
         radius: Theme.round(12)
-        visible: !root.chosen
+        visible: !root.chosen && !row.isOwn
+    }
+    Part {
+        id: row
+
+        readonly property var copy: root.copy
+        readonly property bool chosen: root.chosen
+
+        anchors.fill: parent
+        part: "row"
+    }
+    Part {
+        id: chip
+
+        readonly property color color: root.chosen && Theme.design.chosen === "accent" && !root.isColor ? Theme.fade(root.ink, 0.13) : root.solid
+
+        height: 28
+        part: "chip"
+        visible: !root.isColor || Theme.design.chips
+        width: 28
+        x: 6
+        y: 6
     }
     Rectangle {
         border.color: Theme.fade(root.chosen ? root.ink : Theme.strong, 0.8)
-        border.width: root.isColor ? 2 : 0
-        color: root.chosen && !root.isColor && Theme.design.chosen !== "quiet" ? Theme.fade(root.ink, 0.13) : root.hasChip ? root.solid : "transparent"
+        border.width: root.isColor && !(chip.isOwn && chip.visible) ? 2 : 0
+        color: chip.isOwn && (Theme.design.chips || !root.isColor) ? "transparent" : root.chosen && !root.isColor && Theme.design.chosen !== "quiet" ? Theme.fade(root.ink, 0.13) : root.hasChip ? root.solid : "transparent"
         height: 28
         radius: Theme.round(9)
         width: 28
@@ -129,7 +152,7 @@ Item {
         y: 4.5
     }
     Label {
-        color: !root.chosen || Theme.design.chosen === "quiet" && !root.isColor ? (Theme.light || Theme.pack ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
+        color: !root.chosen || Theme.design.chosen === "quiet" ? (Theme.light || Theme.pack ? Theme.second : "#d5dbe3") : root.ink === Theme.dark ? "#30363f" : root.ink
         height: 14
         // On the same side as the title.
         horizontalAlignment: Theme.rtl ? Text.AlignRight : root.copy.rtl === true ? Text.AlignRight : Text.AlignLeft
@@ -141,7 +164,7 @@ Item {
     }
     Icon {
         color: root.ink
-        visible: !root.plain
+        visible: !root.plain && root.hasButtons
         points: true
         path: "M4.2 2.5h7.6a2.7 2.7 0 0 1 2.7 2.7v5.6a2.7 2.7 0 0 1-2.7 2.7H4.2a2.7 2.7 0 0 1-2.7-2.7V5.2a2.7 2.7 0 0 1 2.7-2.7zM9.5 2.5v11"
         size: 17
@@ -154,7 +177,7 @@ Item {
         color: root.ink
         height: 11.7
         topRightRadius: Theme.round(2.5)
-        visible: root.previewed && !root.plain
+        visible: root.previewed && !root.plain && root.hasButtons
         width: 5.3
         x: 267.6
         y: 14.2
@@ -168,7 +191,7 @@ Item {
             color: root.ink
             height: 2.8
             radius: Theme.round(1.4)
-            visible: !root.plain
+            visible: !root.plain && root.hasButtons
             width: 2.8
             x: 290.6 + 5 * index
             y: 18.6

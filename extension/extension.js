@@ -31,7 +31,7 @@ const INTERFACE = `
     <method name="Covered"><arg type="b" direction="out"/></method>
     <method name="ShowWords"><arg type="a{ss}" direction="in"/></method>
     <method name="CanBlur"><arg type="b" direction="out"/></method>
-    <method name="Blur"><arg type="s" direction="in"/><arg type="a(iiiii)" direction="in"/></method>
+    <method name="Blur"><arg type="s" direction="in"/><arg type="a(iiiiii)" direction="in"/></method>
     <method name="Restore"/>
     <method name="Paste"><arg type="b" direction="out"/></method>
     <method name="Running"><arg type="as" direction="out"/></method>

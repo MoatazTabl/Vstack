@@ -8,3 +8,5 @@ NoDisplay=true
 OnlyShowIn=KDE;
 # Lets it press the paste keys, and see which app is focused.
 X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input,org_kde_plasma_window_management
+# Lets the "Liquid glass" design bend what is behind the popup. The picture stays in memory, until the popup closes.
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

@@ -190,10 +190,13 @@ bool canBlur() {
     return s_ask && s_blurs;
 }
 
+// The extension bends it, so nothing has to be copied.
+void lookBehind(QScreen *, std::function<void(QImage)>) {}
+
 void blurBehind(QWindow *window, const QList<Panel> &panels) {
     // The popup changes its title, so the extension knows it by an empty one.
     QString order = QStringLiteral("blur\n") + (window->title().startsWith(QStringLiteral("Vstack:")) ? QString() : window->title());
-    for (const auto &[area, radius] : panels)
-        order += QStringLiteral("\n%1,%2,%3,%4,%5").arg(area.x()).arg(area.y()).arg(area.width()).arg(area.height()).arg(radius);
+    for (const auto &[area, radius, bend] : panels)
+        order += QStringLiteral("\n%1,%2,%3,%4,%5,%6").arg(area.x()).arg(area.y()).arg(area.width()).arg(area.height()).arg(radius).arg(bend);
     ask(order.toUtf8().constData());
 }

@@ -80,6 +80,12 @@ void askToken(QWindow *, std::function<void(QString)> answer) { answer({}); }
 
 bool canBlur() { return false; }
 void blurBehind(QWindow *, const QList<Panel> &) {}
+void lookBehind([[maybe_unused]] QScreen *screen, [[maybe_unused]] std::function<void(QImage)> answer) {
+#ifdef Q_OS_WIN
+    // Nothing of the popup is drawn yet. macOS would ask the user whether we may record the screen.
+    answer(blurred(screen->grabWindow(0).toImage()));
+#endif
+}
 
 /// Records one shortcut, and then deletes itself.
 class Recording : public QObject {

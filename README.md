@@ -53,6 +53,7 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
 - **Arabic:** all texts and the whole layout, from the right. Vstack follows the language of the system, or the one you pick in the settings.
 - **Several screens:** the popup opens beside the mouse, or always in the middle of the screen that you pick on the page "Popup" of the settings.
 - **Games and videos:** while one fills the screen, no drop falls beside the pointer. The shortcut still opens the popup.
+- **Designs:** eight, each with its own windows, buttons, tabs and lists. Vstack; Liquid glass, which bends what is behind it at its edges; Minimal; Retro, like a program from the nineties; Terminal; Edgerunner; Paper; and Bold. Pick one in the settings under Design.
 - **Themes:** light, dark, or like the system, each in the colors of Vstack or of one of 11 packs: Catppuccin, Dracula, Everforest, Flexoki, Gruvbox, Kanagawa, Nord, Rosé Pine, Solarized, Tokyo Night and High contrast. Pick them on the page "Themes" of the settings.
 - **Your own theme:** put a file such as `~/.config/vstack/themes/mine.json` beside the settings (`themes` in Vstack's settings folder on Windows and macOS). It is listed after the others when you open the settings again:
 
@@ -93,7 +94,8 @@ Everything not in this table is the same everywhere.
 
 | | KDE Plasma | GNOME | Windows, macOS |
 |---|---|---|---|
-| Glass | See-through from Plasma 6.7 on | Solid: GNOME has no blur for windows | Solid |
+| Glass | Blurred from Plasma 6.7 on | Blurred by the extension | Solid |
+| Liquid glass | Bends what is behind it. For that KDE gives Vstack a picture of the screen when the popup opens, which stays in memory until it closes | The extension bends it, without a picture | On Windows as on KDE. On macOS only the shine is drawn, because Apple would ask whether Vstack may record the screen |
 | Images | Byte for byte | Byte for byte | Saved as PNG |
 | Images pasted as a file | Deleted at logout | Deleted at logout | Deleted at the next start |
 | Excluding an app | Any installed app | Any installed app | Only while it runs |

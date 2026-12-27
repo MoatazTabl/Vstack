@@ -95,7 +95,7 @@ Sheet {
         Rectangle {
             id: track
 
-            color: Theme.well
+            color: ownTrack.isOwn ? "transparent" : Theme.well
             height: 34
             opacity: choice.ready ? 1 : 0.5
             radius: Theme.round(17)
@@ -103,14 +103,27 @@ Sheet {
             x: root.labelWidth
             y: 9
 
+            Part {
+                id: ownTrack
+
+                anchors.fill: parent
+                part: "track"
+            }
             Rectangle {
-                color: Theme.strong
+                color: ownThumb.isOwn ? "transparent" : Theme.strong
                 height: 28
                 radius: Theme.round(14)
                 visible: choice.current >= 0
                 width: choice.part
                 x: 3 + Math.max(0, choice.current) * choice.part
                 y: 3
+
+                Part {
+                    id: ownThumb
+
+                    anchors.fill: parent
+                    part: "thumb"
+                }
 
                 Behavior on x {
                     enabled: choice.ready
@@ -122,11 +135,11 @@ Sheet {
                 }
             }
             Repeater {
-                model: choice.names
+                // Only how many: the one with the focus stays when the language changes.
+                model: choice.names.length
 
                 Pill {
                     required property int index
-                    required property string modelData
                     readonly property bool isChosen: index === choice.current
 
                     Accessible.checked: isChosen
@@ -137,8 +150,8 @@ Sheet {
                     border.width: activeFocus ? 2 : 0
                     enabled: choice.ready
                     height: 28
-                    ink: isChosen ? Theme.strongInk : Theme.second
-                    text: modelData
+                    ink: isChosen ? Theme.thumbInk : Theme.second
+                    text: choice.names[index] ?? ""
                     weight: isChosen ? 600 : 500
                     width: choice.part
                     x: 3 + index * choice.part
@@ -167,20 +180,33 @@ Sheet {
 
         readonly property real part: (width - 6) / root.pages.length
 
-        color: Theme.well
+        color: barTrack.isOwn ? "transparent" : Theme.well
         height: 34
         radius: Theme.round(17)
         width: 548
         x: 16
         y: 58
 
+        Part {
+            id: barTrack
+
+            anchors.fill: parent
+            part: "track"
+        }
         Rectangle {
-            color: Theme.strong
+            color: barThumb.isOwn ? "transparent" : Theme.strong
             height: 28
             radius: Theme.round(14)
             width: bar.part
             x: 3 + root.page * bar.part
             y: 3
+
+            Part {
+                id: barThumb
+
+                anchors.fill: parent
+                part: "thumb"
+            }
 
             Behavior on x {
                 NumberAnimation {
@@ -201,7 +227,7 @@ Sheet {
                 Accessible.role: Accessible.PageTab
                 back: "transparent"
                 backHover: isChosen ? "transparent" : Theme.hover
-                ink: isChosen ? Theme.strongInk : Theme.second
+                ink: isChosen ? Theme.thumbInk : Theme.second
                 text: qsTr(modelData)
                 weight: isChosen ? 600 : 500
                 width: bar.part

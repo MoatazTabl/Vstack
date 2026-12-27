@@ -26,9 +26,9 @@ About {
     Keys.onSpacePressed: flip()
 
     Rectangle {
-        border.color: toggle.activeFocus ? Theme.focus : Theme.line
-        border.width: toggle.activeFocus ? 2 : Theme.design.line
-        color: toggle.on ? Theme.code : Theme.quiet
+        border.color: Theme.focus
+        border.width: toggle.activeFocus ? 2 : 0
+        color: own.isOwn ? "transparent" : toggle.on ? Theme.code : Theme.quiet
         height: 26
         radius: Theme.round(13)
         width: 44
@@ -41,7 +41,16 @@ About {
             }
         }
 
+        Part {
+            id: own
+
+            readonly property bool on: toggle.on
+
+            anchors.fill: parent
+            part: "toggle"
+        }
         Rectangle {
+            visible: !own.isOwn
             color: toggle.on ? Theme.inkOn(Theme.code) : Theme.main
             height: 18
             radius: Theme.round(9)

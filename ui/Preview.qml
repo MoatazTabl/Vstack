@@ -90,6 +90,7 @@ Item {
 
     Glass {
         anchors.fill: parent
+        at: Qt.point(preview.x, preview.y)
         visible: preview.done
         x: 0
     }
@@ -193,8 +194,7 @@ Item {
 
             Rectangle {
                 anchors.fill: parent
-                border.color: Theme.edge
-                border.width: Theme.design.edge
+                border.color: Theme.over(0.13)
                 color: "transparent"
                 radius: Theme.radius
                 visible: !preview.done
@@ -214,8 +214,23 @@ Item {
                 onPositionChanged: event => preview.dragged((event.x - grip.x) * (Theme.rtl ? -1 : 1), event.y - grip.y)
                 onPressed: event => grip = Qt.point(event.x, event.y)
             }
+            Part {
+                id: caption
+
+                readonly property string title: preview.editing ? qsTr("Edit") : preview.shown?.title ?? ""
+
+                function dismiss(): void {
+                    preview.closeClicked();
+                }
+
+                active: Theme.design.bar
+                height: 28
+                part: "caption"
+                width: parent.width
+            }
             Rectangle {
                 color: preview.accent
+                visible: !Theme.design.bar
                 height: 24
                 radius: Theme.round(4)
                 width: 8
@@ -225,7 +240,8 @@ Item {
             Label {
                 height: 18
                 size: 14
-                text: preview.editing ? qsTr("Edit") : preview.shown?.title ?? ""
+                text: caption.title
+                visible: !Theme.design.bar
                 weight: 600
                 x: 36
                 y: 10
@@ -236,11 +252,12 @@ Item {
                 size: 11
                 text: preview.editing ? qsTr("Enter pastes it, Shift+Enter starts a line") : preview.shown?.details ?? ""
                 width: 270
-                x: 36
-                y: 28
+                x: Theme.design.bar ? 12 : 36
+                y: Theme.design.bar ? 30 : 28
             }
             Pill {
                 Accessible.name: qsTr("Close preview")
+                visible: !Theme.design.bar
                 height: 36
                 width: 36
                 x: Theme.previewWidth - 46
@@ -260,12 +277,22 @@ Item {
 
                 readonly property string kind: preview.editing ? "edit" : preview.shown?.kind ?? ""
 
-                color: kind === "color" ? preview.accent : Theme.over(0.06)
+                color: kind === "color" ? preview.accent : well.isOwn ? "transparent" : Theme.over(0.06)
                 height: Theme.panelHeight - 108
                 radius: Theme.round(15)
                 width: Theme.previewWidth - 20
                 x: 10
                 y: 52
+
+                Part {
+                    id: well
+
+                    readonly property bool sunk: true
+
+                    anchors.fill: parent
+                    part: "well"
+                    visible: box.kind !== "color"
+                }
 
                 Flickable {
                     id: prose

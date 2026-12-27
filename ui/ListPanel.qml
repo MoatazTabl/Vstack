@@ -33,12 +33,14 @@ Glass {
     readonly property var tabs: [qsTr("All"), qsTr("Text"), qsTr("Code"), qsTr("Links"), qsTr("Images"), qsTr("Files"), qsTr("Pinned")]
     readonly property var tabColors: [Theme.strong, Theme.strong, Theme.code, Theme.link, Theme.image, Theme.file, Theme.strong]
     readonly property var tabInks: [Theme.strong, Theme.strong, Theme.codeInk, Theme.linkInk, Theme.imageInk, Theme.fileInk, Theme.strong]
+    readonly property var places: Theme.design.places
     readonly property var tabWidths: [32, 38, 42, 44, 56, 44, 56]
 
     function tabX(tab: int): int {
         return tabWidths.slice(0, tab).reduce((sum, width) => sum + width, 8);
     }
 
+    signal dismissed
     signal searched(string text)
     signal tabPicked(int tab)
     signal clearClicked
@@ -111,21 +113,47 @@ Glass {
         opacity: 1 - panel.screen / 0.6
         visible: opacity > 0
 
+        Part {
+            readonly property string title: Ui.appName === "" ? "" : "Vstack"
+
+            function dismiss(): void {
+                panel.dismissed();
+            }
+
+            active: Theme.design.bar
+            height: 28
+            part: "caption"
+            width: parent.width
+        }
+        Part {
+            height: Theme.clipsY
+            part: "field"
+            width: parent.width
+        }
+        Part {
+            height: clips.height + 4
+            part: "well"
+            visible: panel.count > 0
+            width: Theme.clipWidth + 4
+            x: 6
+            y: Theme.clipsY - 2
+        }
         Icon {
             color: Theme.hint
+            visible: Theme.design.searchIcon
             path: "M12.2 7.4a4.8 4.8 0 1 1-9.6 0a4.8 4.8 0 0 1 9.6 0zM11.2 11.2 14.9 14.9"
             stroke: 1.7
-            x: 16
-            y: 15
+            x: panel.places.icon[0]
+            y: panel.places.icon[1]
         }
         Label {
             color: Theme.hint
-            height: 22
-            size: 15
+            height: panel.places.text[2]
+            size: panel.places.size
             text: qsTr("Search clipboard")
             visible: !input.text && !input.preeditText
-            x: 42
-            y: 12
+            x: panel.places.text[0]
+            y: panel.places.text[1]
         }
         TextInput {
             id: input
@@ -137,26 +165,27 @@ Glass {
             color: Theme.main
             focus: true
             font.family: Theme.sans
-            font.pixelSize: Theme.px(15)
+            font.pixelSize: Theme.px(panel.places.size)
             horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
-            height: 40 // Arabic letters need more than Latin ones
+            height: panel.places.text[2] // Arabic letters need more than Latin ones
             selectByMouse: true
             selectedTextColor: Theme.dark
             selectionColor: Theme.link
             verticalAlignment: TextInput.AlignVCenter
             // The buttons make room for what is typed.
-            width: Theme.panelWidth - (input.text ? 58 : 170)
-            x: 42
-            y: 3
+            width: Theme.panelWidth - (input.text ? 16 : 128) - x
+            x: panel.places.text[0]
+            y: panel.places.text[1]
 
             cursorDelegate: Item {
                 visible: input.cursorVisible
-                width: 1.5
+                opacity: Theme.design.cursor > 2 ? 0.55 : 1
+                width: Theme.design.cursor
 
                 Rectangle {
                     color: Theme.main
                     height: 18
-                    width: 1.5
+                    width: Theme.design.cursor
                     y: (input.cursorRectangle.height - height) / 2
                 }
             }
@@ -170,20 +199,36 @@ Glass {
         MouseArea {
             acceptedButtons: Qt.NoButton
             cursorShape: Qt.IBeamCursor
-            height: 40
+            height: input.height
             width: input.width
-            x: 42
-            y: 3
+            x: input.x
+            y: input.y
         }
 
         // Tabs
+        Part {
+            height: tabMark.height
+            part: "track"
+            width: Theme.clipWidth
+            x: 8
+            y: tabMark.y
+        }
         Rectangle {
-            color: panel.tabColors[panel.info.tab]
-            height: 26
+            id: tabMark
+
+            color: ownMark.isOwn ? "transparent" : panel.tabColors[panel.info.tab]
+            height: panel.places.tabs[1]
             radius: Theme.round(13)
             width: panel.tabWidths[panel.info.tab]
             x: panel.tabX(panel.info.tab)
-            y: 46
+            y: panel.places.tabs[0]
+
+            Part {
+                id: ownMark
+
+                anchors.fill: parent
+                part: "thumb"
+            }
 
             Behavior on color {
                 enabled: panel.live
@@ -218,13 +263,13 @@ Glass {
 
                 Accessible.role: Accessible.PageTab
                 backHover: "transparent"
-                height: 26
-                ink: panel.info.tab === index ? Theme.inkOn(panel.tabColors[index]) : panel.tabInks[index]
+                height: panel.places.tabs[1]
+                ink: panel.info.tab === index ? ownMark.isOwn ? Theme.thumbInk : Theme.inkOn(panel.tabColors[index]) : panel.tabInks[index]
                 size: 11
                 text: modelData
                 width: panel.tabWidths[index]
                 x: panel.tabX(index)
-                y: 46
+                y: panel.places.tabs[0]
 
                 onClicked: panel.tabPicked(index)
             }
@@ -236,7 +281,7 @@ Glass {
             visible: !input.text
             width: 26
             x: 202
-            y: 10
+            y: panel.places.buttons
 
             onClicked: panel.settingsClicked()
 
@@ -254,7 +299,7 @@ Glass {
             visible: panel.pause < 0 && !input.text
             width: 26
             x: 230
-            y: 10
+            y: panel.places.buttons
 
             onClicked: panel.pauseClicked()
 
@@ -274,7 +319,7 @@ Glass {
             visible: panel.info.clearable && !input.text
             width: 62
             x: 258
-            y: 10
+            y: panel.places.buttons
 
             onClicked: panel.clearClicked()
         }
@@ -304,9 +349,7 @@ Glass {
             Rectangle {
                 id: highlight
 
-                border.color: Theme.line
-                border.width: Theme.design.line > 1 ? 2 : 0
-                color: Theme.chosen(panel.current)
+                color: mark.isOwn ? "transparent" : Theme.chosen(panel.current)
                 height: Theme.clipHeight
                 radius: Theme.round(12)
                 visible: panel.count > 0
@@ -315,6 +358,15 @@ Glass {
                 y: Math.max(0, Math.min(place - clips.scroll, clips.height - height))
 
                 property real place: Ui.rows.revision >= 0 ? Ui.rows.top(panel.selected) : 0
+
+                Part {
+                    id: mark
+
+                    readonly property color color: Theme.chosen(panel.current)
+
+                    anchors.fill: parent
+                    part: "highlight"
+                }
 
                 Behavior on color {
                     enabled: panel.live && highlight.visible && !panel.held
