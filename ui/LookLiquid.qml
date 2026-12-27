@@ -6,7 +6,7 @@ Look {
     panel: Component {
         Lens {
             // What this shows is made easy to read by the glass itself. A blur of the system only gets darker by its colour.
-            readonly property real clear: Ui.system === "GNOME" ? (Theme.seeThrough ? 1 : 0) : hasBehind
+            readonly property real clear: Ui.system === "GNOME" ? (Theme.seeThrough ? 1 : 0) : hasBehind ? 1 : 0
 
             at: parent?.at ?? null
             bend: 26

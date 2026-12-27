@@ -483,6 +483,14 @@ if [ "${PART:-}" = days ]; then
     exit $failed
 fi
 if [ "${PART:-}" = basics ]; then
+    # The driver of the graphics card needs more memory than all of Vstack, and pictures as large as the screen add to that.
+    press move 640,360 click wait 300 $open wait 500 key 1 wait 2500
+    expect 'the driver of the graphics card is not loaded' 0 "$(grep -c 'gallium\|_dri\.so\|libLLVM' /proc/$vstack/maps)"
+    large=$(awk '/^[0-9a-f]+-/ { shared = /wayland-shm/ } shared && /^Rss:/ { sum += $2 } END { print sum + 0 }' /proc/$vstack/smaps)
+    expect 'nor is a picture of the screen kept' yes "$([ "$large" -lt 500 ] && echo yes || echo "$large KB")"
+    memory=$(awk '/^Pss:/ { print int($2 / 1024) }' /proc/$vstack/smaps_rollup)
+    expect 'it needs less than 100 MB' yes "$([ "$memory" -lt 100 ] && echo yes || echo "$memory MB")"
+    echo "It needs $memory MB while nothing is visible"
     drops() { grep -c 'drop at' ~/vstack.log; }
     clean='key 29+30 key 28 wait 200' # empty the editor
     press move 640,360 click wait 300

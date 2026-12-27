@@ -24,6 +24,8 @@ std::optional<QPoint> mousePlace();
 bool canCover();
 /// Whether the popup has to cover the other screens itself, to hear of clicks there.
 extern const bool coversOthers;
+/// Whether everything is drawn without the graphics card. Its driver needs more memory than all of Vstack.
+extern const bool drawsItself;
 /// Make a window cover a whole screen, above everything else. Only one of them gets the keys.
 void coverScreen(QWindow *window, bool keys);
 /// The next time it is shown.

@@ -20,6 +20,7 @@
 #include <QQmlEngine>
 #include <QQuickImageProvider>
 #include <QQuickItem>
+#include <QQuickPaintedItem>
 #include <QQuickView>
 #include <QRasterWindow>
 #include <QRegularExpression>
@@ -29,6 +30,9 @@
 #include <QTranslator>
 #include <algorithm>
 #include <cmath>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 extern "C" {
 // Provided by Rust.
@@ -330,27 +334,140 @@ QImage blurred(const QImage &image) {
     return small;
 }
 
-/// What was behind the popup when it opened, only as long as that is open.
-class Behind : public QQuickImageProvider {
+/// Thick glass with round edges: it bends what is behind it there, and has a rim that catches the light. It is only
+/// drawn again when something about it changes.
+class GlassPane : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(QColor tint MEMBER m_tint NOTIFY changed)
+    Q_PROPERTY(qreal radius MEMBER m_radius NOTIFY changed)
+    /// How wide the round edge is, and how far that bends, in pixels.
+    Q_PROPERTY(qreal bezel MEMBER m_bezel NOTIFY changed)
+    Q_PROPERTY(qreal bend MEMBER m_bend NOTIFY changed)
+    /// How bright the rim is.
+    Q_PROPERTY(qreal shine MEMBER m_shine NOTIFY changed)
+    Q_PROPERTY(bool light MEMBER m_isLight NOTIFY changed)
+    /// Whether to show the picture of what is behind it, and where it is on the screen.
+    Q_PROPERTY(bool hasBehind MEMBER m_hasBehind NOTIFY changed)
+    Q_PROPERTY(QPointF place MEMBER m_place NOTIFY changed)
+
 public:
-    Behind() : QQuickImageProvider(Image) {}
-    static void picture(const QImage &image) { s_image = image; }
-    QImage requestImage(const QString &, QSize *size, const QSize &) override {
-        if (size)
-            *size = s_image.size();
-        return s_image;
+    explicit GlassPane(QQuickItem *parent = nullptr) : QQuickPaintedItem(parent) {
+        connect(this, &GlassPane::changed, this, [this] { update(); });
+    }
+    /// What is behind the popup on a screen of this size, only as long as that is open.
+    static void lookThrough(const QImage &picture, QSizeF screen) {
+        s_behind = picture;
+        s_screen = screen;
     }
 
+    void paint(QPainter *painter) override {
+        const qreal scale = painter->deviceTransform().m11();
+        const QSize size = (QSizeF(width(), height()) * scale).toSize();
+        if (size.isEmpty() || scale <= 0)
+            return;
+        QImage image(size, QImage::Format_ARGB32_Premultiplied);
+        const bool sees = m_hasBehind && !s_behind.isNull() && !s_screen.isEmpty();
+        const QRgb plain = qPremultiply(m_tint.rgba());
+        for (int y = 0; y < size.height(); ++y) {
+            auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < size.width(); ++x) {
+                const float px = (x + 0.5f) / scale - width() / 2, py = (y + 0.5f) / scale - height() / 2;
+                const float far = outside(px, py);
+                line[x] = far >= 0.5f ? 0 : far <= -m_bezel && !sees ? plain : at(px, py, far, sees);
+            }
+        }
+        painter->drawImage(QRectF(0, 0, width(), height()), image);
+    }
+
+signals:
+    void changed();
+
 private:
-    static inline QImage s_image; // only on the thread of Qt
+    struct Color {
+        float r, g, b;
+    };
+    static float within(float value) { return qBound(0.0f, value, 1.0f); }
+    static float step(float from, float to, float value) {
+        const float part = within((value - from) / (to - from));
+        return part * part * (3 - 2 * part);
+    }
+
+    /// How far this point, counted from the middle, is outside. Negative inside.
+    float outside(float x, float y) const {
+        const float dx = std::abs(x) - width() / 2 + m_radius, dy = std::abs(y) - height() / 2 + m_radius;
+        const float ax = qMax(dx, 0.0f), ay = qMax(dy, 0.0f);
+        return std::sqrt(ax * ax + ay * ay) + qMin(qMax(dx, dy), 0.0f) - m_radius;
+    }
+
+    /// What is behind this place of the screen.
+    static Color behind(float x, float y) {
+        const float px = qBound(0.0f, float(x / s_screen.width() * s_behind.width() - 0.5), float(s_behind.width() - 1));
+        const float py = qBound(0.0f, float(y / s_screen.height() * s_behind.height() - 0.5), float(s_behind.height() - 1));
+        const int left = px, top = py, right = qMin(left + 1, s_behind.width() - 1), low = qMin(top + 1, s_behind.height() - 1);
+        const auto *above = reinterpret_cast<const QRgb *>(s_behind.constScanLine(top));
+        const auto *below = reinterpret_cast<const QRgb *>(s_behind.constScanLine(low));
+        const float fx = px - left, fy = py - top;
+        const auto mix = [&](int (*part)(QRgb)) {
+            return ((part(above[left]) * (1 - fx) + part(above[right]) * fx) * (1 - fy) +
+                    (part(below[left]) * (1 - fx) + part(below[right]) * fx) * fy) / 255;
+        };
+        return {mix(qRed), mix(qGreen), mix(qBlue)};
+    }
+
+    /// The colour of a point that is `far` outside.
+    QRgb at(float x, float y, float far, bool sees) const {
+        float outX = outside(x + 1, y) - outside(x - 1, y) + 1e-5f, outY = outside(x, y + 1) - outside(x, y - 1) + 1e-5f;
+        const float length = std::sqrt(outX * outX + outY * outY);
+        outX /= length, outY /= length;
+        const float edge = within(1 + far / m_bezel), slope = edge * edge * edge;
+        Color color{m_tint.redF(), m_tint.greenF(), m_tint.blueF()};
+        float alpha = m_tint.alphaF();
+        if (sees) {
+            const float fromX = m_place.x() + width() / 2 + x, fromY = m_place.y() + height() / 2 + y;
+            const float shiftX = outX * slope * m_bend, shiftY = outY * slope * m_bend;
+            Color seen = behind(fromX - shiftX, fromY - shiftY);
+            if (shiftX != 0 || shiftY != 0) { // colours bend a little differently
+                seen.r = behind(fromX - shiftX * 0.92f, fromY - shiftY * 0.92f).r;
+                seen.b = behind(fromX - shiftX * 1.08f, fromY - shiftY * 1.08f).b;
+            }
+            const float gray = seen.r * 0.2126f + seen.g * 0.7152f + seen.b * 0.0722f;
+            // What is written on it can always be read: it is never too bright, or never too dark.
+            const float white = m_isLight ? within((0.74f - gray) / 0.74f) * 0.8f : 0;
+            const auto stronger = [&](float part) { return gray + (part - gray) * 1.35f; };
+            const float most = qMax(stronger(seen.r), qMax(stronger(seen.g), stronger(seen.b)));
+            const float dim = m_isLight ? 1 : qMin(1.0f, 0.36f / qMax(qMax(gray, 0.62f * most), 0.001f));
+            const auto mix = [&](float part, float tint) {
+                part = stronger(part) * dim;
+                part = within(part + (1 - part) * white);
+                return part + (tint - part) * alpha;
+            };
+            color = {mix(seen.r, color.r), mix(seen.g, color.g), mix(seen.b, color.b)};
+            alpha = 1;
+        }
+        // The light comes from the top left, and leaves at the bottom right.
+        const float facing = outX * -0.5524f + outY * -0.8336f, thin = step(-2.2f, -0.6f, far);
+        const float rim = thin * (0.16f + 0.84f * std::pow(std::abs(facing), 2.5f)) + slope * 0.16f * std::pow(std::abs(facing), 1.5f);
+        const float shining = within(rim * m_shine);
+        // A dark line below the rim makes it look thick.
+        const float shade = 1 - step(0.55f, 1, edge) * (1 - thin) * 0.1f * m_shine * qMax(0.0f, -facing);
+        const float cover = within(0.5f - far) * 255;
+        const auto part = [&](float value) { return int((value * alpha * (1 - shining) + shining) * shade * cover + 0.5f); };
+        return qRgba(part(color.r), part(color.g), part(color.b), int((alpha * (1 - shining) + shining) * cover + 0.5f));
+    }
+
+    static inline QImage s_behind;
+    static inline QSizeF s_screen;
+    QColor m_tint;
+    QPointF m_place;
+    qreal m_radius = 0, m_bezel = 1, m_bend = 0, m_shine = 0;
+    bool m_isLight = false, m_hasBehind = false;
 };
 
 class Ui : public QObject {
     Q_OBJECT
     Q_PROPERTY(Rows *rows READ rows CONSTANT)
-    /// A blurred picture of what is behind the popup, or empty, and the size of that screen.
-    Q_PROPERTY(QString behind READ behind NOTIFY behindChanged)
-    Q_PROPERTY(QSizeF behindSize READ behindSize NOTIFY behindChanged)
+    /// Whether there is a picture of what is behind the popup, for `GlassPane`.
+    Q_PROPERTY(bool behind MEMBER m_behind NOTIFY behindChanged)
     Q_PROPERTY(bool blurs READ blurs NOTIFY blursChanged)
     /// The names of the system and of its Meta key, for texts.
     Q_PROPERTY(QString system READ system CONSTANT)
@@ -383,6 +500,9 @@ public:
         m_words.read(false);
         QCoreApplication::installTranslator(&m_words);
         view->installEventFilter(this);
+        m_rest.setSingleShot(true);
+        m_rest.setInterval(1000);
+        connect(&m_rest, &QTimer::timeout, this, &Ui::shrink);
         connect(view, &QWindow::activeChanged, this, [this] {
             // Something else took the keyboard.
             if (m_shown && !m_moving && m_view->isActive())
@@ -397,8 +517,6 @@ public:
     }
 
     Rows *rows() { return &m_rows; }
-    QString behind() const { return m_behind; }
-    QSizeF behindSize() const { return m_behindSize; }
     bool blurs() const { return m_blurs; }
     QString name() const { return QString::fromUtf8(appName); }
     QString system() const { return QString::fromUtf8(systemName); }
@@ -456,6 +574,7 @@ public:
         trace("warm-up shown");
     }
     Q_INVOKABLE void coolDown() {
+        endShrinking();
         if (!m_warming)
             return;
         m_warming = false;
@@ -463,6 +582,7 @@ public:
         m_view->hide();
         m_view->setFlag(Qt::WindowTransparentForInput, false);
         takeKeys(m_view, true);
+        m_rest.start();
         emit warm();
     }
 
@@ -474,6 +594,7 @@ public:
         m_held.clear();
         m_active = false;
         m_shown = true;
+        m_rest.stop();
         const auto screens = QGuiApplication::screens();
         if (mousePlace()) {
             // `showOn` comes next.
@@ -495,10 +616,10 @@ public:
     Q_INVOKABLE void hide() {
         m_shown = false;
         m_view->hide();
+        m_rest.start();
         ++m_asked;
-        if (!m_behind.isEmpty()) {
-            m_behind.clear();
-            Behind::picture({});
+        if (std::exchange(m_behind, false)) {
+            GlassPane::lookThrough({}, {});
             emit behindChanged();
         }
         forgetOthers();
@@ -530,9 +651,10 @@ public:
         ::lookBehind(m_view->screen(), [this, asked, size](const QImage &image) {
             if (asked != m_asked || image.isNull())
                 return;
-            Behind::picture(image);
-            m_behindSize = size;
-            m_behind = QStringLiteral("image://behind/%1").arg(asked);
+            GlassPane::lookThrough(image, size);
+            m_behind = false; // so all of them are drawn again
+            emit behindChanged();
+            m_behind = true;
             emit behindChanged();
         });
     }
@@ -811,6 +933,37 @@ private:
         return isNew;
     }
 
+    /// Give back what only the visible popup needs. Qt keeps pictures as large as the window, which is as large as
+    /// the screen, until it draws the window in another size. So it is one pixel for a moment, which is see-through.
+    void shrink() {
+        if (m_shown || m_warming || m_shrinking)
+            return;
+        if (!drawsItself || !canCover() || QGuiApplication::screens().isEmpty())
+            return giveBack();
+        m_shrinking = true;
+        m_view->setFlag(Qt::WindowTransparentForInput, true);
+        m_view->resize(1, 1);
+        placeOnScreen(m_view, m_view->screen(), {});
+        connect(m_view, &QQuickWindow::frameSwapped, this, &Ui::endShrinking,
+                Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+        m_view->show();
+    }
+    void endShrinking() {
+        if (!std::exchange(m_shrinking, false))
+            return;
+        m_view->hide();
+        m_view->setFlag(Qt::WindowTransparentForInput, false);
+        coverScreen(m_view, true);
+        m_view->resize(m_view->screen()->size());
+        giveBack();
+    }
+    /// The memory that is free by now goes back to the system.
+    static void giveBack() {
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
+    }
+
     void blurWindow(QQuickView *window) {
         const auto *root = window->rootObject();
         QList<Panel> panels;
@@ -862,15 +1015,15 @@ private:
     QList<OtherScreen *> m_others;
     QList<Panel> m_blurred;
     int m_asked = 0;
-    QString m_behind;
-    QSizeF m_behindSize;
     QHash<QString, bool> m_fonts;
     QSet<int> m_held;
     QElapsedTimer m_clock;
+    /// Until the popup was closed for a moment, and won't be opened again at once.
+    QTimer m_rest;
     /// When the shortcut was pressed, in microseconds since 1970, or 0.
     qint64 m_pressed = 0;
     int m_repeats = 0, m_tokens = 0, m_place = 0;
-    bool m_recording = false, m_seeThrough = false, m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false;
+    bool m_recording = false, m_seeThrough = false, m_blurs = false, m_shown = false, m_moving = false, m_active = false, m_warming = false, m_shrinking = false, m_behind = false;
 };
 
 /// The soft shadow of a panel, with a hole where the panel is: that is see-through. The picture is
@@ -1061,11 +1214,13 @@ bool ui_init(const uchar *resources) {
         QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/%1.ttf").arg(QLatin1String(font)));
     QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Arabic, QStringLiteral("Noto Sans Arabic"));
 
+    if (drawsItself)
+        QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
     auto *view = new QQuickView;
     s_ui = new Ui(view);
+    qmlRegisterType<GlassPane>("Vstack", 1, 0, "GlassPane");
     qmlRegisterSingletonInstance("Vstack", 1, 0, "Ui", s_ui);
     view->engine()->addImageProvider(QStringLiteral("vstack"), new Shadow);
-    view->engine()->addImageProvider(QStringLiteral("behind"), new Behind);
     view->engine()->addImageProvider(QStringLiteral("app"), new AppIcons);
     view->engine()->addImageProvider(QStringLiteral("picture"), new Pictures);
     view->setColor(Qt::transparent);

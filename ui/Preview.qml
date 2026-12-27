@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import QtQuick.Shapes
 import Vstack
 import "honey.mjs" as Honey
@@ -162,22 +161,14 @@ Item {
         }
     }
 
-    // It is in its place from the start, and the drop uncovers it.
+    // It is in its place from the start, and comes once the drop is that wide.
     Item {
         height: cut.height
-        layer.enabled: !preview.done
-        opacity: preview.done ? 1 : (preview.progress - 0.5) / 0.2
+        opacity: preview.done ? 1 : (preview.progress - 0.7) / 0.2
         visible: opacity > 0
         width: cut.width
         x: cut.x
         y: cut.y
-
-        layer.effect: MultiEffect {
-            maskEnabled: true
-            maskSource: drop
-            maskSpreadAtMin: 1
-            maskThresholdMin: 0.5
-        }
 
         Item {
             id: window

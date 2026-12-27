@@ -38,6 +38,8 @@ std::optional<QPoint> mousePlace() { return QCursor::pos(); }
 
 bool canCover() { return true; }
 const bool coversOthers = false;
+// Windows sends clicks through a window where that is see-through, unless the graphics card draws it.
+const bool drawsItself = false;
 
 void coverScreen(QWindow *window, bool keys) {
     window->setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint);

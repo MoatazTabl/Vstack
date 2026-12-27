@@ -40,6 +40,8 @@ int keyPlace(const QKeyEvent &event) { return event.nativeScanCode(); }
 
 std::optional<QPoint> mousePlace() { return {}; }
 
+const bool drawsItself = true;
+
 QGuiApplication *startSystem(int &argc, char **argv) {
     qputenv("QT_QPA_PLATFORM", "wayland");
     qputenv("QT_QPA_PLATFORMTHEME", "generic"); // that of KDE only costs memory: nothing here follows it

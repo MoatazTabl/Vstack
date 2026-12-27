@@ -124,6 +124,7 @@ bool canCover() {
     return s_ask;
 }
 const bool coversOthers = true;
+const bool drawsItself = true;
 
 /// Tell the extension where the window belongs: on which screen, where on that, and whether it gets the keys.
 static void tellPlace(QWindow *window, const QScreen *screen, QPoint place) {
