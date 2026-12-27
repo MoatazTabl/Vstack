@@ -23,7 +23,7 @@ const BENT = `
         texture2D(cogl_sampler0, (place - shift * 1.08) / whole).b);
     float gray = dot(seen, vec3(0.2126, 0.7152, 0.0722));
     seen = mix(vec3(gray), seen, 1.35);
-    seen = LIGHT ? mix(seen, vec3(1.0), clamp((0.74 - gray) / 0.74, 0.0, 1.0) * 0.8) 
+    seen = LIGHT ? mix(seen, vec3(1.0), clamp((0.74 - gray) / 0.74, 0.0, 1.0) * 0.8)
         : seen * min(1.0, 0.36 / max(max(gray, 0.62 * max(seen.r, max(seen.g, seen.b))), 0.001));
     cogl_color_out = vec4(clamp(seen, 0.0, 1.0), 1.0);`;
 
@@ -40,7 +40,9 @@ const Corners = GObject.registerClass(class VstackCorners extends Clutter.Offscr
         // There is a new one whenever the size changes.
         if (pipeline && pipeline !== this._pipeline) {
             this._pipeline = pipeline;
-            const [width, height, radius] = this._size.map(value => value.toFixed(1));
+            // On a sharp screen the texture has more pixels than the panel is wide.
+            const scale = this.get_actor().get_resource_scale();
+            const [width, height, radius] = this._size.map(value => (value * scale).toFixed(1));
             const texture = this.get_texture();
             pipeline.add_snippet(Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, '', `
                 vec2 size = vec2(${width}, ${height});
@@ -51,7 +53,7 @@ const Corners = GObject.registerClass(class VstackCorners extends Clutter.Offscr
                 float far = OUTSIDE(point);
                 BEND
                 cogl_color_out *= clamp(0.5 - far, 0.0, 1.0);`.replace('BEND', this._bend ? BENT : '')
-                .replaceAll('LIGHT', this._bend < 0).replaceAll('SHIFT', Math.abs(this._bend).toFixed(1))
+                .replaceAll('LIGHT', this._bend < 0).replaceAll('SHIFT', Math.abs(this._bend * scale).toFixed(1))
                 .replaceAll(/OUTSIDE\((.*?)\);/g, (_, at) => `length(max(abs(${at}) - size / 2.0 + ${radius}, 0.0)) +
                     min(max(abs(${at}).x - size.x / 2.0, abs(${at}).y - size.y / 2.0) + ${radius}, 0.0) - ${radius};`)));
         }
