@@ -191,7 +191,7 @@ What btop shows, in a page of its own. It measures nothing while it isn't visibl
 - If the LocalSend app is running already, both want the same port. Vstack says so.
 - Later, perhaps: a QR code with an address, so a phone can fetch a file without an app.
 
-The README then has to say that `vstack-net` also does this, and only on the local network.
+`docs/privacy.md` then has to say that `vstack-net` also does this, and only on the local network.
 
 **Done when** it works in both directions with the official app on Android and iPhone, also with a file of 2 GB, while memory stays the same.
 
@@ -254,7 +254,7 @@ One interface for every system, made with Qt, in `ui/`. Each system only gets it
 
 ## Clipboard
 
-What the module can do, and what is left. It is the same on every system; what can't be is in the table "What differs" of the README.
+What the module can do, and what is left. It is the same on every system; what can't be is in the table "What differs" of the [guide](docs/guide.md#what-differs).
 
 **Still to do**
 - Skip blank lines in the preview, and label copies that contain only spaces. Pasting stays exact.
