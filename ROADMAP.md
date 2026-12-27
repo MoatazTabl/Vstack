@@ -183,13 +183,22 @@ Ideas from [Argus](https://github.com/Ray-lea/Argus), a task manager for Windows
 - This has to measure all the time, unlike the rest of the page. So it is optional and off at first, and says what it costs. First step: measure that, and decide how often it looks and how long it keeps the numbers.
 - It stays on this computer, and can be deleted.
 
-**4. Smaller things**
+**4. Devices**
+
+Ideas from [Plugged](https://github.com/TriptoAfsin/plugged), which shows what is connected to a computer. Its code is under the AGPL too, so none of it is copied.
+
+- Devices that run slower than they could, with the reason in one sentence: a fast disk in a slow USB port, or a 144 Hz screen at 60 Hz.
+- The speed of the network connection, such as a cable that only gives 100 Mbps. This belongs on the network page.
+- Drives that disconnect and come back by themselves. This has to listen all the time, so it is optional and off at first.
+- First step: find out on each system what a device says about its own top speed. Where that isn't known, the page says so and doesn't guess. A device that slows down on purpose while idle, such as a graphics card, is no problem and isn't shown as one.
+
+**5. Smaller things**
 - Disk health, from what the disk itself reports. That may need more rights.
 - Rules, such as always starting an app with a low priority.
 
-Its access for AI programs is left out, see "Decided against".
+The access for AI programs that both have is left out, see "Decided against".
 
-**Done when** each part works on KDE, GNOME, Windows and macOS, or the guide says what a system can't do, and the page needs no more than before while it is closed and the history is off.
+**Done when** each part works on KDE, GNOME, Windows and macOS, or the guide says what a system can't do, and the page needs no more than before while it is closed and both the history and the notice about drives are off.
 
 ## Milestone 7: the file shelf
 
