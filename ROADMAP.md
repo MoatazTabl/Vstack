@@ -21,6 +21,7 @@ Every module can be turned off, and works without the others.
 | Volume | The volume of the system and of each app | Milestone 9 |
 | Lock keys | Shows when Caps Lock, Num Lock or Scroll Lock changes | Milestone 9 |
 | System | Processor, memory, disks, temperatures, battery and programs, as in btop | Works on KDE and GNOME. Not tried on real Windows and macOS. More in milestone 6c |
+| Devices | Hardware inventory, link rates, observed changes and reports | Separate module under development in milestone 6c |
 | Panel widget | Media, the visualizer and the network speed in the taskbar, panel or menu bar | Milestone 10 |
 
 Every feature is for KDE, GNOME, Windows and macOS. All of them show the same windows, so each feature is built once. On GNOME (`vstack-gnome`) a small extension does what no other program may: see copies, place a window beside the pointer, and press keys.
@@ -187,10 +188,18 @@ Ideas from [Argus](https://github.com/Ray-lea/Argus), a task manager for Windows
 
 Ideas from [Plugged](https://github.com/TriptoAfsin/plugged), which shows what is connected to a computer. Its code is under the AGPL too, so none of it is copied.
 
-- Devices that run slower than they could, with the reason in one sentence: a fast disk in a slow USB port, or a 144 Hz screen at 60 Hz.
-- The speed of the network connection, such as a cable that only gives 100 Mbps. This belongs on the network page.
-- Drives that disconnect and come back by themselves. This has to listen all the time, so it is optional and off at first.
-- First step: find out on each system what a device says about its own top speed. Where that isn't known, the page says so and doesn't guess. A device that slows down on purpose while idle, such as a graphics card, is no problem and isn't shown as one.
+The inventory lives in a separate Devices module. It lists what is plugged in, what needs attention, free ports, and what came and went, and can watch while Vstack runs, which is off at first. Linux tells the most, the [guide](docs/guide.md) says what other systems can't. Windows and macOS are still to be tried on a real computer, and so is the KDE version.
+
+Still open:
+
+- SD cards in a built-in reader can't be ejected on Linux yet.
+- The diagnosis of a USB device on Windows and macOS. The speed test works there, but is untried.
+- A mark on the tray icon while there is a problem.
+- Which devices get PCIe lanes from the processor and which share the chipset's, and where on the computer each port is.
+- Windows: free ports, Wi-Fi details, Bluetooth battery, screen refresh rates, and devices and drivers that are left over.
+- macOS: ports, free ports, connected Bluetooth devices and screen refresh rates.
+- The Bluetooth codec, and wear of a drive.
+- Perhaps: a command for the terminal, and several computers in one view through a shared folder.
 
 **5. Smaller things**
 - Disk health, from what the disk itself reports. That may need more rights.

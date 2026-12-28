@@ -223,7 +223,7 @@ if [ "${PART:-}" = order ]; then
     check 'a new copy ends the order' threefreshfresh
     # The button is on the pill at the top of the screen.
     press key 29+30 key 28 wait 200 $open wait 400 key 29+28 key 108 key 29+28 wait 300 key 28 wait 500
-    press move 767,41 wait 200 click wait 300 $paste $paste
+    press move $pill_button wait 200 click wait 300 $paste $paste
     check 'the button on the pill ends it too' freshfresh
     # A click on the icon of a copy. The popup is at 648,288.
     press key 29+30 key 28 wait 200 move 640,360 wait 100 $open wait 400 move 676,432 wait 100 click wait 200 move 676,388 wait 100 click wait 200
@@ -242,6 +242,15 @@ if [ "${PART:-}" = order ]; then
     printf 'also late' | wl-copy; sleep 0.6
     press key 28 wait 500
     check 'or of what the preview shows' fresh
+    if [ "$desktop" = gnome ]; then
+        # Fast typing lets go of Ctrl while V is still down, and a slow hand holds it for a while.
+        press key 29+30 key 28 wait 200
+        printf 'order b' | wl-copy; sleep 0.5; printf 'order a' | wl-copy; sleep 0.5
+        press $open wait 400 key 29+28 key 108 key 29+28 wait 300 key 28 wait 500
+        press down 29 down 47 wait 80 up 29 wait 60 up 47 wait 900
+        press down 29 key 47 wait 2000 up 29 wait 900
+        check 'an order survives keys let go early or late' 'order aorder b'
+    fi
     [ $failed = 1 ] && tail -n 30 ~/vstack.log
     check_terminals
     exit $failed

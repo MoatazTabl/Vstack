@@ -4,6 +4,8 @@
 mod app;
 mod clipboard;
 pub mod copy;
+mod device_log;
+mod device_report;
 mod export;
 pub mod focus;
 pub mod history;
@@ -11,6 +13,7 @@ mod icons;
 pub mod large;
 pub mod modules;
 pub mod network;
+mod resources;
 pub mod settings;
 pub mod shortcut;
 pub mod system;
@@ -284,6 +287,12 @@ pub enum News {
     Usage(serde_json::Value),
     /// The processor, memory, disks and programs, for the page that was shown with this number.
     Monitor(u64, serde_json::Value),
+    Devices(u64, serde_json::Value),
+    /// A drive was ejected, or why not: what was asked for, and its name.
+    Ejected(String, String, Result<(), String>),
+    /// How the speed test of a drive goes.
+    DriveTest(serde_json::Value),
+    Autostart(u64, serde_json::Value),
     /// What became of ending a program or so. Empty if it worked.
     Acted(String),
     /// A result of the speed test that belongs to this.
@@ -294,6 +303,8 @@ pub enum News {
     Pasted(u64),
     /// Something else is on the clipboard now, instead of the offer with this number.
     Replaced(u64),
+    /// A paste was asked for, but nothing read the offer with this number.
+    Unread(u64),
     /// KDE's own clipboard went away. When it is back, it puts its latest copy back.
     KlipperGone,
 }

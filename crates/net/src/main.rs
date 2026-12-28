@@ -20,6 +20,7 @@ const HOST: &str = "speed.cloudflare.com";
 const PATIENCE: Duration = Duration::from_secs(4);
 /// It says no for a while after several tests in a row.
 const TOO_OFTEN: &str = "too many tests in a short time, try again later";
+const REFUSED: &str = "Cloudflare refused the speed-test request (HTTP 403)";
 const PINGS: usize = 10;
 /// One connection doesn't fill a fast network.
 const DOWNLOADS: usize = 4;
@@ -80,6 +81,9 @@ fn finish(child: Child) -> Result<String, String> {
     let reason = String::from_utf8_lossy(&output.stderr);
     if reason.contains("error: 429") {
         return Err(TOO_OFTEN.into());
+    }
+    if reason.contains("error: 403") {
+        return Err(REFUSED.into());
     }
     let reason = reason.lines().last().unwrap_or("it failed").trim();
     // curl: (6) Could not resolve host: ...
@@ -183,10 +187,24 @@ fn next_part(part: u64, took: Duration, left: Duration) -> u64 {
     ((speed * left.as_secs_f64() * 1.5) as u64).clamp(FIRST_PART, PART)
 }
 
+fn retry_part(part: u64, tries: usize, reason: &str) -> Option<u64> {
+    if tries >= LOAD_TRIES {
+        return None;
+    }
+    match reason {
+        TOO_OFTEN => None,
+        REFUSED if part == FIRST_PART => None,
+        REFUSED if tries == LOAD_TRIES - 1 => Some(FIRST_PART),
+        REFUSED => Some((part / 2 / FIRST_PART * FIRST_PART).max(FIRST_PART)),
+        _ => Some(part),
+    }
+}
+
 fn download(tell: impl Fn(Step)) -> Result<(), String> {
     let (loaded, is_over) = (AtomicU64::new(0), AtomicBool::new(false));
     let load = || {
         let (start, mut part, mut tries) = (Instant::now(), FIRST_PART, 0);
+        let mut limit = PART;
         while !is_over.load(Ordering::Relaxed) && loaded.load(Ordering::Relaxed) < MOST {
             let began = Instant::now();
             let mut curl = curl((DOWNLOAD + MORE).as_secs() as u32 + 4);
@@ -208,12 +226,17 @@ fn download(tell: impl Fn(Step)) -> Result<(), String> {
             }
             if let Err(reason) = finish(child) {
                 tries += 1;
-                if reason == TOO_OFTEN || tries == LOAD_TRIES {
+                let Some(retry) = retry_part(part, tries, &reason) else {
                     return Err(reason);
+                };
+                if reason == REFUSED {
+                    // Keep this worker below the size the server just declined.
+                    limit = retry;
                 }
+                part = retry;
                 continue;
             }
-            part = next_part(part, began.elapsed(), DOWNLOAD.saturating_sub(start.elapsed()));
+            part = next_part(part, began.elapsed(), DOWNLOAD.saturating_sub(start.elapsed())).min(limit);
         }
         Ok(())
     };
@@ -357,6 +380,18 @@ mod tests {
         assert_eq!(next_part(1_000_000, second, 6 * second), 9_000_000);
         assert_eq!(next_part(1_000_000, second, Duration::ZERO), FIRST_PART);
         assert_eq!(next_part(1_000_000, second / 100, 6 * second), PART);
+    }
+
+    #[test]
+    fn a_refused_download_retries_with_less_data() {
+        let smaller = retry_part(18_288_729, 1, REFUSED).unwrap();
+        assert_eq!(smaller, 9_000_000);
+        assert_eq!(retry_part(smaller, 2, REFUSED), Some(FIRST_PART));
+        assert_eq!(retry_part(FIRST_PART, 3, REFUSED), None);
+        assert_eq!(retry_part(PART, 3, REFUSED), None);
+        assert_eq!(retry_part(PART, 1, TOO_OFTEN), None);
+        assert_eq!(retry_part(PART, 1, "connection reset"), Some(PART));
+        assert_eq!(retry_part(PART, 3, "connection reset"), None);
     }
 
     #[test]

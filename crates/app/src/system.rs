@@ -8,12 +8,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 pub use vstack_monitor::{Act, App, Identify, View, app_of};
-use vstack_monitor::{Monitor, act, show};
+use vstack_monitor::{Mode, Monitor, act, local_ports, process_tree, same_tree, show};
 
 use crate::{Mailbox, News, lock, system};
 
 /// Until the user picks something else.
 const EVERY: Duration = Duration::from_secs(2);
+/// Reading socket owners can take longer than a regular sample.
+const PORTS_EVERY: Duration = Duration::from_secs(5);
 
 /// Down and up by app id. Nothing when per-app counters are unavailable.
 type Speeds = Arc<Mutex<Option<HashMap<String, (f64, f64)>>>>;
@@ -90,14 +92,23 @@ fn look(news: &Mailbox, number: u64, asked: &Receiver<Ask>, network: &Speeds) {
     let mut monitor = Monitor::new(system().identify());
     let (mut view, mut is_paused, mut every) = (View::default(), false, EVERY);
     let mut reading = monitor.read();
+    let mut ports_at = None;
     let mut sample = 0;
     let mut paused_network = None;
     let mut next = Instant::now() + Duration::from_millis(500); // the use of the processor needs two looks
     loop {
         match asked.recv_timeout(next.saturating_duration_since(Instant::now())) {
-            Ok(Ask::View(new, paused, time)) => {
+            Ok(Ask::View(mut new, paused, time)) => {
+                if new.lookup == view.lookup {
+                    new.matches = view.matches.take();
+                } else if let Some(lookup) = &new.lookup {
+                    new.matches = Some(Box::new(lookup.find(&reading.programs)));
+                }
                 if paused != is_paused {
                     paused_network = paused.then(|| lock(network).clone()).flatten();
+                    if !paused {
+                        ports_at = None;
+                    }
                 }
                 if time != every {
                     next = Instant::now() + time;
@@ -105,7 +116,18 @@ fn look(news: &Mailbox, number: u64, asked: &Receiver<Ask>, network: &Speeds) {
                 (view, is_paused, every) = (new, paused, time);
             }
             Ok(Ask::Act(what, programs)) => {
-                news.send(News::Acted(act(what, &programs).err().unwrap_or_default()));
+                let result = if matches!(what, Act::QuitTree | Act::ForceTree) {
+                    let live = monitor.read();
+                    let tree = process_tree(&live.programs, programs.first().map_or(0, |p| p.0));
+                    if same_tree(&tree, &programs) {
+                        act(if what == Act::QuitTree { Act::Quit } else { Act::Force }, &programs)
+                    } else {
+                        Err("The process tree changed. Review it again before quitting.".into())
+                    }
+                } else {
+                    act(what, &programs)
+                };
+                news.send(News::Acted(result.err().unwrap_or_default()));
                 // To see soon what became of it.
                 next = next.min(Instant::now() + Duration::from_millis(300));
                 continue;
@@ -117,10 +139,19 @@ fn look(news: &Mailbox, number: u64, asked: &Receiver<Ask>, network: &Speeds) {
                 if is_paused {
                     new.programs = std::mem::take(&mut reading.programs);
                 }
+                new.ports = std::mem::take(&mut reading.ports);
                 reading = new;
                 next = Instant::now() + every;
             }
             Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if !is_paused
+            && view.lookup.is_none()
+            && view.mode != Mode::Tree
+            && ports_at.is_none_or(|at: Instant| at.elapsed() >= PORTS_EVERY)
+        {
+            reading.ports = local_ports(&reading.programs);
+            ports_at = Some(Instant::now());
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let mut shown = {

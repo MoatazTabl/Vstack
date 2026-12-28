@@ -2,7 +2,7 @@
 program=vstack-kde
 editor_id=org.kde.kwrite editor_name=KWrite editor_keys='key 37 key 17 key 19'
 # Where the windows are. The places in run.sh are those of KDE.
-settings_cross=938,181
+settings_cross=938,141
 at() { echo "$1"; }
 between=
 without_shortcut=vx # what Meta+V and x write then
@@ -75,6 +75,7 @@ check_later() {
 }
 check_terminals() { :; }
 first_screen=Virtual-0
+pill_button=767,41
 fill_screen() { # the window in front, or no longer
     echo 'workspace.activeWindow.fullScreen = !workspace.activeWindow.fullScreen;' > ~/fill.js
     local script; script=$(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript ss ~/fill.js fill)

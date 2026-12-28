@@ -74,7 +74,10 @@ export class Windows {
         const area = global.display.get_monitor_geometry(monitor);
         const {scale_factor: scale} = St.ThemeContext.get_for_stage(global.stage);  // 1 if GNOME counts like the program
         const [x, y, width, height] = rect.map(value => value * scale);
-        return new Mtk.Rectangle({x: area.x + x, y: area.y + y, width, height});
+        // GNOME draws its top bar over every window. What would start under it starts below, unless it covers all.
+        const top = height < area.height
+            ? global.workspace_manager.get_active_workspace().get_work_area_for_monitor(monitor).y : area.y;
+        return new Mtk.Rectangle({x: area.x + x, y: Math.max(area.y + y, top), width, height});
     }
 
     _onCreated(window) {

@@ -503,6 +503,14 @@ Item {
                 Ui.usage = message.usage;
             if (message.monitor)
                 Ui.monitor = message.monitor;
+            if (message.devices) {
+                Ui.devices = message.devices;
+                Ui.devicesScanned();
+            }
+            if (message.driveTest)
+                Ui.driveTest = message.driveTest;
+            if (message.autostart)
+                Ui.autostart = message.autostart;
             if (message.acted !== undefined)
                 Ui.trouble = message.acted;
             if (message.speedTest)

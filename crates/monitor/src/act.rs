@@ -8,6 +8,9 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 pub enum Act {
     /// Ask it to end, so that it can save.
     Quit,
+    /// Quit an explicitly reviewed tree, checked again by the monitor.
+    QuitTree,
+    ForceTree,
     /// End it at once.
     Force,
     /// Not on Windows, which has none.
@@ -48,6 +51,7 @@ fn one(what: Act, id: u32) -> Result<(), String> {
     };
     match what {
         Act::Quit => signal(libc::SIGTERM),
+        Act::QuitTree | Act::ForceTree => Err("Review the process tree first.".into()),
         Act::Force => signal(libc::SIGKILL),
         Act::Signal(number @ 1..=64) => signal(number),
         Act::Signal(_) => Err("There is no such signal.".into()),
@@ -78,6 +82,7 @@ fn one(what: Act, id: u32) -> Result<(), String> {
     use windows_sys::Win32::System::Threading as threads;
 
     let class = match what {
+        Act::QuitTree | Act::ForceTree => return Err("Review the process tree first.".into()),
         Act::Signal(_) => return Err("Windows has no signals.".into()),
         Act::Quit | Act::Force => {
             // It asks the windows of the program to close, or ends it.

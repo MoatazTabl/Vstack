@@ -1,7 +1,8 @@
 # What run.sh needs to know about GNOME. An extension in `shell/` presses the keys.
 program='vstack-gnome --background'
 editor_id=io.github.MoatazTabl.Vstack.Editor editor_name=Editor editor_keys='key 18 key 32 key 23'
-settings_cross=884,156
+settings_cross=884,116
+pill_button=767,65 # the pill is below the top bar
 at() { echo "${1%,*},$((${1#*,} + 32))"; } # below the top bar
 between='wait 120' # GNOME loses a key while it gives a shortcut away
 without_shortcut=x # Meta+V opens GNOME's list of messages again

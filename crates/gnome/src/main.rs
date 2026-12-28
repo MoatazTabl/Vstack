@@ -239,7 +239,9 @@ impl System for Gnome {
 
 /// Whether there is something to do without a window.
 fn has_work(settings: &Settings, has_extension: bool) -> bool {
-    settings.modules.network || settings.modules.clipboard && has_extension
+    settings.modules.network
+        || settings.modules.clipboard && has_extension
+        || settings.modules.system && settings.resource_history
 }
 
 /// One of GNOME's settings, or nothing if there is no such one.

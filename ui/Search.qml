@@ -6,6 +6,7 @@ Rectangle {
 
     property alias text: input.text
     property string hint: qsTr("Search")
+    signal accepted()
 
     border.color: Theme.focus
     border.width: input.activeFocus ? 2 : 0
@@ -38,6 +39,8 @@ Rectangle {
         horizontalAlignment: Theme.rtl ? Text.AlignRight : undefined
         width: parent.width - 24
         x: 12
+
+        onAccepted: root.accepted()
 
         transform: Flip {
             item: input

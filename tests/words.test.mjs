@@ -37,7 +37,8 @@ for (const text of ['General', 'Design', 'Themes', 'Popup', 'History', 'Privacy'
     'Keep paused', 'Pause until I resume',
     'Running', 'Waiting', 'Paused', 'Ended', 'Waiting for a disk', 'Charging', 'In use', 'Full', 'Not charging',
     'The system needs this program.', 'That is this window. Close it instead.', 'There is no such signal.',
-    'Only an administrator may do that.', 'Windows has no signals.'])
+    'Only an administrator may do that.', 'Windows has no signals.', 'Review the process tree first.',
+    'The process tree changed. Review it again before quitting.'])
     used.set(text, 'a variable');
 const newer = /NEWER: &str =\s*"((?:[^"\\]|\\.)*)"/.exec(readFileSync('crates/ipc/src/lib.rs', 'utf8'));
 used.set(unescape(newer[1]), 'crates/ipc');

@@ -489,6 +489,9 @@ class Ui : public QObject {
     Q_PROPERTY(QVariantMap speedTest MEMBER m_speedTest NOTIFY speedTestChanged)
     /// What the system module saw last, and why something could not be done to a program. See view.rs and act.rs.
     Q_PROPERTY(QVariantMap monitor MEMBER m_monitor NOTIFY monitorChanged)
+    Q_PROPERTY(QVariantMap devices MEMBER m_devices NOTIFY devicesChanged)
+    Q_PROPERTY(QVariantMap driveTest MEMBER m_driveTest NOTIFY driveTestChanged)
+    Q_PROPERTY(QVariantMap autostart MEMBER m_autostart NOTIFY autostartChanged)
     Q_PROPERTY(QString trouble MEMBER m_trouble NOTIFY troubleChanged)
     /// In seconds, 0 if it lasts until the user resumes, below 0 if copies are saved.
     Q_PROPERTY(int paused MEMBER m_paused NOTIFY pausedChanged)
@@ -553,11 +556,34 @@ public:
     }
 
     /// The name of each screen.
+    Q_INVOKABLE QString localPath(const QUrl &url) const {
+        if (!url.isLocalFile() || (!url.host().isEmpty() && url.host() != QStringLiteral("localhost")))
+            return {};
+        QUrl local = url;
+        local.setHost({});
+        return local.toLocalFile();
+    }
+
     Q_INVOKABLE QStringList screens() const {
         QStringList names;
         for (const QScreen *screen : QGuiApplication::screens())
             names << screen->name();
         return names;
+    }
+
+    Q_INVOKABLE QVariantList displays() const {
+        QVariantList rows;
+        for (const QScreen *screen : QGuiApplication::screens()) {
+            const QSize pixels = screen->geometry().size() * screen->devicePixelRatio();
+            rows << QVariantMap{
+                {QStringLiteral("kind"), QStringLiteral("display")},
+                {QStringLiteral("name"), screen->model().isEmpty() ? screen->name() : screen->model()},
+                {QStringLiteral("connection"), screen->name()},
+                {QStringLiteral("current"), screen->refreshRate() > 0 ? QStringLiteral("%1 Hz").arg(screen->refreshRate(), 0, 'g', 4) : QString()},
+                {QStringLiteral("details"), QStringLiteral("%1 × %2").arg(pixels.width()).arg(pixels.height())},
+            };
+        }
+        return rows;
     }
 
     /// Draw once, without keys or clicks. The first time takes long, and nobody should wait for it.
@@ -733,7 +759,11 @@ public:
         }
         // The window is larger than the pill, for the drop. Clicks beside the pill go to what is below.
         const bool done = shown.contains(QStringLiteral("done"));
-        m_next->setMask(done ? QRect(0, 0, 1, 1) : QRect(20, 8, 300, 50));
+        // The list under the pill lets clicks through too. Where a mask also cuts off what is drawn, it has to be in it.
+        QRegion mask(done ? QRect(0, 0, 1, 1) : QRect(20, 8, 300, 50));
+        if (!done && !QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+            mask += QRect(20, 64, 300, 236);
+        m_next->setMask(mask);
         QMetaObject::invokeMethod(m_next->rootObject(), "show", Q_ARG(QVariant, shown));
         if (nextVisible())
             return;
@@ -778,6 +808,10 @@ public:
     }
     /// Open the window with all modules.
     Q_INVOKABLE void showHome(const QString &token) { showWindow(m_home, "Home", name(), token); }
+    Q_INVOKABLE void resizeHome() {
+        if (m_home)
+            blurWindow(m_home);
+    }
     /// Show how Vstack works.
     Q_INVOKABLE void showWelcome(const QVariantMap &welcome) {
         m_shownWelcome = welcome;
@@ -914,6 +948,11 @@ signals:
     void usageChanged();
     void speedTestChanged();
     void monitorChanged();
+    void devicesChanged();
+    /// A scan ended, also one that found nothing new, which doesn't change `devices`.
+    void devicesScanned();
+    void driveTestChanged();
+    void autostartChanged();
     void troubleChanged();
     void pausedChanged();
     void recordingChanged();
@@ -942,12 +981,21 @@ private:
             window = new QQuickView(m_view->engine(), nullptr);
             window->setColor(Qt::transparent);
             window->setFlag(Qt::FramelessWindowHint, true);
+            const bool home = &window == &m_home;
+            if (home) {
+                window->setFlag(Qt::WindowMaximizeButtonHint, true);
+                window->setResizeMode(QQuickView::SizeRootObjectToView);
+            }
             window->setTitle(title);
             window->setSource(QUrl(QStringLiteral("qrc:/%1.qml").arg(QLatin1String(file))));
             for (const QQmlError &error : window->errors())
                 qWarning("vstack: %s", qPrintable(error.toString()));
-            window->setMinimumSize(window->size());
-            window->setMaximumSize(window->size());
+            if (home) {
+                window->setMinimumSize(QSize(900, 600));
+            } else {
+                window->setMinimumSize(window->size());
+                window->setMaximumSize(window->size());
+            }
             blurWindow(window);
             connect(window, &QQuickWindow::closing, window, &QObject::deleteLater);
         }
@@ -1033,7 +1081,7 @@ private:
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
     QPointer<QQuickView> m_settings, m_welcome, m_home;
     QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
-    QVariantMap m_traffic, m_usage, m_speedTest, m_monitor;
+    QVariantMap m_traffic, m_usage, m_speedTest, m_monitor, m_devices, m_driveTest, m_autostart;
     QString m_trouble;
     int m_paused = -1;
     QVariantList m_apps;
@@ -1207,7 +1255,8 @@ class AppIcons : public QQuickImageProvider {
 public:
     AppIcons() : QQuickImageProvider(Pixmap) {}
     QPixmap requestPixmap(const QString &id, QSize *size, const QSize &wanted) override {
-        const QString name = QUrl::fromPercentEncoding(id.toUtf8());
+        const bool program = id.startsWith(u"program/");
+        const QString name = QUrl::fromPercentEncoding((program ? id.sliced(8) : id).toUtf8());
         QIcon icon = systemIcon(name);
         if (icon.isNull())
             icon = QIcon::fromTheme(name);
@@ -1215,7 +1264,21 @@ public:
             const QMimeType type = QMimeDatabase().mimeTypeForFile(name.sliced(5), QMimeDatabase::MatchExtension);
             icon = QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName()));
         }
-        QPixmap picture = icon.pixmap(wanted.isValid() ? wanted : QSize(32, 32), 1.0);
+        const QSize target = wanted.isValid() ? wanted : QSize(32, 32);
+        QPixmap picture = icon.pixmap(target, 1.0);
+        if (program && picture.isNull()) {
+            picture = QPixmap(target);
+            picture.fill(Qt::transparent);
+            QPainter painter(&picture);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.scale(target.width() / 24.0, target.height() / 24.0);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(82, 101, 128));
+            painter.drawRoundedRect(QRectF(2, 3, 20, 18), 4, 4);
+            painter.setPen(QPen(Qt::white, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPolyline(QPolygonF{QPointF(7, 9), QPointF(10, 12), QPointF(7, 15)});
+            painter.drawLine(QPointF(13, 15), QPointF(17, 15));
+        }
         if (picture.isNull()) { // nothing, or Qt would complain
             picture = QPixmap(1, 1);
             picture.fill(Qt::transparent);

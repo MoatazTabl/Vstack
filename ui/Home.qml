@@ -36,6 +36,14 @@ Item {
             about: qsTr("The processor, memory, disks and programs. It only looks while this page is open"),
             accent: Theme.image,
             path: "M3 3h10v10H3zM6 6h4v4H6zM6 1v2M10 1v2M6 13v2M10 13v2M1 6h2M1 10h2M13 6h2M13 10h2"
+        },
+        {
+            id: "devices",
+            name: qsTr("Devices"),
+            more: qsTr("Connected hardware"),
+            about: qsTr("See what is connected and which link speeds the system reports."),
+            accent: Theme.file,
+            path: "M3 3h10v7H3zM8 10v3m-3 0h6"
         }
     ]
     property int page: 0
@@ -47,15 +55,24 @@ Item {
     readonly property bool measures: seen === "network"
     readonly property bool monitors: seen === "system"
     readonly property int side: 216
+    readonly property bool maximized: Window.visibility === Window.Maximized
 
     function dismiss(): void {
         Window.window.close();
+    }
+
+    function toggleMaximized(): void {
+        if (maximized)
+            Window.window.showNormal();
+        else
+            Window.window.showMaximized();
     }
 
     height: 726
     width: 1020
 
     Component.onCompleted: forceActiveFocus()
+    onAreaChanged: Ui.resizeHome()
     // What had it may be gone, and the keys of the window have to work then.
     Window.onActiveFocusItemChanged: if (Window.activeFocusItem && Window.activeFocusItem === Window.contentItem)
         forceActiveFocus()
@@ -84,17 +101,18 @@ Item {
         id: panel
 
         hat: Theme.design.bar ? 24 : 0
-        height: 600
-        width: 900
-        x: 60
-        y: 34
+        height: root.height - (root.maximized ? y + 12 : 126)
+        width: root.width - 2 * x
+        shadow: root.maximized ? 0 : 1
+        x: root.maximized ? 12 : 60
+        y: root.maximized ? hat + 12 : 34
 
         // There is no frame, so the panel itself moves the window.
         MouseArea {
             anchors.fill: parent
             anchors.topMargin: -panel.hat
 
-            onPressed: root.Window.window.startSystemMove()
+            onPressed: if (!root.maximized) root.Window.window.startSystemMove()
         }
         Part {
             readonly property string title: Ui.appName
@@ -237,6 +255,22 @@ Item {
                     stroke: 2
                 }
             }
+            Button {
+                Accessible.name: root.maximized ? qsTr("Restore window") : qsTr("Maximize window")
+                back: Theme.over(0.08)
+                height: 32
+                width: 32
+                x: parent.width - width - (panel.hat === 0 ? 40 : 2)
+                y: 17
+
+                onClicked: root.toggleMaximized()
+
+                Icon {
+                    anchors.centerIn: parent
+                    path: root.maximized ? "M3 6h7v7H3zM6 6V3h7v7h-3" : "M3 3h10v10H3z"
+                    size: 14
+                }
+            }
             // Turns the module on or off.
             Card {
                 height: 72
@@ -312,6 +346,13 @@ Item {
                 height: parent.height - y - 16
                 monitors: root.monitors
                 visible: root.isOn && root.current.id === "system"
+                width: parent.width
+                y: 148
+            }
+            DevicesPage {
+                active: root.seen === "devices"
+                height: parent.height - y - 16
+                visible: root.isOn && root.current.id === "devices"
                 width: parent.width
                 y: 148
             }

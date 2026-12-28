@@ -551,6 +551,12 @@ fn groups() -> HashMap<u64, String> {
 fn group_app(path: &str) -> Option<String> {
     let unit = path.rsplit('/').next()?;
     let id = if let Some(unit) = unit.strip_suffix(".scope") {
+        if let Some(pid) = unit.strip_prefix("app-ghostty-surface-transient-")
+            && !pid.is_empty()
+            && pid.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Some("com.mitchellh.ghostty".into());
+        }
         unit.strip_prefix("app-")?.rsplit_once('-')?.0
     } else {
         let unit = unit.strip_suffix(".service")?;
@@ -679,6 +685,7 @@ mod tests {
         assert_eq!(app("app-com.microsoft.VSCode@7d81a5bc.service"), is("com.microsoft.VSCode"));
         assert_eq!(app("app-flatpak-org.mozilla.firefox-12.scope"), is("org.mozilla.firefox"));
         assert_eq!(app("app-my\\x2dapp@autostart.service"), is("my-app"));
+        assert_eq!(app("app-ghostty-surface-transient-183622.scope"), is("com.mitchellh.ghostty"));
         assert_eq!(app("dbus-:1.2-org.kde.kdeconnect@0.service"), is("org.kde.kdeconnect"));
         assert_eq!(app("app-org.kde.konsole-9.scope/tab(12).scope"), None);
         assert_eq!(app("plasma-plasmashell.service"), None);

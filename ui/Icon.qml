@@ -14,6 +14,8 @@ Item {
 
     height: size
     width: size
+    // The software renderer draws shapes outside what clips them, such as a list, unless they go through a layer.
+    layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
 
     transform: Flip {
         flips: !icon.points

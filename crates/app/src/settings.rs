@@ -85,6 +85,7 @@ pub struct Settings {
     /// Copies from these apps are never saved.
     pub excluded: Vec<App>,
     pub modules: Modules,
+    pub resource_history: bool,
     /// When to warn about the use of the network.
     pub limits: Limits,
 }
@@ -104,6 +105,7 @@ impl Default for Settings {
             updates: Updates::Install,
             excluded: Vec::new(),
             modules: Modules::default(),
+            resource_history: false,
             limits: Limits::default(),
         }
     }

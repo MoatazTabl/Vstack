@@ -332,6 +332,10 @@ impl Clipboard {
             | News::Traffic(..)
             | News::Usage(_)
             | News::Monitor(..)
+            | News::Devices(..)
+            | News::Ejected(..)
+            | News::DriveTest(..)
+            | News::Autostart(..)
             | News::Acted(_)
             | News::SpeedTest(..)
             | News::Update(_) => return false,
@@ -346,6 +350,8 @@ impl Clipboard {
                     self.messages.push(json!({"next": {"done": count}}));
                 }
             }
+            // Nothing took it, for example without a field to paste into. It waits for the next paste.
+            News::Unread(offer) => return self.sequence.is_waiting(offer) && self.offer_next(),
             News::Replaced(offer) => {
                 if !self.sequence.is_waiting(offer) {
                     return false;
@@ -613,8 +619,20 @@ impl Clipboard {
     fn show_next(&mut self) {
         let next = self.sequence.next().filter(|_| self.sequence.is_running());
         let next = next.map_or(Value::Null, |(item, place, count)| {
-            let mut next = face::face(item, self.list.kind(item), self.around(&item.id), None, place);
+            let face = |item: &Item, place| {
+                face::face(item, self.list.kind(item), self.around(&item.id), None, place)
+            };
+            let mut next = face(item, place);
             next["count"] = count.into();
+            // As many as the list under the pill shows.
+            next["order"] = self
+                .sequence
+                .left()
+                .iter()
+                .take(9)
+                .zip(place..)
+                .map(|(item, place)| face(item, place))
+                .collect();
             next
         });
         self.messages.push(json!({"next": next}));

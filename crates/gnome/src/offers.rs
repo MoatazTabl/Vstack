@@ -77,7 +77,7 @@ impl Offers {
                 && offer.pasting
             {
                 offer.pasting = false;
-                server.news.send(News::Replaced(number));
+                server.news.send(News::Unread(number));
             }
         });
     }

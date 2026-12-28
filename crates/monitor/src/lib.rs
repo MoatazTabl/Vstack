@@ -2,8 +2,17 @@
 //! system. Nothing here has a thread or a timer: whoever wants numbers asks for them.
 
 mod act;
+mod autostart;
 mod battery;
+mod devices;
+#[cfg(target_os = "linux")]
+mod devices_linux;
+#[cfg(target_os = "linux")]
+mod diagnose;
+mod eject;
 mod graphics;
+mod lookup;
+mod speed;
 mod view;
 
 use std::collections::HashMap;
@@ -16,9 +25,14 @@ use sysinfo::{
 };
 
 pub use act::{Act, act};
+pub use autostart::{Task, autostart};
 pub use battery::Battery;
+pub use devices::{devices, devices_stamp};
+pub use eject::eject;
 pub use graphics::Card;
-pub use view::{Mode, Sort, View, show};
+pub use lookup::{Lookup, Matches, Ports, local_ports};
+pub use speed::{Test, speed_test};
+pub use view::{Mode, Sort, View, process_tree, same_tree, show};
 
 /// How often to look for new disks, sensors and users, which takes longer than reading those that are known.
 const SELDOM: Duration = Duration::from_secs(10);
@@ -32,6 +46,7 @@ pub struct Reading {
     pub battery: Option<Battery>,
     pub cards: Vec<Card>,
     pub programs: Vec<Program>,
+    pub ports: Ports,
     /// How long the computer is on, in seconds.
     pub uptime: u64,
 }
@@ -104,6 +119,8 @@ pub struct App {
     pub name: String,
     /// As a name or a path.
     pub icon: String,
+    /// The individual program may have an icon different from its app group.
+    pub program_icon: Option<String>,
 }
 
 /// Tells which app a program belongs to, by its number, its file and its name.
@@ -192,6 +209,7 @@ impl Monitor {
             battery: battery::read(),
             cards: self.cards.read(),
             programs,
+            ports: Ports::new(),
             uptime: System::uptime(),
         }
     }
@@ -211,7 +229,7 @@ impl Monitor {
             let app = self.apps.remove(&(id, started)).unwrap_or_else(|| {
                 // On Linux those of the kernel are the children of number 2.
                 if cfg!(target_os = "linux") && (id == 2 || parent == Some(2)) {
-                    return App { id: "kernel".into(), name: "Kernel".into(), icon: String::new() };
+                    return App { id: "kernel".into(), name: "Kernel".into(), ..App::default() };
                 }
                 (self.identify)(id, &file, &name)
             });
@@ -348,14 +366,14 @@ pub fn app_of(id: u32, file: &Path, name: &str) -> App {
     let path = file.to_string_lossy();
     if path.is_empty() {
         let name = if name.is_empty() { format!("Process {id}") } else { name.to_string() };
-        return App { id: name.clone(), name, icon: String::new() };
+        return App { id: name.clone(), name, ..App::default() };
     }
     let path = path.find(".app/").map_or(&*path, |end| &path[..end + 4]);
     let last = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let short = last.strip_suffix(".app").or_else(|| last.strip_suffix(".exe")).unwrap_or(last);
     // macOS reports the bundle path with its original case, also in the saved network history.
     let id = if cfg!(target_os = "macos") { path.to_string() } else { path.to_lowercase() };
-    App { id, name: short.to_string(), icon: path.to_string() }
+    App { id, name: short.to_string(), icon: path.to_string(), ..App::default() }
 }
 
 #[cfg(test)]

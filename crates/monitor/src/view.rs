@@ -1,7 +1,7 @@
 //! What the user wants to see of a reading, and in which order.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use vstack_logic::traffic::speed;
 use vstack_logic::words::count;
 
 use crate::act::priority;
-use crate::{Card, Program, Reading};
+use crate::{Card, Lookup, Matches, Program, Reading};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +43,10 @@ pub struct View {
     /// The other way around.
     pub reversed: bool,
     pub search: String,
+    /// A new number requests a fresh snapshot, even for the same port or path.
+    pub lookup: Option<Lookup>,
+    #[serde(skip)]
+    pub matches: Option<Box<Matches>>,
     /// Those whose children are hidden in the tree.
     pub closed: HashSet<u32>,
     /// The key of the row whose details are shown.
@@ -77,6 +81,9 @@ impl Row<'_> {
 }
 
 fn matches(program: &Program, words: &str) -> bool {
+    if let Some(id) = words.strip_prefix("pid:").and_then(|id| id.trim().parse::<u32>().ok()) {
+        return program.id == id;
+    }
     let has = |text: &str| text.to_lowercase().contains(words);
     words.is_empty()
         || has(&program.name)
@@ -90,7 +97,7 @@ fn row(program: &Program) -> Row<'_> {
     Row {
         key: program.id.to_string(),
         name: &program.name,
-        icon: &program.app.icon,
+        icon: program.app.program_icon.as_deref().unwrap_or(&program.app.icon),
         processor: program.processor,
         memory: program.memory,
         disk: program.read + program.written,
@@ -196,7 +203,41 @@ fn first_ones<'a>(programs: &[&'a Program]) -> Vec<&'a Program> {
     programs.iter().filter(is_first).copied().collect()
 }
 
-fn details(row: &Row, now: u64) -> Value {
+pub fn process_tree(programs: &[Program], root: u32) -> Vec<&Program> {
+    let Some(main) = programs.iter().find(|program| program.id == root) else { return Vec::new() };
+    let mut children: HashMap<u32, Vec<&Program>> = HashMap::new();
+    for program in programs {
+        if let Some(parent) = program.parent {
+            children.entry(parent).or_default().push(program);
+        }
+    }
+    let mut tree = vec![main];
+    let mut i = 0;
+    while let Some(parent) = tree.get(i) {
+        let started = parent.started;
+        if let Some(mut children) = children.remove(&parent.id) {
+            children.sort_by_key(|child| child.id);
+            tree.extend(children.into_iter().filter(|child| child.id != root && child.started >= started));
+        }
+        i += 1;
+    }
+    tree
+}
+
+pub fn tree_target(tree: &[&Program]) -> bool {
+    let protected = |id| id <= 1 || id == std::process::id() || cfg!(target_os = "linux") && id == 2;
+    !tree.is_empty() && tree.iter().all(|p| !protected(p.id))
+}
+
+pub fn same_tree(tree: &[&Program], reviewed: &[(u32, u64)]) -> bool {
+    if !tree_target(tree) || tree.len() != reviewed.len() {
+        return false;
+    }
+    let reviewed: HashSet<_> = reviewed.iter().copied().collect();
+    tree.iter().all(|p| reviewed.contains(&(p.id, p.started)))
+}
+
+fn details(row: &Row, reading: &Reading, now: u64, cpu: f64) -> Value {
     let first = first_ones(&row.programs);
     let main = first.first().copied().unwrap_or(row.programs[0]);
     let list =
@@ -204,6 +245,24 @@ fn details(row: &Row, now: u64) -> Value {
     let (read, written) =
         row.programs.iter().fold((0.0, 0.0), |sum, one| (sum.0 + one.read, sum.1 + one.written));
     let started = row.programs.iter().map(|one| one.started).min().unwrap_or(now);
+    let mut ancestry = Vec::new();
+    let mut child = main;
+    while let Some(parent) =
+        child.parent.and_then(|id| reading.programs.iter().find(|p| p.id == id && p.started <= child.started))
+    {
+        if parent.id == main.id || ancestry.iter().any(|p: &&Program| p.id == parent.id) {
+            break;
+        }
+        ancestry.push(parent);
+        child = parent;
+    }
+    let tree =
+        if row.key.starts_with("app:") { Vec::new() } else { process_tree(&reading.programs, main.id) };
+    let describe = |p: &&Program| {
+        let command =
+            if p.command.is_empty() { p.file.to_string_lossy().into_owned() } else { p.command.clone() };
+        json!({"id": p.id, "name": p.name, "command": command})
+    };
     json!({
         "key": row.key,
         "name": row.name,
@@ -211,6 +270,15 @@ fn details(row: &Row, now: u64) -> Value {
         "count": row.programs.len(),
         "id": main.id,
         "parent": main.parent,
+        "ancestry": ancestry.iter().map(describe).collect::<Vec<_>>(),
+        "tree": tree.iter().skip(1).map(describe).collect::<Vec<_>>(),
+        "treeTargets": tree_target(&tree).then(|| list(&tree)),
+        "started": started,
+        "file": main.file,
+        "cpu": cpu,
+        "cpuText": percent(cpu),
+        "memory": row.memory,
+        "memoryText": size(row.memory),
         "user": main.user,
         "state": main.state,
         "command": if main.command.is_empty() { main.file.to_string_lossy().into_owned() } else { main.command.clone() },
@@ -244,21 +312,47 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
     let words = view.search.trim().to_lowercase();
     let none = Network::new();
     let known = network.unwrap_or(&none);
-    let programs: Vec<&Program> =
-        reading.programs.iter().filter(|program| matches(program, &words)).collect();
-    let mut rows = match view.mode {
+    let usage = |program: &Program| view.matches.as_ref()?.programs.get(&(program.id, program.started));
+    let programs: Vec<&Program> = reading
+        .programs
+        .iter()
+        .filter(
+            |program| {
+                if view.matches.is_some() { usage(program).is_some() } else { matches(program, &words) }
+            },
+        )
+        .collect();
+    let mode = if view.matches.is_some() { Mode::Programs } else { view.mode };
+    let mut rows = match mode {
         Mode::Apps => apps(&programs, known),
         Mode::Programs => programs.iter().map(|program| row(program)).collect(),
         Mode::Tree => tree(&reading.programs, view, &words),
     };
-    if view.mode != Mode::Tree {
+    if mode != Mode::Tree {
         order(&mut rows, view);
     }
     let cores = reading.processor.cores.len().max(1);
+    let ports = |row: &Row<'_>| {
+        let known = view.matches.as_ref().map_or(&reading.ports, |found| &found.ports);
+        row.programs
+            .iter()
+            .filter_map(|program| known.get(&(program.id, program.started)))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|port| port.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let share = |used: f32| f64::from(used) / if view.per_core { 1.0 } else { cores as f64 };
     // It may be hidden by the search, or in a closed part of the tree. Then its details stay.
     let chosen = view.chosen.as_ref().and_then(|key| {
-        let found = rows.iter().find(|row| row.key == *key).map(|row| details(row, now));
+        let describe = |row: &Row| details(row, reading, now, share(row.processor));
+        let found = rows.iter().find(|row| row.key == *key).map(describe);
+        if view.matches.is_some() {
+            return found;
+        }
         found.or_else(|| {
             let all: Vec<&Program> = reading.programs.iter().collect();
             let mut others = if key.starts_with("app:") {
@@ -267,12 +361,14 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
                 all.iter().map(|one| row(one)).collect()
             };
             others.retain(|row| row.key == *key);
-            others.first().map(|row| details(row, now))
+            others.first().map(describe)
         })
     });
     let shown = rows.iter().map(|row| {
         json!({
             "key": row.key,
+            "usage": usage(row.programs[0]),
+            "ports": ports(row),
             "name": row.name,
             "icon": row.icon,
             "count": row.programs.len(),
@@ -289,6 +385,11 @@ pub fn show(reading: &Reading, view: &View, network: Option<&Network>, now: u64)
     let part = |used: u64, all: u64| if all == 0 { 0.0 } else { used as f64 / all as f64 };
     json!({
         "rows": shown.collect::<Vec<_>>(),
+        "lookup": view.lookup.as_ref().zip(view.matches.as_ref()).map(|(lookup, found)| json!({
+            "number": lookup.number,
+            "error": found.error,
+            "partial": found.partial,
+        })),
         "count": reading.programs.len(),
         "chosen": chosen,
         "hasNetwork": network.is_some(),
@@ -356,7 +457,7 @@ mod tests {
             processor,
             memory,
             started: 100,
-            app: App { id: app.to_lowercase(), name: app.into(), icon: String::new() },
+            app: App { id: app.to_lowercase(), name: app.into(), ..App::default() },
             ..Program::default()
         }
     }
@@ -375,6 +476,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn apps_combine_the_local_ports_of_their_current_programs() {
+        let reading = Reading {
+            ports: HashMap::from([
+                ((20, 100), BTreeSet::from([80, 443])),
+                ((21, 100), BTreeSet::from([80, 8080])),
+                ((20, 99), BTreeSet::from([9999])),
+            ]),
+            ..reading()
+        };
+        let apps = show(&reading, &View::default(), None, 0);
+        assert_eq!(apps["rows"][0]["ports"], "80, 443, 8080");
+        let programs = show(&reading, &View { mode: Mode::Programs, ..View::default() }, None, 0);
+        let chrome = programs["rows"].as_array().unwrap().iter().find(|row| row["key"] == "20").unwrap();
+        assert_eq!(chrome["ports"], "80, 443");
+    }
+
     fn names(shown: &Value) -> Vec<String> {
         let rows = shown["rows"].as_array().unwrap().iter();
         rows.map(|row| {
@@ -385,6 +503,32 @@ mod tests {
             )
         })
         .collect()
+    }
+
+    #[test]
+    fn inspector_targets_only_the_reviewed_process_tree() {
+        let mut reading = reading();
+        reading.programs.push(program(32, 31, "worker", "Terminal", 1.0, 50));
+        reading.programs.push(program(33, 30, "other-job", "Terminal", 1.0, 50));
+        let view = View {
+            mode: Mode::Programs,
+            chosen: Some("31".into()),
+            search: "pid:31".into(),
+            ..View::default()
+        };
+        let shown = show(&reading, &view, None, 150);
+        assert_eq!(names(&shown), ["cargo"]);
+        assert_eq!(shown["chosen"]["ancestry"][0]["id"], 30);
+        assert_eq!(shown["chosen"]["tree"][0]["id"], 32);
+        assert_eq!(shown["chosen"]["treeTargets"], json!([[31, 100], [32, 100]]));
+        let reviewed = [(31, 100), (32, 100)];
+        assert!(same_tree(&process_tree(&reading.programs, 31), &reviewed));
+        assert!(!same_tree(&process_tree(&reading.programs, 30), &reviewed));
+        assert!(!tree_target(&process_tree(&reading.programs, 1)));
+        reading.programs[5].started += 1;
+        assert!(!same_tree(&process_tree(&reading.programs, 31), &reviewed));
+        reading.programs[3].started += 1;
+        assert!(show(&reading, &view, None, 150)["chosen"]["ancestry"].as_array().unwrap().is_empty());
     }
 
     #[test]

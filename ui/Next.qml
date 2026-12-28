@@ -2,7 +2,7 @@ import QtQuick
 import Vstack
 
 // What the next paste gives while several clips are pasted in order. It fills with honey, paste by
-// paste. After the last one it turns into a drop and falls.
+// paste. After the last one it turns into a drop and falls. Under it, the whole order shows for a moment.
 Item {
     id: root
 
@@ -10,6 +10,8 @@ Item {
     property var next: ({})
     property var coming: ({})
     property int done: 0
+    property var order: []
+    property int shownCount: 0
 
     // Start from here, whatever was going on.
     function reset(): void {
@@ -27,6 +29,12 @@ Item {
     }
     function show(clip: var): void {
         const fresh = !Ui.nextVisible() || finish.running || leave.running;
+        order = clip.order ?? [];
+        shownCount = clip.count ?? 0;
+        if (order.length)
+            listTime.restart();
+        else
+            listTime.stop();
         if (clip.done !== undefined) {
             reset();
             done = clip.done;
@@ -45,6 +53,7 @@ Item {
     }
     function hide(): void {
         if (!leave.running) {
+            listTime.stop();
             finish.stop();
             leave.start();
         }
@@ -53,8 +62,92 @@ Item {
         return (clip.place - 1) / clip.count;
     }
 
-    height: 116
+    height: 300
     width: 340
+
+    Timer {
+        id: listTime
+
+        interval: 5000
+    }
+    Rectangle {
+        id: list
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        border.color: Theme.over(0.13)
+        color: Theme.fade(Theme.glass, 0.95)
+        height: rows.height + 16
+        opacity: listTime.running ? 1 : 0
+        radius: Theme.round(14)
+        visible: opacity > 0
+        width: 300
+        y: 64
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.time(150)
+            }
+        }
+        transform: Flip {
+            item: list
+        }
+
+        Column {
+            id: rows
+
+            x: 8
+            y: 8
+
+            Repeater {
+                model: root.order
+
+                Rectangle {
+                    id: row
+
+                    required property int index
+                    required property var modelData
+
+                    color: index === 0 ? Theme.fade(Theme.code, 0.22) : "transparent"
+                    height: 22
+                    radius: Theme.round(6)
+                    width: 284
+
+                    Label {
+                        color: Theme.second
+                        height: 22
+                        horizontalAlignment: Theme.start
+                        size: 11
+                        text: row.modelData.place
+                        width: 22
+                        x: 10
+                    }
+                    Label {
+                        height: 22
+                        horizontalAlignment: Theme.start
+                        isCode: row.modelData.kind === "code"
+                        size: 12
+                        text: row.modelData.title
+                        weight: row.index === 0 ? 600 : 400
+                        width: 238
+                        x: 36
+                    }
+                }
+            }
+            Label {
+                // How many come after the last one shown.
+                readonly property int more: root.order.length ? (root.shownCount - root.order[0].place + 1 - root.order.length) : 0
+
+                color: Theme.second
+                height: 20
+                horizontalAlignment: Theme.start
+                leftPadding: 36
+                size: 11
+                text: qsTr("%1 more").arg(more)
+                visible: more > 0
+                width: 284
+            }
+        }
+    }
 
     Rectangle {
         id: bar

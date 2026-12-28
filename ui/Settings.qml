@@ -49,7 +49,8 @@ Sheet {
         }, chosen));
     }
 
-    panelHeight: 440
+    // As tall as the longest page, Modules, with the notes under its card.
+    panelHeight: 292 + modules.height
     title: qsTr("Settings")
 
     Component.onDestruction: Ui.stopRecording()
@@ -631,7 +632,7 @@ Sheet {
             // Not on GNOME without our extension.
             readonly property bool offersClipboard: Ui.settings.hasClipboard ?? true
 
-            height: offersClipboard ? 176 : 124
+            height: offersClipboard ? 228 : 176
 
             Switch {
                 accent: Theme.text
@@ -676,6 +677,21 @@ Sheet {
                 onFlipped: on => Ui.call({
                     do: "module",
                     module: "system",
+                    on: on
+                })
+            }
+            Switch {
+                accent: Theme.file
+                more: qsTr("See what is connected and which link speeds the system reports.")
+                on: root.chosen.modules?.devices ?? false
+                path: "M3 3h10v7H3zM8 10v3m-3 0h6"
+                title: qsTr("Devices")
+                width: parent.width
+                y: modules.offersClipboard ? 166 : 114
+
+                onFlipped: on => Ui.call({
+                    do: "module",
+                    module: "devices",
                     on: on
                 })
             }

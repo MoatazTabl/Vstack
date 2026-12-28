@@ -11,6 +11,7 @@ pub enum Module {
     Network,
     /// The processor, memory, disks and programs.
     System,
+    Devices,
 }
 
 /// Which ones are on. A new one starts off, so that an update never starts something by itself.
@@ -20,11 +21,12 @@ pub struct Modules {
     pub clipboard: bool,
     pub network: bool,
     pub system: bool,
+    pub devices: bool,
 }
 
 impl Default for Modules {
     fn default() -> Self {
-        Self { clipboard: true, network: false, system: false } // it was there before the others
+        Self { clipboard: true, network: false, system: false, devices: false }
     }
 }
 
@@ -34,6 +36,7 @@ impl Modules {
             Module::Clipboard => self.clipboard,
             Module::Network => self.network,
             Module::System => self.system,
+            Module::Devices => self.devices,
         }
     }
 
@@ -42,6 +45,7 @@ impl Modules {
             Module::Clipboard => self.clipboard = on,
             Module::Network => self.network = on,
             Module::System => self.system = on,
+            Module::Devices => self.devices = on,
         }
     }
 }

@@ -16,6 +16,9 @@ const MARKER = 'application/x-vstack';  // recognises our own copies
 // Some password managers hide first, and copy then.
 const HIDING_US = 500000;
 const RELEASE_TIMEOUT_MS = 1000;
+const ORDER_RELEASE_TIMEOUT_MS = 10000; // Ctrl may be held over from the paste itself
+// Every way to paste with the keyboard moves an order on. The first one has to work.
+const PASTE_KEYS = ['<Control>v', '<Control><Shift>v', '<Shift>Insert'];
 const HELD_MODIFIERS = Clutter.ModifierType.SHIFT_MASK | Clutter.ModifierType.CONTROL_MASK |
     Clutter.ModifierType.MOD1_MASK | Clutter.ModifierType.MOD4_MASK;
 // Physical keys (evdev), so pasting works in every layout.
@@ -101,36 +104,49 @@ export class Clipboard {
 
     // Clipboard managers read every offer. Only a paste shortcut should advance the order.
     watchPaste(number, done) {
-        if (this._action) {
+        if (this._pasteKeys) {
             global.display.disconnect(this._handler);
-            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._action), Shell.ActionMode.NONE);
-            global.display.ungrab_accelerator(this._action);
-            this._action = null;
+            for (const action of this._pasteKeys) {
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+                global.display.ungrab_accelerator(action);
+            }
+            this._pasteKeys = null;
         }
         if (!number)
             return;
-        const action = global.display.grab_accelerator('<Control>v', Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
-        if (action === Meta.KeyBindingAction.NONE)
-            throw new Error('Ctrl+V is already in use');
-        this._action = action;
-        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+        const actions = PASTE_KEYS.map(keys =>
+            global.display.grab_accelerator(keys, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT));
+        const grabbed = actions.filter(action => action !== Meta.KeyBindingAction.NONE);
+        this._pasteKeys = grabbed;
+        for (const action of grabbed)
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+        let pasting = false;
         this._handler = global.display.connect('accelerator-activated', async (_display, id) => {
-            if (id !== action)
+            // The keys stay ours until Ctrl is let go, or pressing V again would paste the same copy.
+            if (pasting || !grabbed.includes(id))
                 return;
-            // Release the shortcut before replaying it so it reaches the app.
-            this.watchPaste(0);
+            pasting = true;
             const window = global.display.focus_window;
-            if (!window || !await this.paste(window, () => done(true))) {
-                if (this._keyboard)
-                    done(false);
+            if (window) {
+                await this.paste(window, () => {
+                    if (this._pasteKeys === grabbed) {
+                        this.watchPaste(0);
+                        done(true);
+                    }
+                }, ORDER_RELEASE_TIMEOUT_MS);
             }
+            pasting = false; // nothing was pressed: the order still waits for its paste
         });
+        if (actions[0] === Meta.KeyBindingAction.NONE) {
+            this.watchPaste(0);
+            throw new Error('Ctrl+V is already in use');
+        }
     }
 
     /** Press the paste keys in this window, which has the focus. False if it doesn't get them. */
-    async paste(window, before = null) {
+    async paste(window, before = null, timeout = RELEASE_TIMEOUT_MS) {
         // Keys still held from the popup would turn Ctrl+V into something else.
-        const deadline = GLib.get_monotonic_time() + RELEASE_TIMEOUT_MS * 1000;
+        const deadline = GLib.get_monotonic_time() + timeout * 1000;
         while (global.get_pointer()[2] & HELD_MODIFIERS) {
             if (GLib.get_monotonic_time() > deadline)
                 return false;
@@ -140,9 +156,11 @@ export class Clipboard {
             return false;
         const app = Shell.WindowTracker.get_default().get_window_app(window);
         const terminal = app?.get_app_info()?.get_categories()?.split(';').includes('TerminalEmulator');
-        const keys = [KEY_LEFTCTRL, KEY_V];
+        // In an order, V may still be down from the paste, and pressing it again does nothing. Insert isn't.
+        const keys = before ? [KEY_LEFTSHIFT, KEY_INSERT] : [KEY_LEFTCTRL, KEY_V];
+        // shortcut: other terminals only know Ctrl+Shift+V, which is lost while V is held; no way to tell so far
         if (terminal)
-            keys.splice(1, 1, KEY_LEFTSHIFT, INSERT_TERMINALS.includes(app.id) ? KEY_INSERT : KEY_V);
+            keys.splice(0, 2, KEY_LEFTCTRL, KEY_LEFTSHIFT, INSERT_TERMINALS.includes(app.id) ? KEY_INSERT : KEY_V);
         const press = (key, state) => this._keyboard.notify_key(GLib.get_monotonic_time(), key, state);
         before?.();
         keys.forEach(key => press(key, Clutter.KeyState.PRESSED));

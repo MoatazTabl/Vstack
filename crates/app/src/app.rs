@@ -41,6 +41,11 @@ pub struct App {
     clipboard: Option<Clipboard>,
     network: Option<Network>,
     system: Option<Monitor>,
+    devices_scan: u64,
+    devices: crate::device_log::Devices,
+    autostart_scan: u64,
+    scanning_autostart: bool,
+    resources: crate::resources::Resources,
     /// Whether the page of the network can be seen. It also measures for that of the system.
     shows_network: bool,
 }
@@ -115,6 +120,49 @@ enum Call {
     System {
         visible: bool,
     },
+    Devices {
+        scan: bool,
+        /// The screens, which only the interface knows about.
+        #[serde(default)]
+        displays: Vec<Value>,
+    },
+    /// Ask whether hardware came or went since the last time.
+    DevicesStamp,
+    /// Give a device a name of one's own, or take it back with an empty one.
+    DeviceName {
+        key: String,
+        name: String,
+    },
+    /// Whether to watch for devices also while their page is closed.
+    DeviceWatch {
+        on: bool,
+    },
+    /// Forget what came and went.
+    DevicesClear,
+    /// Take out a drive safely.
+    DeviceEject {
+        id: String,
+    },
+    /// Measure how fast a drive writes and reads, a little or in full.
+    DriveTest {
+        id: String,
+        full: bool,
+    },
+    DriveTestStop,
+    DevicesReport {
+        report: Value,
+        format: crate::device_report::Format,
+    },
+    Autostart {
+        scan: bool,
+        action: Option<(String, vstack_monitor::Task)>,
+    },
+    Resources {
+        record: Option<bool>,
+        at: Option<u64>,
+        #[serde(default)]
+        clear: bool,
+    },
     /// What to show there, and how often to look, in milliseconds.
     View {
         #[serde(flatten)]
@@ -126,6 +174,9 @@ enum Call {
     Act {
         what: Act,
         programs: Vec<(u32, u64)>,
+    },
+    ShowExecutable {
+        path: std::path::PathBuf,
     },
     /// The last window was closed.
     Closed,
@@ -173,6 +224,11 @@ impl App {
             clipboard: None,
             network: None,
             system: None,
+            devices_scan: 0,
+            devices: Default::default(),
+            autostart_scan: 0,
+            scanning_autostart: false,
+            resources: crate::resources::Resources::default(),
             shows_network: false,
         };
         app.messages.push(app.colors());
@@ -184,6 +240,11 @@ impl App {
             app.network = Some(Network::new(app.mailbox.clone(), app.settings.limits));
         }
         app.system = app.settings.modules.system.then(Monitor::default);
+        app.resources.record(app.settings.modules.system && app.settings.resource_history);
+        if app.settings.modules.devices {
+            app.devices.start(&app.mailbox);
+        }
+        app.show_network();
         app
     }
 
@@ -230,6 +291,7 @@ impl App {
             News::Tray(Picked::Update, _) => self.update(),
             News::Traffic(number, speeds) => {
                 if self.network.as_ref().is_some_and(|network| network.is_current(number)) {
+                    self.resources.traffic(Some(&speeds));
                     if let Some(monitor) = &self.system {
                         monitor.hear(Some(&speeds));
                     }
@@ -239,6 +301,36 @@ impl App {
             News::Monitor(number, shown) => {
                 if self.system.as_ref().is_some_and(|monitor| monitor.is_current(number)) {
                     self.messages.push(json!({"monitor": shown}));
+                }
+            }
+            News::Devices(number, shown) => {
+                if self.settings.modules.devices
+                    && let Some(shown) = self.devices.hear(number, self.devices_scan, shown)
+                {
+                    self.messages.push(json!({"devices": shown}));
+                }
+            }
+            News::Ejected(id, name, result) => {
+                let message = match &result {
+                    Ok(()) => tr!("%1 can be removed now.", &name),
+                    Err(error) => tr!("%1 could not be ejected: %2", &name, error),
+                }
+                .to_string();
+                system().notify(&message);
+                if let Some(shown) = self.devices.ejected(&id, result.is_ok(), message) {
+                    self.messages.push(json!({"devices": shown}));
+                }
+            }
+            News::DriveTest(test) => {
+                if matches!(test["phase"].as_str(), Some("done" | "stopped" | "failed")) {
+                    self.devices.tested();
+                }
+                self.messages.push(json!({"driveTest": test}));
+            }
+            News::Autostart(number, shown) => {
+                self.scanning_autostart = false;
+                if self.settings.modules.system && self.autostart_scan == number {
+                    self.messages.push(json!({"autostart": shown}));
                 }
             }
             News::Acted(trouble) => self.messages.push(json!({"acted": trouble})),
@@ -278,7 +370,7 @@ impl App {
 
     pub fn call(&mut self, request: &Value) -> Value {
         match Asked::deserialize(request) {
-            Ok(Asked::Shell(call)) => self.answer(call),
+            Ok(Asked::Shell(call)) => return self.answer(call),
             Ok(Asked::Clipboard(call)) => {
                 return self.clipboard.as_mut().map_or(Value::Null, |clipboard| clipboard.call(call));
             }
@@ -287,7 +379,7 @@ impl App {
         Value::Null
     }
 
-    fn answer(&mut self, call: Call) {
+    fn answer(&mut self, call: Call) -> Value {
         match call {
             Call::Set { settings } => {
                 // The apps and the modules have calls of their own.
@@ -297,6 +389,7 @@ impl App {
                 self.settings = Settings {
                     excluded: std::mem::take(&mut self.settings.excluded),
                     modules: self.settings.modules,
+                    resource_history: self.settings.resource_history,
                     limits: self.settings.limits,
                     ..settings
                 };
@@ -371,6 +464,107 @@ impl App {
                 }
                 self.show_network();
             }
+            Call::Devices { scan, displays } => {
+                self.devices_scan += 1;
+                self.devices.look(scan, displays);
+                if scan && self.settings.modules.devices {
+                    let (number, news) = (self.devices_scan, self.mailbox.clone());
+                    thread::spawn(move || news.send(News::Devices(number, vstack_monitor::devices())));
+                }
+            }
+            Call::DevicesStamp => {
+                if self.settings.modules.devices {
+                    return json!(vstack_monitor::devices_stamp());
+                }
+            }
+            Call::DeviceName { key, name } => {
+                if self.settings.modules.devices
+                    && let Some(shown) = self.devices.rename(key, &name)
+                {
+                    self.messages.push(json!({"devices": shown}));
+                }
+            }
+            Call::DeviceWatch { on } => {
+                if self.settings.modules.devices
+                    && let Some(shown) = self.devices.watch(on, &self.mailbox)
+                {
+                    self.messages.push(json!({"devices": shown}));
+                }
+            }
+            Call::DevicesClear => {
+                if self.settings.modules.devices
+                    && let Some(shown) = self.devices.clear()
+                {
+                    self.messages.push(json!({"devices": shown}));
+                }
+            }
+            Call::DeviceEject { id } => {
+                if self.settings.modules.devices
+                    && let Some((name, shown)) = self.devices.ejecting(&id)
+                {
+                    let news = self.mailbox.clone();
+                    thread::spawn(move || {
+                        let result = vstack_monitor::eject(&id);
+                        news.send(News::Ejected(id, name, result));
+                    });
+                    self.messages.push(json!({"devices": shown}));
+                }
+            }
+            Call::DriveTest { id, full } => {
+                if self.settings.modules.devices
+                    && let Some((stop, ceiling)) = self.devices.testing(&id)
+                {
+                    let news = self.mailbox.clone();
+                    thread::spawn(move || {
+                        let tell = |test: &vstack_monitor::Test| {
+                            let mut test = json!(test);
+                            test["id"] = id.clone().into();
+                            test
+                        };
+                        let done = vstack_monitor::speed_test(&id, full, ceiling, &stop, |test| {
+                            news.send(News::DriveTest(tell(test)));
+                        });
+                        news.send(News::DriveTest(tell(&done)));
+                    });
+                }
+            }
+            Call::DriveTestStop => self.devices.stop_test(),
+            Call::DevicesReport { report, format } => {
+                if self.settings.modules.devices {
+                    let message = match crate::device_report::save(&report, format) {
+                        Ok(file) => tr!("Saved as %1", file.display()),
+                        Err(error) => tr!("The device report could not be saved: %1", error),
+                    };
+                    system().notify(&message);
+                }
+            }
+            Call::Autostart { scan, action } => {
+                if !scan {
+                    self.autostart_scan += 1;
+                } else if self.settings.modules.system && !self.scanning_autostart {
+                    self.autostart_scan += 1;
+                    self.scanning_autostart = true;
+                    let (number, news) = (self.autostart_scan, self.mailbox.clone());
+                    thread::spawn(move || {
+                        news.send(News::Autostart(number, vstack_monitor::autostart(action)))
+                    });
+                } else {
+                    return json!({"started": false});
+                }
+                return json!({"started": true});
+            }
+            Call::Resources { record, at, clear } => {
+                if !self.settings.modules.system {
+                    return Value::Null;
+                }
+                if let Some(record) = record {
+                    self.settings.resource_history = record;
+                    self.resources.record(record);
+                    self.show_network();
+                    self.save_settings();
+                }
+                return self.resources.show(at, clear);
+            }
             Call::View { view, paused, every } => {
                 if let Some(monitor) = &self.system {
                     monitor.view(view, paused, every);
@@ -379,6 +573,15 @@ impl App {
             Call::Act { what, programs } => {
                 if let Some(monitor) = &self.system {
                     monitor.act(what, programs);
+                }
+            }
+            Call::ShowExecutable { path } => {
+                if self.system.as_ref().is_some_and(Monitor::is_visible)
+                    && path.is_absolute()
+                    && path.is_file()
+                    && let Ok(path) = path.into_os_string().into_string()
+                {
+                    system().show_files(vec![path], String::new());
                 }
             }
             Call::Closed => system().closed(&self.settings),
@@ -405,6 +608,7 @@ impl App {
             Call::Codes { hide } => system().request(Request::HideCodes(hide)),
             Call::Limits { limits } => system().request(Request::SetLimits(limits)),
         }
+        Value::Null
     }
 
     /// Turn a module on or off, and remember that.
@@ -428,8 +632,23 @@ impl App {
             return Ok(());
         }
         if module == Module::System {
+            self.autostart_scan += 1;
             self.system = on.then(Monitor::default);
+            if on {
+                self.resources.record(self.settings.resource_history);
+            } else {
+                self.resources = crate::resources::Resources::default();
+            }
             self.show_network();
+            return Ok(());
+        }
+        if module == Module::Devices {
+            self.devices_scan += 1;
+            if on {
+                self.devices.start(&self.mailbox);
+            } else {
+                self.devices.stop();
+            }
             return Ok(());
         }
         if !on && !system().has_tray() {
@@ -454,10 +673,13 @@ impl App {
 
     /// It measures often for its own page, and for the apps in that of the system.
     fn show_network(&mut self) {
-        let is_needed = self.shows_network || self.system.as_ref().is_some_and(Monitor::is_visible);
+        let is_needed = self.shows_network
+            || self.system.as_ref().is_some_and(Monitor::is_visible)
+            || self.resources.is_recording();
         match &mut self.network {
             Some(network) => network.show(is_needed),
             None => {
+                self.resources.traffic(None);
                 if let Some(monitor) = &self.system {
                     monitor.hear(None);
                 }
@@ -645,6 +867,46 @@ mod tests {
             METERS.fetch_add(1, Ordering::Relaxed);
             None
         }
+    }
+
+    #[test]
+    fn the_devices_page_is_answered() {
+        let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
+        let settings = Settings {
+            modules: Modules { clipboard: false, devices: true, ..Modules::default() },
+            ..Settings::default()
+        };
+        let mut app = App::new(
+            mpsc::channel().1,
+            Mailbox(mpsc::channel().0),
+            Arc::default(),
+            Arc::new(Mutex::new(Pause::open(None))),
+            settings,
+        );
+        app.take_messages();
+        let mouse = json!({"kind": "usb", "id": "a:b", "name": "mouse", "plugged": true});
+        let scanned = |app: &mut App, rows: Value| {
+            let number = app.devices_scan;
+            app.hear(News::Devices(number, json!({"rows": rows, "modes": {}, "partial": false})));
+            app.take_messages().pop().unwrap_or_default()["devices"].take()
+        };
+        app.call(&json!({"do": "devices", "scan": true, "displays": []}));
+        assert_eq!(scanned(&mut app, json!([mouse]))["rows"][0]["key"], "usb|a:b|mouse");
+        app.call(&json!({"do": "devicename", "key": "usb|a:b|mouse", "name": " Desk "}));
+        assert_eq!(app.take_messages()[0]["devices"]["rows"][0]["alias"], "Desk");
+        // Only a drive of the list can be ejected, and taking it out is no dropout.
+        app.call(&json!({"do": "deviceeject", "id": "sdz"}));
+        app.call(&json!({"do": "drivetest", "id": "sdz", "full": true}));
+        app.call(&json!({"do": "driveteststop"}));
+        assert!(app.take_messages().is_empty());
+        app.call(&json!({"do": "devices", "scan": true}));
+        let after = scanned(&mut app, json!([]));
+        assert_eq!(
+            (&after["events"][0]["what"], &after["events"][0]["name"]),
+            (&json!("disconnected"), &json!("Desk"))
+        );
+        app.call(&json!({"do": "devicesclear"}));
+        assert_eq!(app.take_messages()[0]["devices"]["events"], json!([]));
     }
 
     #[test]

@@ -32,6 +32,11 @@ impl Sequence {
         self.left.iter().position(|item| item.id == id).map_or(0, |index| self.pasted + index + 1)
     }
 
+    /// What is left, in the order it will be pasted.
+    pub fn left(&self) -> &[Item] {
+        &self.left
+    }
+
     /// The next one, its place, and how many there are with those that were pasted.
     pub fn next(&self) -> Option<(&Item, usize, usize)> {
         self.left.first().map(|item| (item, self.pasted + 1, self.pasted + self.left.len()))
@@ -111,6 +116,7 @@ mod tests {
         assert!(order.pasted(first).is_none() && !order.is_waiting(first), "old news");
         let (next, place, all) = order.next().unwrap();
         assert_eq!((next.id.as_str(), place, all), ("b", 2, 3));
+        assert_eq!(order.left().iter().map(|item| &item.id[..]).collect::<Vec<_>>(), ["b", "c"]);
         order.toggle(item("d"));
         assert_eq!((order.place("b"), order.place("d"), order.place("a")), (2, 4, 0));
         order.pasted(second).unwrap();
