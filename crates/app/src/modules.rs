@@ -12,6 +12,8 @@ pub enum Module {
     /// The processor, memory, disks and programs.
     System,
     Devices,
+    /// What is held to be dragged somewhere else.
+    Shelf,
 }
 
 /// Which ones are on. A new one starts off, so that an update never starts something by itself.
@@ -22,11 +24,12 @@ pub struct Modules {
     pub network: bool,
     pub system: bool,
     pub devices: bool,
+    pub shelf: bool,
 }
 
 impl Default for Modules {
     fn default() -> Self {
-        Self { clipboard: true, network: false, system: false, devices: false }
+        Self { clipboard: true, network: false, system: false, devices: false, shelf: false }
     }
 }
 
@@ -37,6 +40,7 @@ impl Modules {
             Module::Network => self.network,
             Module::System => self.system,
             Module::Devices => self.devices,
+            Module::Shelf => self.shelf,
         }
     }
 
@@ -46,6 +50,7 @@ impl Modules {
             Module::Network => self.network = on,
             Module::System => self.system = on,
             Module::Devices => self.devices = on,
+            Module::Shelf => self.shelf = on,
         }
     }
 }

@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc='Clipboard history beside the mouse pointer, for KDE Plasma'
 arch=(x86_64 aarch64)
 url='https://github.com/MoatazTabl/Vstack'
-depends=(curl gcc-libs glibc kglobalacceld kguiaddons 'kwin>=6.4' kwindowsystem layer-shell-qt 'qt6-base>=6.8' 'qt6-declarative>=6.8' qt6-svg)
+depends=(curl zip gcc-libs glibc kglobalacceld kguiaddons 'kwin>=6.4' kwindowsystem layer-shell-qt 'qt6-base>=6.8' 'qt6-declarative>=6.8' qt6-svg)
 optdepends=('qt6-imageformats: show WebP and TIFF images, which can be pasted either way'
             'xdg-desktop-portal-kde: open links in the browser')
 makedepends=(git rust)

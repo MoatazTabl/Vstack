@@ -2,7 +2,7 @@
 program=vstack-kde
 editor_id=org.kde.kwrite editor_name=KWrite editor_keys='key 37 key 17 key 19'
 # Where the windows are. The places in run.sh are those of KDE.
-settings_cross=938,141
+settings_cross=938,129
 at() { echo "$1"; }
 between=
 without_shortcut=vx # what Meta+V and x write then

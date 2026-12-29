@@ -66,6 +66,7 @@ QGuiApplication *startSystem(int &argc, char **argv) {
 
 bool canCover() { return true; }
 const bool coversOthers = false;
+// A program doesn't learn where the mouse is while another one drags.
 
 void coverScreen(QWindow *window, bool keys) {
     auto *layer = Layer::get(window);

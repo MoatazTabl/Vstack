@@ -48,6 +48,7 @@ unsafe extern "C" {
     fn desktop_may_paste() -> bool;
     fn desktop_shortcut(keys: c_int, force: bool) -> c_int;
     fn desktop_release_shortcut();
+    fn desktop_shelf_shortcut(keys: c_int);
     fn desktop_start_traffic();
     fn desktop_read_traffic(to: *mut c_void, sink: Sink);
     fn desktop_stop_traffic();
@@ -280,6 +281,12 @@ pub fn shortcut(keys: i32, force: bool) -> Wish {
 pub fn release_shortcut() {
     // SAFETY: nothing is passed.
     unsafe { desktop_release_shortcut() }
+}
+
+/// Listen for the shelf's shortcut, or stop.
+pub fn shelf_shortcut(on: bool) {
+    // SAFETY: only a number.
+    unsafe { desktop_shelf_shortcut(if on { vstack_app::shortcut::SHELF } else { 0 }) }
 }
 
 /// Begin to count what each app sends and receives.

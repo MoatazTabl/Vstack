@@ -44,6 +44,14 @@ Item {
             about: qsTr("See what is connected and which link speeds the system reports."),
             accent: Theme.file,
             path: "M3 3h10v7H3zM8 10v3m-3 0h6"
+        },
+        {
+            id: "shelf",
+            name: qsTr("Shelf"),
+            more: qsTr("Drag and drop"),
+            about: qsTr("Holds files, text and links while you go where they belong"),
+            accent: Theme.text,
+            path: "M2 11h12M4 11V8h3v3M9 11V5h3v6M3 14h10"
         }
     ]
     property int page: 0
@@ -348,6 +356,63 @@ Item {
                 visible: root.isOn && root.current.id === "system"
                 width: parent.width
                 y: 148
+            }
+            Item {
+                visible: root.isOn && root.current.id === "shelf"
+                width: parent.width
+                y: 158
+
+                Label {
+                    height: 72
+                    text: qsTr("A small window at the side of the screen. Drop things on it, open the app where they belong, and drag them out. Removing something from the shelf never deletes the file.")
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                }
+                Button {
+                    strong: true
+                    text: qsTr("Open shelf")
+                    width: 200
+                    y: 80
+
+                    onClicked: Ui.call({
+                        do: "shelf"
+                    })
+                }
+                Column {
+                    id: ways
+
+                    function set(name: string, on: bool): void {
+                        Ui.call(Object.assign({
+                            do: "shelfoptions",
+                            keys: Ui.shelf.keys ?? true,
+                            edge: Ui.shelf.edge ?? true
+                        }, {
+                            [name]: on
+                        }));
+                    }
+
+                    width: parent.width
+                    y: 120
+
+                    Switch {
+                        accent: Theme.text
+                        more: Ui.system === "GNOME" ? qsTr("Needs the clipboard to be on") : ""
+                        on: Ui.shelf.keys ?? false
+                        path: "M2 4h12v8H2zM4 7h1M7 7h2M11 7h1M5 10h6"
+                        title: qsTr("Open with %1").arg(Ui.keyNames(Ui.shelf.shortcut ?? 0).join("+"))
+
+                        onFlipped: on => ways.set("keys", on)
+                    }
+                    Switch {
+                        accent: Theme.image
+                        more: qsTr("Rest a drag at the right edge. Clicks on its last 3 pixels don't reach other apps.")
+                        on: Ui.shelf.edge ?? false
+                        path: "M2 3h12v10H2zM11 3v10"
+                        title: qsTr("Open at the screen edge")
+
+                        onFlipped: on => ways.set("edge", on)
+                    }
+                }
             }
             DevicesPage {
                 active: root.seen === "devices"

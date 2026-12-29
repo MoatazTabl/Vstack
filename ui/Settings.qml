@@ -50,7 +50,7 @@ Sheet {
     }
 
     // As tall as the longest page, Modules, with the notes under its card.
-    panelHeight: 292 + modules.height
+    panelHeight: 264 + modules.height
     title: qsTr("Settings")
 
     Component.onDestruction: Ui.stopRecording()
@@ -632,7 +632,7 @@ Sheet {
             // Not on GNOME without our extension.
             readonly property bool offersClipboard: Ui.settings.hasClipboard ?? true
 
-            height: offersClipboard ? 228 : 176
+            height: offersClipboard ? 280 : 228
 
             Switch {
                 accent: Theme.text
@@ -692,6 +692,21 @@ Sheet {
                 onFlipped: on => Ui.call({
                     do: "module",
                     module: "devices",
+                    on: on
+                })
+            }
+            Switch {
+                accent: Theme.text
+                more: qsTr("Holds files, text and links while you go where they belong")
+                on: root.chosen.modules?.shelf ?? false
+                path: "M2 11h12M4 11V8h3v3M9 11V5h3v6M3 14h10"
+                title: qsTr("Shelf")
+                width: parent.width
+                y: modules.offersClipboard ? 218 : 166
+
+                onFlipped: on => Ui.call({
+                    do: "module",
+                    module: "shelf",
                     on: on
                 })
             }

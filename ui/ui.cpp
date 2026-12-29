@@ -4,6 +4,9 @@
 #include <QAbstractListModel>
 #include <QBuffer>
 #include <QDateTime>
+#include <QDir>
+#include <QProcess>
+#include <QStringDecoder>
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -42,6 +45,31 @@ void vstack_wake();
 int vstack_picture(const char *id);
 size_t vstack_thumbnail(const char *id, uint8_t *to, size_t room);
 void vstack_keep_thumbnail(const char *id, const uint8_t *picture, size_t size);
+}
+
+/// A name in a folder that nothing has yet: "name.zip", then "name 2.zip".
+static QString unused(const QString &folder, const QString &base, const QString &end) {
+    QString path = folder + u'/' + base + end;
+    for (int number = 2; QFileInfo::exists(path); ++number)
+        path = folder + u'/' + base + u' ' + QString::number(number) + end;
+    return path;
+}
+
+/// What the name of an image ends with, by its first bytes. Empty for anything else.
+static QString imageEnd(const QByteArray &bytes) {
+    if (bytes.startsWith("\x89PNG"))
+        return QStringLiteral(".png");
+    if (bytes.startsWith("\xff\xd8\xff"))
+        return QStringLiteral(".jpg");
+    if (bytes.startsWith("GIF8"))
+        return QStringLiteral(".gif");
+    if (bytes.startsWith("RIFF") && bytes.mid(8, 4) == "WEBP")
+        return QStringLiteral(".webp");
+    if (bytes.mid(4, 8) == "ftypavif")
+        return QStringLiteral(".avif");
+    if (bytes.startsWith("BM"))
+        return QStringLiteral(".bmp");
+    return {};
 }
 
 /// The app around the modules. Vstack is the one for the clipboard.
@@ -476,6 +504,8 @@ class Ui : public QObject {
     Q_PROPERTY(QString system READ system CONSTANT)
     Q_PROPERTY(QString meta READ meta CONSTANT)
     Q_PROPERTY(QString control READ control CONSTANT)
+    /// What the shelf shows.
+    Q_PROPERTY(QVariantMap shelf MEMBER m_shownShelf NOTIFY shelfChanged)
     /// What the settings window shows.
     Q_PROPERTY(QVariantMap settings MEMBER m_shownSettings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap welcome MEMBER m_shownWelcome NOTIFY welcomeChanged)
@@ -520,6 +550,17 @@ public:
             if (m_shown && !m_moving && !visible)
                 emit interrupted(); // the screen was unplugged
         });
+        // The strips at the edges come and go with the screens, and with whatever puts them above everything.
+        m_edgeTimer.setInterval(2000);
+        connect(&m_edgeTimer, &QTimer::timeout, this, [this] { placeEdges(canCover()); });
+        const auto moveEdges = [this] {
+            if (!m_edges.isEmpty()) {
+                placeEdges(false);
+                placeEdges(true);
+            }
+        };
+        connect(qApp, &QGuiApplication::screenAdded, this, moveEdges);
+        connect(qApp, &QGuiApplication::screenRemoved, this, moveEdges);
     }
 
     Rows *rows() { return &m_rows; }
@@ -773,6 +814,133 @@ public:
         if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
             qInfo("vstack: pill shown");
     }
+    /// Show the shelf, or change what an open one has. Null puts it away.
+    Q_INVOKABLE void showShelf(const QVariant &shelf) {
+        const QVariantMap shown = shelf.toMap();
+        m_shownShelf = shown; // also tells the popup whether there is one
+        emit shelfChanged();
+        if (shown.value(QStringLiteral("edge")).toBool()) {
+            m_edgeTimer.start();
+            placeEdges(canCover());
+        } else {
+            m_edgeTimer.stop();
+            placeEdges(false);
+        }
+        if (shown.isEmpty())
+            return hideShelf();
+        if (!shown.value(QStringLiteral("open")).toBool())
+            return;
+        // Where the user is: the window of ours that was clicked, or else the screen with the mouse.
+        const QWindow *clicked = QGuiApplication::focusWindow();
+        const auto place = mousePlace();
+        QScreen *screen = clicked && clicked != m_shelf ? clicked->screen()
+            : place ? QGuiApplication::screenAt(*place) : nullptr;
+        openShelf(screen ? screen : QGuiApplication::primaryScreen());
+    }
+    Q_INVOKABLE void openShelfOn(const QString &name) {
+        for (QScreen *screen : QGuiApplication::screens())
+            if (screen->name() == name && !m_shownShelf.isEmpty())
+                openShelf(screen);
+    }
+    Q_INVOKABLE void hideShelf() {
+        if (m_shelf)
+            m_shelf->hide();
+    }
+    /// What a look at a file shows: its size, when it changed, and how it starts if it is text.
+    Q_INVOKABLE QVariantMap peek(const QString &path) const {
+        const QFileInfo about(path);
+        QString text;
+        QFile file(path);
+        if (about.isFile() && file.open(QIODevice::ReadOnly)) {
+            const QByteArray start = file.read(20000);
+            QStringDecoder utf8(QStringDecoder::Utf8);
+            const QString read = utf8.decode(start);
+            if (!start.contains('\0') && !utf8.hasError())
+                text = read;
+        }
+        return {{QStringLiteral("size"), about.isFile() ? QLocale().formattedDataSize(about.size()) : QString()},
+                {QStringLiteral("changed"), QLocale().toString(about.lastModified(), QLocale::ShortFormat)},
+                {QStringLiteral("text"), text}};
+    }
+    /// A smaller or different copy of an image, in the shelf's folder. The original stays. Empty if that fails.
+    Q_INVOKABLE QString convertImage(const QString &path, const QString &folder, QString format, int divide) const {
+        QImageReader reader(path);
+        reader.setAutoTransform(true); // how the camera was held
+        if (format.isEmpty())
+            format = reader.format() == "jpeg" ? QStringLiteral("jpg") : QStringLiteral("png");
+        QImage image = reader.read();
+        if (image.isNull() || folder.isEmpty())
+            return {};
+        if (divide > 1)
+            image = image.scaled(image.size() / divide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        const bool isJpeg = format == u"jpg";
+        if (isJpeg && image.hasAlphaChannel()) { // or what is clear turns black
+            QImage white(image.size(), QImage::Format_RGB32);
+            white.fill(Qt::white);
+            QPainter(&white).drawImage(0, 0, image);
+            image = white;
+        }
+        const QString base = QFileInfo(path).completeBaseName() + (divide > 1 ? QStringLiteral(" (small)") : QString());
+        const QString out = unused(folder, base, u'.' + format);
+        return image.save(out, isJpeg ? "JPEG" : "PNG", isJpeg ? 92 : -1) ? out : QString();
+    }
+    /// Pack these into one zip in the shelf's folder, with a program of the system. `shelfMade` or `shelfFailed` tells.
+    Q_INVOKABLE void zip(const QStringList &paths, const QString &folder) {
+        QMap<QString, QStringList> folders;
+        QStringList names;
+        QString only;
+        for (const QString &path : paths) {
+            const QFileInfo about(path);
+            QString name = about.fileName();
+            if (!about.exists() || name.isEmpty())
+                continue;
+            if (names.contains(name, Qt::CaseInsensitive))
+                return emit shelfFailed(QStringLiteral("same"));
+            names << name;
+            only = about.completeBaseName();
+            if (name.startsWith(u'-') || name.startsWith(u'@')) // or it would be taken for an order
+                name.prepend(QStringLiteral("./"));
+            folders[about.absolutePath()] << name;
+        }
+        if (folders.isEmpty() || folder.isEmpty())
+            return emit shelfFailed(QStringLiteral("zip"));
+        const QString out = unused(folder, names.size() == 1 && !only.isEmpty() ? only : QStringLiteral("Shelf"),
+                                   QStringLiteral(".zip"));
+        QList<std::pair<QString, QStringList>> runs;
+#ifdef Q_OS_LINUX
+        const QString program = QStringLiteral("zip");
+        for (auto it = folders.constBegin(); it != folders.constEnd(); ++it)
+            runs.append({it.key(), QStringList{QStringLiteral("-q"), QStringLiteral("-r"), out} + it.value()});
+#else
+        // Their tar writes zip too. On Windows another one may come first in the path.
+        const QString program = QSysInfo::productType() == u"windows"
+            ? qEnvironmentVariable("SystemRoot") + QStringLiteral("/System32/tar.exe") : QStringLiteral("/usr/bin/tar");
+        QStringList arguments{QStringLiteral("-a"), QStringLiteral("-cf"), out};
+        for (auto it = folders.constBegin(); it != folders.constEnd(); ++it)
+            arguments += QStringList{QStringLiteral("-C"), it.key()} + it.value();
+        runs.append({folder, arguments});
+#endif
+        pack(program, runs, out);
+    }
+    /// Write an image that was dropped as bytes. Empty if it isn't one, or can't be written.
+    Q_INVOKABLE QString keepImage(const QByteArray &bytes, const QString &name, const QString &folder) const {
+        const QString end = imageEnd(bytes);
+        if (end.isEmpty() || folder.isEmpty())
+            return {};
+        static const QRegularExpression unfit(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1f]"));
+        QString base = QFileInfo(name).completeBaseName();
+        base = base.replace(unfit, QStringLiteral("_")).left(80);
+        while (base.startsWith(u'.') || base.startsWith(u'-'))
+            base.remove(0, 1);
+        const QString path = unused(folder, base.isEmpty() ? QStringLiteral("Image") : base, end);
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+            file.remove();
+            return {};
+        }
+        return path;
+    }
+
     Q_INVOKABLE bool nextVisible() const { return m_next && m_next->isVisible(); }
     Q_INVOKABLE void hideNext() {
         m_next->hide();
@@ -935,12 +1103,16 @@ public:
     }
 
 signals:
+    /// A file that the shelf asked for is there, or couldn't be made.
+    void shelfMade(const QString &path);
+    void shelfFailed(const QString &what);
     void warm();
     /// The window is there, but not yet the place of the mouse.
     void waiting();
     void blursChanged();
     void behindChanged();
     void settingsChanged();
+    void shelfChanged();
     void welcomeChanged();
     void shortcutChanged();
     void appsChanged();
@@ -973,6 +1145,77 @@ signals:
     void elsewhere(const QString &screen, QPointF point);
 
 private:
+
+    /// Show the shelf at the right side of this screen. An open one moves there.
+    void openShelf(QScreen *screen) {
+        if (!m_shelf) {
+            m_shelf = new QQuickView(m_view->engine(), nullptr);
+            m_shelf->setColor(Qt::transparent);
+            m_shelf->setSource(QUrl(QStringLiteral("qrc:/Shelf.qml")));
+            for (const QQmlError &error : m_shelf->errors())
+                qWarning("vstack: %s", qPrintable(error.toString()));
+        }
+        if (m_shelf->isVisible()) {
+            if (m_shelf->screen() == screen)
+                return;
+            m_shelf->hide(); // it is placed only when it appears
+        }
+        const QSize space = screen->size();
+        placeOnScreen(m_shelf, screen, QPoint(space.width() - m_shelf->width() - 12, (space.height() - m_shelf->height()) / 2));
+        m_shelf->show();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack: shelf shown on %s", qPrintable(screen->name()));
+    }
+
+    /// A thin strip at the right edge of every screen, where something that is dragged there opens the shelf.
+    void placeEdges(bool wanted) {
+        if (!wanted) {
+            qDeleteAll(m_edges);
+            m_edges.clear();
+            return;
+        }
+        if (!m_edges.isEmpty())
+            return;
+        for (QScreen *screen : QGuiApplication::screens()) {
+            const QSize space = screen->size();
+            auto *edge = new QQuickView(m_view->engine(), nullptr);
+            edge->setColor(Qt::transparent);
+            edge->setInitialProperties({{QStringLiteral("screenName"), screen->name()},
+                                        {QStringLiteral("height"), space.height() * 3 / 5}});
+            edge->setSource(QUrl(QStringLiteral("qrc:/Edge.qml")));
+            for (const QQmlError &error : edge->errors())
+                qWarning("vstack: %s", qPrintable(error.toString()));
+            placeOnScreen(edge, screen, QPoint(space.width() - edge->width(), space.height() / 5));
+            edge->show();
+            m_edges << edge;
+        }
+    }
+
+    /// Run these one after another, and tell about the file that they make.
+    void pack(const QString &program, QList<std::pair<QString, QStringList>> runs, const QString &out) {
+        if (runs.isEmpty())
+            return emit shelfMade(out);
+        const auto [folder, arguments] = runs.takeFirst();
+        auto *process = new QProcess(this);
+        process->setWorkingDirectory(folder);
+        const auto fail = [this, process, out] {
+            process->deleteLater();
+            QFile::remove(out);
+            emit shelfFailed(QStringLiteral("zip"));
+        };
+        connect(process, &QProcess::finished, this, [this, process, fail, program, runs, out](int code, QProcess::ExitStatus how) {
+            if (how != QProcess::NormalExit || code != 0)
+                return fail();
+            process->deleteLater();
+            pack(program, runs, out);
+        });
+        connect(process, &QProcess::errorOccurred, this, [fail](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) // anything else also finishes
+                fail();
+        });
+        process->start(program, arguments);
+    }
+
     /// Open a window that is a panel, or bring it to the front. Returns whether it is new. Its file needs
     /// `area`, where the panel is in the window, and `radius`.
     bool showWindow(QPointer<QQuickView> &window, const char *file, const QString &title, const QString &token) {
@@ -1080,6 +1323,10 @@ private:
 
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
     QPointer<QQuickView> m_settings, m_welcome, m_home;
+    QPointer<QQuickView> m_shelf;
+    QList<QQuickView *> m_edges;
+    QTimer m_edgeTimer;
+    QVariantMap m_shownShelf;
     QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
     QVariantMap m_traffic, m_usage, m_speedTest, m_monitor, m_devices, m_driveTest, m_autostart;
     QString m_trouble;

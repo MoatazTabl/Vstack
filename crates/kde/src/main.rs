@@ -42,6 +42,8 @@ struct Kde {
     /// The same, for the menu of the tray.
     has_clipboard: Arc<AtomicBool>,
     tray: Sender<()>,
+    /// The thread that listens for the shelf's shortcut, and whether it still does.
+    shelf_keys: Mutex<Option<(Stop, JoinHandle<()>, bool)>>,
 }
 
 /// The clipboard module.
@@ -128,6 +130,24 @@ impl System for Kde {
     fn find_pointer(&self) {
         if let Clipboard::On { pointer, .. } = &*lock(&self.clipboard) {
             let _ = pointer.send(());
+        }
+    }
+
+    fn watch_shelf(&self, keys: bool) {
+        let mut watching = lock(&self.shelf_keys);
+        if keys == watching.as_ref().is_some_and(|(_, _, is_on)| *is_on) {
+            return;
+        }
+        let before = watching.take().map(|(stop, thread, _)| {
+            stop.now();
+            thread
+        });
+        let stop = Stop::default();
+        if keys {
+            let thread = shortcut::watch_shelf(self.news.clone(), stop.clone(), before);
+            *watching = Some((stop, thread, true));
+        } else if let Some(thread) = before {
+            *watching = Some((stop, thread, false));
         }
     }
 
@@ -218,6 +238,7 @@ fn start(start: Start, folders: Folders) -> Result<Box<dyn System>, String> {
         clipboard: Mutex::default(),
         has_clipboard,
         tray,
+        shelf_keys: Mutex::default(),
     }))
 }
 

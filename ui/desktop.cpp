@@ -250,6 +250,7 @@ void desktop_start(const Calls *calls) {
         return action;
     };
     add("Open Toolbelt", 6);
+    add("Open shelf", 7);
     s_open = named(menu->addAction(QString()), "Clipboard history (Vstack)");
     QObject::connect(s_open, &QAction::triggered, menu, [] { s_calls.shortcut(); });
     s_line = menu->addSeparator();
@@ -507,6 +508,10 @@ void desktop_read_traffic(void *to, Sink sink) {
 void desktop_stop_traffic() { stopTraffic(); }
 
 void desktop_release_shortcut() { releaseShortcut(); }
+
+void desktop_shelf_shortcut(int keys) {
+    watchShelfKey(keys, [] { s_calls.picked(7); }); // see `picked` in desktop.rs
+}
 
 /// Call this on the thread of the interface after so many milliseconds.
 void desktop_later(int milliseconds, void (*call)()) { QTimer::singleShot(milliseconds, Qt::PreciseTimer, qApp, call); }

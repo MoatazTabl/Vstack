@@ -10,14 +10,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vstack_logic::files;
 use vstack_logic::pause::Pause;
+use vstack_logic::shelf::{Kind as Held, Shelf};
 use vstack_logic::state;
 use vstack_logic::usage::Limits as NetworkLimits;
 
-use crate::clipboard::{self, Clipboard};
+use crate::clipboard::{self, Clipboard, ForShelf};
+use crate::copy;
 use crate::icons::Icons;
 use crate::modules::Module;
 use crate::network::Network;
 use crate::settings::{Settings, Theme, own_packs};
+use crate::shelf::Saved;
 use crate::system::{Act, System as Monitor, View};
 use crate::{Hides, Limits, Mailbox, News, Order, Picked, Request, Showing, Update, Wish, system};
 
@@ -43,6 +46,8 @@ pub struct App {
     system: Option<Monitor>,
     devices_scan: u64,
     devices: crate::device_log::Devices,
+    /// Only while its module is on.
+    shelf: Option<Saved>,
     autostart_scan: u64,
     scanning_autostart: bool,
     resources: crate::resources::Resources,
@@ -97,6 +102,47 @@ enum Call {
     },
     /// Open the window with all modules.
     Home,
+    /// Show the shelf.
+    Shelf,
+    /// Put files or a text on it, as they were dropped.
+    ShelfAdd {
+        #[serde(default)]
+        paths: Vec<String>,
+        #[serde(default)]
+        text: String,
+    },
+    /// Put a copy of the clipboard on it.
+    Shelve {
+        id: String,
+    },
+    ShelfRemove {
+        id: u64,
+    },
+    ShelfClear,
+    ShelfUndo,
+    /// Keep it when the shelf is cleared, or not any more.
+    ShelfPin {
+        id: u64,
+    },
+    /// Show another shelf.
+    ShelfTab {
+        id: u64,
+    },
+    ShelfNewTab,
+    ShelfCloseTab,
+    /// These were dragged away to be moved. Those that are gone leave the shelf.
+    ShelfMoved {
+        ids: Vec<u64>,
+    },
+    /// How the shelf can be opened.
+    ShelfOptions {
+        keys: bool,
+        edge: bool,
+    },
+    /// Put something from the shelf on the clipboard.
+    ShelfCopy {
+        id: u64,
+    },
     Extension {
         enable: bool,
     },
@@ -226,12 +272,16 @@ impl App {
             system: None,
             devices_scan: 0,
             devices: Default::default(),
+            shelf: None,
             autostart_scan: 0,
             scanning_autostart: false,
             resources: crate::resources::Resources::default(),
             shows_network: false,
         };
+        app.shelf = app.settings.modules.shelf.then(Saved::open);
         app.messages.push(app.colors());
+        app.show_shelf(false);
+        app.watch_shelf();
         app.messages.push(app.shown());
         if app.settings.modules.clipboard && system().has_clipboard() {
             app.clipboard = Some(app.new_clipboard());
@@ -289,6 +339,8 @@ impl App {
             News::Tray(Picked::Settings, token) => self.open_settings(token),
             News::Tray(Picked::Home, token) => self.open(Showing::Home(token)),
             News::Tray(Picked::Update, _) => self.update(),
+            News::Tray(Picked::Shelf, token) if self.shelf.is_none() => self.open(Showing::Home(token)),
+            News::Tray(Picked::Shelf, _) => self.show_shelf(true),
             News::Traffic(number, speeds) => {
                 if self.network.as_ref().is_some_and(|network| network.is_current(number)) {
                     self.resources.traffic(Some(&speeds));
@@ -389,6 +441,8 @@ impl App {
                 self.settings = Settings {
                     excluded: std::mem::take(&mut self.settings.excluded),
                     modules: self.settings.modules,
+                    shelf_keys: self.settings.shelf_keys,
+                    shelf_edge: self.settings.shelf_edge,
                     resource_history: self.settings.resource_history,
                     limits: self.settings.limits,
                     ..settings
@@ -428,6 +482,28 @@ impl App {
             }
             Call::Module { module, on } => self.switch(module, on),
             Call::Home => self.open(Showing::Home(String::new())),
+            Call::Shelf => self.show_shelf(true),
+            Call::ShelfAdd { paths, text } => self.change_shelf(|shelf| {
+                paths.iter().for_each(|path| shelf.add_file(path));
+                shelf.add_text(&text);
+            }),
+            Call::Shelve { id } => self.shelve(&id),
+            Call::ShelfRemove { id } => self.change_shelf(|shelf| shelf.remove(id)),
+            Call::ShelfClear => self.change_shelf(Shelf::clear),
+            Call::ShelfUndo => self.change_shelf(Shelf::undo),
+            Call::ShelfPin { id } => self.change_shelf(|shelf| shelf.pin(id)),
+            Call::ShelfTab { id } => self.change_shelf(|shelf| shelf.show_tab(id)),
+            Call::ShelfNewTab => self.change_shelf(Shelf::add_tab),
+            Call::ShelfCloseTab => self.change_shelf(Shelf::close_tab),
+            Call::ShelfMoved { ids } => self.change_shelf(|shelf| shelf.moved(&ids)),
+            Call::ShelfOptions { keys, edge } => {
+                let settings = &mut self.settings;
+                (settings.shelf_keys, settings.shelf_edge) = (keys, edge);
+                self.save_settings();
+                self.watch_shelf();
+                self.show_shelf(false);
+            }
+            Call::ShelfCopy { id } => self.copy_from_shelf(id),
             Call::Extension { enable } => {
                 if enable && system().needs_extension() {
                     system().enable_extension();
@@ -611,6 +687,60 @@ impl App {
         Value::Null
     }
 
+    fn show_shelf(&mut self, open: bool) {
+        if let Some(saved) = &self.shelf {
+            let shown = saved.shown(open, self.clipboard.is_some(), &self.settings);
+            self.messages.push(json!({"shelf": shown}));
+        }
+    }
+
+    fn watch_shelf(&self) {
+        let (on, settings) = (self.shelf.is_some(), &self.settings);
+        system().watch_shelf(on && settings.shelf_keys);
+    }
+
+    fn change_shelf(&mut self, change: impl FnOnce(&mut Shelf)) {
+        if let Some(saved) = &mut self.shelf {
+            change(&mut saved.shelf);
+            saved.save();
+            self.show_shelf(false);
+        }
+    }
+
+    /// Put a copy on the shelf, and show that.
+    fn shelve(&mut self, id: &str) {
+        let (Some(clipboard), Some(saved)) = (&self.clipboard, &mut self.shelf) else { return };
+        match clipboard.for_shelf(id) {
+            Ok(ForShelf::Files(paths)) => paths.iter().for_each(|path| saved.shelf.add_file(path)),
+            Ok(ForShelf::Text(text)) => saved.shelf.add_text(&text),
+            Ok(ForShelf::Image(mime, file)) => {
+                if let Err(error) = saved.keep_image(&mime, file) {
+                    eprintln!("vstack: an image can't be put on the shelf: {error}");
+                    system().notify(tr!("The image could not be written to a file."));
+                }
+            }
+            Err(reason) => return system().notify(reason),
+        }
+        saved.save();
+        self.show_shelf(true);
+    }
+
+    fn copy_from_shelf(&self, id: u64) {
+        let Some(held) = self.shelf.as_ref().and_then(|saved| saved.shelf.get(id)) else { return };
+        let offer = match held.kind {
+            Held::File => copy::files_item(&[vstack_logic::shelf::uri(&held.value)]),
+            Held::Link | Held::Text => copy::text_item(&held.value),
+        };
+        match offer {
+            // Without the clipboard module there is nothing that could offer it.
+            Ok((item, files)) if self.clipboard.is_some() => {
+                system().order(Order::Offer(item, files, false, false));
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("vstack: something from the shelf can't be copied: {error}"),
+        }
+    }
+
     /// Turn a module on or off, and remember that.
     fn switch(&mut self, module: Module, on: bool) {
         if on != self.settings.modules.has(module) {
@@ -640,6 +770,15 @@ impl App {
                 self.resources = crate::resources::Resources::default();
             }
             self.show_network();
+            return Ok(());
+        }
+        if module == Module::Shelf {
+            self.shelf = on.then(Saved::open);
+            self.watch_shelf();
+            self.show_shelf(false);
+            if !on {
+                self.messages.push(json!({"shelf": null}));
+            }
             return Ok(());
         }
         if module == Module::Devices {
@@ -839,6 +978,7 @@ mod tests {
             ASKED.fetch_add(1, Ordering::Relaxed);
         }
         fn change_shortcut(&self, _: i32, _: bool) {}
+        fn watch_shelf(&self, _: bool) {}
         fn has_tray(&self) -> bool {
             HAS_TRAY.load(Ordering::Relaxed)
         }
@@ -907,6 +1047,40 @@ mod tests {
         );
         app.call(&json!({"do": "devicesclear"}));
         assert_eq!(app.take_messages()[0]["devices"]["events"], json!([]));
+    }
+
+    #[test]
+    fn the_shelf_holds_what_is_put_on_it() {
+        let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
+        let settings = Settings {
+            modules: Modules { clipboard: false, shelf: true, ..Modules::default() },
+            ..Settings::default()
+        };
+        let mut app = App::new(
+            mpsc::channel().1,
+            Mailbox(mpsc::channel().0),
+            Arc::default(),
+            Arc::new(Mutex::new(Pause::open(None))),
+            settings,
+        );
+        app.take_messages();
+        let mut held = |request: Value| {
+            app.call(&request);
+            app.take_messages().pop().unwrap_or_default()["shelf"].take()
+        };
+        let shelf = held(json!({"do": "shelfadd", "paths": ["/no/such/file"], "text": "a note"}));
+        assert_eq!(
+            (&shelf["items"][0]["name"], &shelf["items"][1]["missing"]),
+            (&json!("a note"), &json!(true))
+        );
+        let shelf = held(json!({"do": "shelfremove", "id": 1}));
+        assert_eq!((shelf["items"].as_array().map(Vec::len), &shelf["canUndo"]), (Some(1), &json!(true)));
+        // Without the clipboard there is nothing to copy with, and asking for it does nothing.
+        assert_eq!(
+            (&shelf["canCopy"], held(json!({"do": "shelfcopy", "id": 2}))),
+            (&json!(false), Value::Null)
+        );
+        assert_eq!(held(json!({"do": "shelf"}))["open"], json!(true));
     }
 
     #[test]

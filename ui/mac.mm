@@ -522,28 +522,38 @@ void pressPaste() {
     CFRelease(source);
 }
 
-static std::function<void()> s_pressed;
+static std::function<void()> s_pressed, s_shelf;
 static EventHotKeyRef s_hotKey;
 static bool s_isPaused;
 
-static OSStatus hotKeyPressed(EventHandlerCallRef, EventRef, void *) {
-    if (s_pressed && !s_isPaused)
-        s_pressed();
+static OSStatus hotKeyPressed(EventHandlerCallRef, EventRef event, void *) {
+    EventHotKeyID about{};
+    GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, nullptr, sizeof(about), nullptr, &about);
+    const auto &pressed = about.signature == 'vshf' ? s_shelf : s_pressed;
+    if (pressed && !s_isPaused)
+        pressed();
     return noErr;
 }
 
-Shortcut setShortcut(int keys, bool, std::function<void()> pressed) {
+static bool listenForHotKeys() {
     static const bool isReady = [] {
         const EventTypeSpec type{kEventClassKeyboard, kEventHotKeyPressed};
         return InstallApplicationEventHandler(NewEventHandlerUPP(hotKeyPressed), 1, &type, nullptr, nullptr) == noErr;
     }();
+    return isReady;
+}
+
+static UInt32 nativeModifiers(Qt::KeyboardModifiers held) {
+    return (held & Qt::ControlModifier ? cmdKey : 0) | (held & Qt::MetaModifier ? controlKey : 0) |
+           (held & Qt::AltModifier ? optionKey : 0) | (held & Qt::ShiftModifier ? shiftKey : 0);
+}
+
+Shortcut setShortcut(int keys, bool, std::function<void()> pressed) {
     const auto combination = QKeyCombination::fromCombined(keys);
-    const auto held = combination.keyboardModifiers();
     const int key = usKeys().key(combination.key(), -1);
-    if (!isReady || key < 0)
+    if (!listenForHotKeys() || key < 0)
         return Shortcut::Failed;
-    const UInt32 modifiers = (held & Qt::ControlModifier ? cmdKey : 0) | (held & Qt::MetaModifier ? controlKey : 0) |
-                             (held & Qt::AltModifier ? optionKey : 0) | (held & Qt::ShiftModifier ? shiftKey : 0);
+    const UInt32 modifiers = nativeModifiers(combination.keyboardModifiers());
     static UInt32 number = 0;
     EventHotKeyRef hotKey = nullptr;
     const OSStatus status = RegisterEventHotKey(UInt32(key), modifiers, EventHotKeyID{'vstk', ++number},
@@ -565,3 +575,17 @@ void releaseShortcut() {
 }
 
 void pauseShortcut(bool pause) { s_isPaused = pause; }
+
+void watchShelfKey(int keys, std::function<void()> pressed) {
+    static EventHotKeyRef hotKey;
+    if (hotKey)
+        UnregisterEventHotKey(std::exchange(hotKey, nullptr));
+    s_shelf = std::move(pressed);
+    const auto combination = QKeyCombination::fromCombined(keys);
+    const int key = usKeys().key(combination.key(), -1);
+    if (keys && key >= 0 && listenForHotKeys() &&
+        RegisterEventHotKey(UInt32(key), nativeModifiers(combination.keyboardModifiers()), EventHotKeyID{'vshf', 1},
+                            GetApplicationEventTarget(), 0, &hotKey) != noErr)
+        qWarning("vstack: the shelf's shortcut is taken by another program");
+}
+

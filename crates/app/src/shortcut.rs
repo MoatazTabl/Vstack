@@ -10,6 +10,9 @@ pub const ALT: i32 = 0x0800_0000;
 pub const META: i32 = 0x1000_0000;
 pub const MODIFIERS: i32 = SHIFT | CTRL | ALT | META;
 
+/// Opens the shelf: Meta+Shift+X, and on macOS Control+Command+X.
+pub const SHELF: i32 = META | if cfg!(target_os = "macos") { CTRL } else { SHIFT } | 'X' as i32;
+
 /// Keys that would break something can't be used at all. `letter` is what the key gives in a US layout.
 pub fn refusal(key: i32, letter: u8) -> Option<Answer> {
     let (modifiers, plain) = (key & MODIFIERS, key & !MODIFIERS);

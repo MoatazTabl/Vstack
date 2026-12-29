@@ -85,6 +85,9 @@ pub struct Settings {
     /// Copies from these apps are never saved.
     pub excluded: Vec<App>,
     pub modules: Modules,
+    /// How the shelf can be opened: by its shortcut and by a drag to the edge of the screen.
+    pub shelf_keys: bool,
+    pub shelf_edge: bool,
     pub resource_history: bool,
     /// When to warn about the use of the network.
     pub limits: Limits,
@@ -105,6 +108,8 @@ impl Default for Settings {
             updates: Updates::Install,
             excluded: Vec::new(),
             modules: Modules::default(),
+            shelf_keys: true,
+            shelf_edge: true,
             resource_history: false,
             limits: Limits::default(),
         }

@@ -212,16 +212,18 @@ The access for AI programs that both have is left out, see "Decided against".
 ## Milestone 7: the file shelf
 
 - Drop files, folders, images, text and links on it, go somewhere else, and drag them out again. One, several or all.
-- Four ways to open it: shake the mouse while dragging, the edge of the screen, a shortcut, and the tray icon.
+- Three ways to open it: the edge of the screen, a shortcut, and the tray icon.
 - Put a copy from the clipboard on the shelf, and copy from the shelf.
 - Preview, pin, undo, and copy or move when dragging out.
 - It only remembers where a file is. Removing it from the shelf never deletes the file. Only what has no file, such as an image from a web page, is saved until it is removed.
 - A file that was moved or deleted is marked, and stays until the user removes it.
 - Text is dragged out as text, not as a file.
 
-**First steps**
-- Try whether KWin tells where the mouse is during a drag. Wayland doesn't, but a script of KWin may. Without it, the edge and the shortcut remain.
-- The script finds the shake by itself, and only then tells Vstack. The droplet can use the same one, instead of loading a script for each copy.
+**So far:** all of the above, and several shelves, zipping, and halving or converting pictures. On GNOME the shortcut needs the clipboard to be on. A picture from a web page is only kept if the browser hands it over, because Vstack downloads nothing. Tried on GNOME only, with Chrome for web pictures; KDE and Windows compile, macOS was never built.
+
+**Later:** sharing by an online link. It needs a server to hold the files, and would be the first thing to send anything of the user's away, so it has to be decided first what server and whose.
+
+**Still open:** changing the shortcut in Vstack's settings.
 
 **Done when** files go between Dolphin, Firefox, Chromium, VS Code and a chat app, on two screens.
 

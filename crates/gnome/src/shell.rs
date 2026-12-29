@@ -63,6 +63,8 @@ pub trait Shell {
     /// and how far the edge bends it.
     /// The popup has no title here.
     fn blur(&self, title: &str, areas: &[Area]) -> zbus::Result<()>;
+    /// Listen for the shortcut of the shelf.
+    fn watch_shelf(&self, keys: bool) -> zbus::Result<()>;
     /// Give the focus back to the window from before the popup.
     fn restore(&self) -> zbus::Result<()>;
     /// The same, and then press the paste keys. Returns whether that worked.
@@ -161,6 +163,15 @@ pub fn start(
         }
     });
     Clipboard { orders, stop, listener }
+}
+
+/// Whether to listen for the shelf's shortcut. The extension forgets it, like the rest.
+static SHELF: Mutex<bool> = Mutex::new(false);
+
+/// The extension only does that while the clipboard is on, which is when it is attached.
+pub fn watch_shelf(keys: bool) {
+    *lock(&SHELF) = keys;
+    thread::spawn(move || block_on(async { shell().await?.watch_shelf(keys).await }));
 }
 
 /// The connection that has our name, by which the extension knows us. All threads share it, and none blocks another:
@@ -289,6 +300,7 @@ pub async fn show_words(shell: &ShellProxy<'_>) -> zbus::Result<()> {
     let words = [
         tr!("Open Vstack"),
         tr!("Open Toolbelt"),
+        tr!("Open shelf"),
         tr!("Pause for 10 minutes"),
         tr!("Keep paused"),
         tr!("Resume"),
@@ -300,6 +312,7 @@ pub async fn show_words(shell: &ShellProxy<'_>) -> zbus::Result<()> {
     let english = [
         "Open Vstack",
         "Open Toolbelt",
+        "Open shelf",
         "Pause for 10 minutes",
         "Keep paused",
         "Resume",
@@ -362,6 +375,9 @@ impl State {
                 start_blur(shell).await;
                 connect();
                 let _ = show_words(shell).await;
+                let keys = *lock(&SHELF);
+                // The extension from before an update doesn't know that. It stays until the next login.
+                let _ = shell.watch_shelf(keys).await;
                 self.news.send(News::Shortcut(shortcut::current(shell).await));
             }
             Err(error) => eprintln!("vstack: the extension doesn't answer: {error}"),
@@ -406,9 +422,20 @@ impl State {
                         "resume" => Picked::Resume,
                         "clear" => Picked::Clear,
                         "settings" => Picked::Settings,
+                        "shelf" => Picked::Shelf,
                         _ => Picked::Home,
                     };
-                    self.news.send(News::Tray(picked, token));
+                    let news = self.news.clone();
+                    // A thread, to ask where the mouse is first: the shelf opens on that screen.
+                    thread::spawn(move || {
+                        let pointer = async { shell().await?.pointer().await };
+                        if matches!(picked, Picked::Shelf)
+                            && let Ok((screen, x, y)) = block_on(pointer)
+                        {
+                            set_mouse(&screen, x, y);
+                        }
+                        news.send(News::Tray(picked, token));
+                    });
                 }
             }
             "Looks" => {

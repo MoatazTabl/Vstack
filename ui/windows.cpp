@@ -46,7 +46,7 @@ bool showFiles(const QStringList &paths) {
                 children << ILFindLastID(item);
             }
         }
-        if (!children.isEmpty() && SUCCEEDED(SHOpenFolderAndSelectItems(folder, UINT(children.size()), children.constData(), 0)))
+        if (!children.isEmpty() && SUCCEEDED(SHOpenFolderAndSelectItems(folder, UINT(children.size()), children.data(), 0)))
             shown = true;
         for (auto *item : items)
             ILFree(item);
@@ -402,7 +402,8 @@ bool mayPaste() { return true; }
 // By the virtual key, which is V in every layout that has Latin letters or belongs to one that does.
 void pressPaste() { press({{VK_CONTROL, true}, {'V', true}, {'V', false}, {VK_CONTROL, false}}); }
 
-static std::function<void()> s_pressed;
+static std::function<void()> s_pressed, s_shelf;
+static constexpr int ShelfKey = 0x5348; // the popup's shortcut counts up from 1
 static UINT s_modifiers, s_key;
 static bool s_isRegistered, s_isPaused, s_isDown;
 /// Of the keys that are registered.
@@ -427,13 +428,43 @@ static UINT virtualKey(int key) {
 
 class HotKeys : public QAbstractNativeEventFilter {
     bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override {
-        if (static_cast<MSG *>(message)->message != WM_HOTKEY)
+        const auto *about = static_cast<MSG *>(message);
+        if (about->message != WM_HOTKEY)
             return false;
-        if (s_pressed && !s_isPaused)
-            s_pressed();
+        const auto &pressed = about->wParam == ShelfKey ? s_shelf : s_pressed;
+        if (pressed && !s_isPaused)
+            pressed();
         return true;
     }
 };
+
+static void listenForHotKeys() {
+    static auto *filter = [] {
+        auto *filter = new HotKeys;
+        qApp->installNativeEventFilter(filter);
+        return filter;
+    }();
+    Q_UNUSED(filter);
+}
+
+/// The modifiers and the key, as Windows has them.
+static std::pair<UINT, UINT> native(int keys) {
+    const auto combination = QKeyCombination::fromCombined(keys);
+    const auto held = combination.keyboardModifiers();
+    const UINT modifiers = (held & Qt::ControlModifier ? MOD_CONTROL : 0) | (held & Qt::AltModifier ? MOD_ALT : 0) |
+                           (held & Qt::ShiftModifier ? MOD_SHIFT : 0) | (held & Qt::MetaModifier ? MOD_WIN : 0);
+    return {modifiers, virtualKey(combination.key())};
+}
+
+void watchShelfKey(int keys, std::function<void()> pressed) {
+    listenForHotKeys();
+    UnregisterHotKey(nullptr, ShelfKey);
+    s_shelf = std::move(pressed);
+    const auto [modifiers, key] = native(keys);
+    if (keys && key && !RegisterHotKey(nullptr, ShelfKey, modifiers | MOD_NOREPEAT, key))
+        qWarning("vstack: the shelf's shortcut is taken by another program");
+}
+
 
 static UINT heldModifiers() {
     const auto isDown = [](int key) { return GetAsyncKeyState(key) < 0; };
@@ -470,17 +501,8 @@ void releaseShortcut() {
 }
 
 Shortcut setShortcut(int keys, bool force, std::function<void()> pressed) {
-    static auto *filter = [] {
-        auto *filter = new HotKeys;
-        qApp->installNativeEventFilter(filter);
-        return filter;
-    }();
-    Q_UNUSED(filter);
-    const auto combination = QKeyCombination::fromCombined(keys);
-    const auto held = combination.keyboardModifiers();
-    const UINT key = virtualKey(combination.key());
-    const UINT modifiers = (held & Qt::ControlModifier ? MOD_CONTROL : 0) | (held & Qt::AltModifier ? MOD_ALT : 0) |
-                           (held & Qt::ShiftModifier ? MOD_SHIFT : 0) | (held & Qt::MetaModifier ? MOD_WIN : 0);
+    listenForHotKeys();
+    const auto [modifiers, key] = native(keys);
     if (!key)
         return Shortcut::Failed;
     // The old one stays until the new one works.

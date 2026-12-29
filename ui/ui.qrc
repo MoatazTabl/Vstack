@@ -21,6 +21,8 @@
     <file>SystemPage.qml</file>
     <file>DevicesPage.qml</file>
     <file>DeviceDetails.qml</file>
+        <file>Shelf.qml</file>
+        <file>Edge.qml</file>
     <file>StartupPage.qml</file>
     <file>ResourcesPage.qml</file>
     <file>Search.qml</file>

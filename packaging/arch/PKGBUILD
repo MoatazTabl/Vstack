@@ -6,7 +6,7 @@ pkgdesc='Clipboard history in a compact popup beside the mouse pointer, for GNOM
 arch=(x86_64 aarch64)
 url='https://github.com/MoatazTabl/Vstack'
 # The windows are made with Qt, the same on all systems. What is pasted goes through Xwayland.
-depends=(curl gcc-libs glib2 glibc 'gnome-shell>=1:50' 'gnome-shell<1:52' 'qt6-base>=6.8' 'qt6-declarative>=6.8' qt6-svg qt6-wayland xorg-xwayland)
+depends=(curl zip gcc-libs glib2 glibc 'gnome-shell>=1:50' 'gnome-shell<1:52' 'qt6-base>=6.8' 'qt6-declarative>=6.8' qt6-svg qt6-wayland xorg-xwayland)
 makedepends=(git rust)
 conflicts=(vstack-kde)
 install=vstack.install

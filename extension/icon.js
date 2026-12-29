@@ -25,6 +25,7 @@ export class Icon {
         };
         add('Open Vstack', 'open');
         add('Open Toolbelt', 'home');
+        add('Open shelf', 'shelf');
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._pause = add('Pause for 10 minutes', 'pause');
         this._keep = add('Keep paused', 'keep');

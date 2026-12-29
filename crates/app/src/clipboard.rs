@@ -3,6 +3,7 @@
 
 use crate::tr;
 use std::collections::HashMap;
+use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -83,6 +84,13 @@ pub enum Paste {
     Text {
         text: String,
     },
+}
+
+pub enum ForShelf {
+    Files(Vec<String>),
+    Text(String),
+    /// Its type and contents.
+    Image(String, File),
 }
 
 /// What the interface asks for. See `tell` in `ui/Popup.qml`.
@@ -575,7 +583,7 @@ impl Clipboard {
             Picked::Keep => self.change_pause(Pause::keep),
             Picked::Resume => self.change_pause(Pause::resume),
             Picked::Clear => self.clear(),
-            Picked::Settings | Picked::Home | Picked::Update => {} // the shell has these
+            Picked::Settings | Picked::Home | Picked::Update | Picked::Shelf => {} // the shell has these
         }
     }
 
@@ -659,6 +667,24 @@ impl Clipboard {
             self.offer_next();
         } else {
             self.show_next();
+        }
+    }
+
+    /// What a copy puts on the shelf, or why it can't go there.
+    pub fn for_shelf(&self, id: &str) -> Result<ForShelf, &'static str> {
+        let gone = || tr!("That copy is no longer there.");
+        let item = self.item(id).ok_or_else(gone)?;
+        if self.list.secret(id).is_some() {
+            return Err(tr!("Passwords and keys don't go on the shelf."));
+        }
+        match self.list.kind(item) {
+            Kind::Files => Ok(ForShelf::Files(item.text.lines().filter_map(files::expand).collect())),
+            Kind::Image => {
+                system().image(id).map(|(mime, file)| ForShelf::Image(mime, file)).ok_or_else(gone)
+            }
+            // The item only has the start of a very long text.
+            _ if !item.large.is_empty() => Err(tr!("That copy is too long for the shelf.")),
+            _ => Ok(ForShelf::Text(item.text.clone())),
         }
     }
 

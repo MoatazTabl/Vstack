@@ -564,6 +564,8 @@ Item {
                 Ui.shortcut = message.shortcut;
             if (message.welcome)
                 Ui.showWelcome(message.welcome);
+            if (message.shelf !== undefined)
+                Ui.showShelf(message.shelf);
             if (message.outdated !== undefined)
                 root.outdated = message.outdated;
             if (message.toggle)

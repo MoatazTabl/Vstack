@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use zbus::{Connection, proxy};
 
 use vstack_app::shortcut::{Answer, META, MODIFIERS, SHIFT, Shortcut, User, is_common};
-use vstack_app::{Mailbox, News};
+use vstack_app::{Mailbox, News, Picked};
 use vstack_linux::session::notify;
 use vstack_linux::stop::Stop;
 
@@ -21,6 +21,7 @@ const OLD_SHORTCUTS: [i32; 2] = [META | SHIFT | 'V' as i32, META | '{' as i32];
 const KLIPPER: [&str; 4] =
     ["plasmashell", "show-on-mouse-pos", "plasmashell", "Show Clipboard Items at Mouse Position"];
 const ACTION: [&str; 4] = ["vstack", "open", "Vstack", "Open clipboard history"];
+const SHELF_ACTION: [&str; 4] = ["vstack", "shelf", "Vstack", "Open shelf"];
 const IS_DEFAULT: u32 = 8;
 const SET_PRESENT: u32 = 2;
 /// Use these keys, not the ones that were saved.
@@ -93,6 +94,42 @@ pub fn watch(news: Mailbox, stop: Stop, before: Option<JoinHandle<()>>) -> JoinH
                 if let Err(error) = released {
                     eprintln!("vstack-kde: the shortcut is still taken: {error}");
                 }
+            }
+        }
+    })
+}
+
+/// Tells about every press of the shelf's shortcut, until `stop`. The user can change its keys in System Settings.
+pub fn watch_shelf(news: Mailbox, stop: Stop, before: Option<JoinHandle<()>>) -> JoinHandle<()> {
+    thread::spawn(move || {
+        if let Some(before) = before {
+            let _ = before.join();
+        }
+        let listen = async {
+            let bus = Connection::session().await?;
+            let shortcuts = ShortcutsProxy::new(&bus).await?;
+            let keys = sequences(vstack_app::shortcut::SHELF);
+            shortcuts.register(&SHELF_ACTION).await?;
+            let mut presses = ComponentProxy::new(&bus).await?.receive_pressed().await?;
+            shortcuts.set_keys(&SHELF_ACTION, &keys, IS_DEFAULT).await?;
+            shortcuts.set_keys(&SHELF_ACTION, &keys, SET_PRESENT).await?;
+            while let Some(press) = presses.next().await {
+                if press.args().is_ok_and(|args| args.action == SHELF_ACTION[1]) {
+                    news.send(News::Tray(Picked::Shelf, String::new()));
+                }
+            }
+            Ok::<_, zbus::Error>(())
+        };
+        match zbus::block_on(stop.unless(listen)) {
+            Some(Ok(())) => {}
+            Some(Err(error)) => eprintln!("vstack-kde: no shortcut for the shelf: {error}"),
+            None => {
+                let _ = zbus::block_on(async {
+                    ShortcutsProxy::new(&Connection::session().await?)
+                        .await?
+                        .set_inactive(&SHELF_ACTION)
+                        .await
+                });
             }
         }
     })

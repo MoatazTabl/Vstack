@@ -15,6 +15,7 @@ pub mod modules;
 pub mod network;
 mod resources;
 pub mod settings;
+mod shelf;
 pub mod shortcut;
 pub mod system;
 mod ui;
@@ -64,6 +65,8 @@ pub trait System: Send + Sync {
     fn ask_shortcut(&self);
     /// The same, after trying to change it. If the keys do something else already, only with `force`.
     fn change_shortcut(&self, key: i32, force: bool);
+    /// Listen for the shortcut of the shelf, which opens it, as `News::Tray(Picked::Shelf)`.
+    fn watch_shelf(&self, keys: bool);
     /// Whether the icon in the tray can be seen.
     fn has_tray(&self) -> bool;
     /// Whether the user turned animations off.
@@ -321,6 +324,7 @@ pub enum Picked {
     Home,
     /// Install the new version.
     Update,
+    Shelf,
 }
 
 /// An app that the user can exclude, or did.

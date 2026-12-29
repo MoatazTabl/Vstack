@@ -181,6 +181,13 @@ pub fn text_item(text: &str) -> io::Result<(Item, Files)> {
     item(text.chars().take(MAX_TEXT).collect(), formats, files)?.ok_or_else(|| io::ErrorKind::Other.into())
 }
 
+/// Files that are offered to be pasted, by their addresses.
+pub fn files_item(uris: &[String]) -> io::Result<(Item, Files)> {
+    let text: Vec<String> = uris.iter().map(|uri| files::shorten(&files::path(uri))).collect();
+    let list = (URI_LIST.to_string(), uris.join("\r\n").into_bytes());
+    item(text.join("\n"), vec![list], Files::new())?.ok_or_else(|| io::ErrorKind::Other.into())
+}
+
 fn item(text: String, formats: Vec<(String, Vec<u8>)>, files: Files) -> io::Result<Option<(Item, Files)>> {
     let sizes = files.iter().map(|(mime, file)| Ok((mime.clone(), file.metadata()?.len())));
     let large = sizes.collect::<io::Result<_>>()?;

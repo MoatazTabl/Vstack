@@ -135,6 +135,10 @@ impl System for Gnome {
         }
     }
 
+    fn watch_shelf(&self, keys: bool) {
+        shell::watch_shelf(keys);
+    }
+
     fn pause_changed(&self) {
         let pause = shell::seconds(&self.pause);
         thread::spawn(move || block_on(async { shell::shell().await?.show_pause(pause).await }));

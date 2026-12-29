@@ -32,6 +32,7 @@ const INTERFACE = `
     <method name="ShowWords"><arg type="a{ss}" direction="in"/></method>
     <method name="CanBlur"><arg type="b" direction="out"/></method>
     <method name="Blur"><arg type="s" direction="in"/><arg type="a(iiiiii)" direction="in"/></method>
+    <method name="WatchShelf"><arg type="b" direction="in"/></method>
     <method name="Restore"/>
     <method name="Paste"><arg type="b" direction="out"/></method>
     <method name="WatchPaste"><arg type="t" direction="in"/></method>
@@ -119,6 +120,7 @@ export default class VstackExtension extends Extension {
         if (!this._program)
             return;
         this._program = null;
+        this._watchShelf(false);
         Gio.bus_unwatch_name(this._watch);
         Main.wm.removeKeybinding('toggle-popup');
         this._giveShortcutsBack();
@@ -192,6 +194,13 @@ export default class VstackExtension extends Extension {
             invocation.return_value(null);
         } catch (error) {
             this._refuse(invocation, error);
+        }
+    }
+
+    WatchShelfAsync([keys], invocation) {
+        if (this._allows(invocation)) {
+            this._watchShelf(keys);
+            invocation.return_value(null);
         }
     }
 
@@ -279,6 +288,18 @@ export default class VstackExtension extends Extension {
 
     _refuse(invocation, error) {
         invocation.return_dbus_error(REFUSED, error.message);
+    }
+
+    // The shelf's shortcut.
+
+    _watchShelf(keys) {
+        if (this._shelfKeys)
+            Main.wm.removeKeybinding('toggle-shelf');
+        this._shelfKeys = keys;
+        if (keys) {
+            Main.wm.addKeybinding('toggle-shelf', this._settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW, () => this._tell('Picked', '(ss)', 'shelf', ''));
+        }
     }
 
     // To the program

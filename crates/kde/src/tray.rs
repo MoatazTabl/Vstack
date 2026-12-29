@@ -36,6 +36,7 @@ const REALLY_CLEAR: i32 = 6;
 const SETTINGS: i32 = 7;
 /// The window with all modules.
 const HOME: i32 = 10;
+const SHELF: i32 = 11;
 /// The lines between the others.
 const LINES: [i32; 2] = [8, 9];
 
@@ -232,12 +233,12 @@ fn entries(parent: i32, saving: Saving) -> Vec<i32> {
     match parent {
         0 => {
             let pause: &[i32] = match saving {
-                Saving::Off => return vec![HOME, SETTINGS],
+                Saving::Off => return vec![HOME, SHELF, SETTINGS],
                 Saving::On => &[PAUSE, KEEP],
                 Saving::Paused(Left::Time(_)) => &[RESUME, KEEP],
                 Saving::Paused(Left::UntilResumed) => &[RESUME],
             };
-            [&[HOME, OPEN, LINES[0]], pause, &[LINES[1], CLEAR, SETTINGS]].concat()
+            [&[HOME, SHELF, OPEN, LINES[0]], pause, &[LINES[1], CLEAR, SETTINGS]].concat()
         }
         // Asks once more, because a slip would delete a lot.
         CLEAR => vec![REALLY_CLEAR],
@@ -253,6 +254,7 @@ fn look(id: i32, saving: Saving) -> Values {
         _ => {
             let label = match id {
                 HOME => tr!("Open Toolbelt"),
+                SHELF => tr!("Open shelf"),
                 OPEN => tr!("Clipboard history"),
                 PAUSE => tr!("Pause for 10 minutes"),
                 KEEP if matches!(saving, Saving::Paused(_)) => tr!("Keep paused"),
@@ -288,6 +290,7 @@ impl Menu {
             REALLY_CLEAR => Picked::Clear,
             SETTINGS => Picked::Settings,
             HOME => Picked::Home,
+            SHELF => Picked::Shelf,
             _ => return,
         };
         let token = std::mem::take(&mut *lock(&self.token));
@@ -377,19 +380,19 @@ mod tests {
         };
         assert_eq!(
             labels(0, Saving::On),
-            "Open Toolbelt, Clipboard history, Pause for 10 minutes, Pause until I resume, Clear all, Settings…"
+            "Open Toolbelt, Open shelf, Clipboard history, Pause for 10 minutes, Pause until I resume, Clear all, Settings…"
         );
         assert_eq!(
             labels(0, Saving::Paused(Left::Time(Duration::from_secs(5)))),
-            "Open Toolbelt, Clipboard history, Resume, Keep paused, Clear all, Settings…"
+            "Open Toolbelt, Open shelf, Clipboard history, Resume, Keep paused, Clear all, Settings…"
         );
         assert_eq!(
             labels(0, Saving::Paused(Left::UntilResumed)),
-            "Open Toolbelt, Clipboard history, Resume, Clear all, Settings…"
+            "Open Toolbelt, Open shelf, Clipboard history, Resume, Clear all, Settings…"
         );
-        assert_eq!(labels(0, Saving::Off), "Open Toolbelt, Settings…");
+        assert_eq!(labels(0, Saving::Off), "Open Toolbelt, Open shelf, Settings…");
         assert_eq!(labels(CLEAR, Saving::On), "Delete everything that isn't pinned");
-        assert_eq!(layout(0, -1, Saving::On).2.len(), 8);
+        assert_eq!(layout(0, -1, Saving::On).2.len(), 9);
         assert!(layout(0, 0, Saving::On).2.is_empty());
     }
 }

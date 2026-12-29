@@ -5,6 +5,10 @@
       <default>['&lt;Super&gt;v']</default>
       <summary>Open or close the clipboard popup</summary>
     </key>
+    <key name="toggle-shelf" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;x']</default>
+      <summary>Open the shelf</summary>
+    </key>
     <key name="theme" type="s">
       <choices>
         <choice value="system"/>

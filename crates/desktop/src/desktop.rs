@@ -152,6 +152,7 @@ extern "C" fn picked(what: c_int) {
         Picked::Settings,
         Picked::Update,
         Picked::Home,
+        Picked::Shelf,
     ];
     if let Some(picked) = usize::try_from(what).ok().and_then(|what| picked.get(what)) {
         desktop().news.send(News::Tray(*picked, String::new()));
@@ -314,6 +315,10 @@ impl System for Vstack {
     fn find_pointer(&self) {
         let (x, y) = qt::mouse();
         desktop().news.send(News::Pointer(x, y, qt::is_covered()));
+    }
+
+    fn watch_shelf(&self, keys: bool) {
+        qt::shelf_shortcut(keys);
     }
 
     fn pause_changed(&self) {

@@ -58,6 +58,8 @@ enum class Shortcut { Set, Taken, Failed };
 Shortcut setShortcut(int keys, bool force, std::function<void()> pressed);
 /// Other programs can have these keys again.
 void releaseShortcut();
+/// The same for the shortcut of the shelf, which is taken only if it is free. 0 for none.
+void watchShelfKey(int keys, std::function<void()> pressed);
 /// While the user picks another one.
 void pauseShortcut(bool pause);
 /// The letter or digit of a key in the US layout, or what Qt says if it is another key.

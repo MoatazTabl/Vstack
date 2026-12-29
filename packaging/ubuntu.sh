@@ -32,7 +32,7 @@ Homepage: https://github.com/MoatazTabl/Vstack
 Section: utils
 Priority: optional
 Conflicts: $conflict
-Depends: $depends, systemd, curl, libc6 (>= 2.43), libstdc++6, libqt6core6t64 (>= 6.10), libqt6gui6, libqt6qml6, libqt6quick6, qt6-wayland, qt6-svg-plugins, qml6-module-qtquick, qml6-module-qtquick-shapes, qml6-module-qtqml-workerscript
+Depends: $depends, systemd, curl, zip, libc6 (>= 2.43), libstdc++6, libqt6core6t64 (>= 6.10), libqt6gui6, libqt6qml6, libqt6quick6, qt6-wayland, qt6-svg-plugins, qml6-module-qtquick, qml6-module-qtquick-shapes, qml6-module-qtqml-workerscript
 Description: Clipboard history for $desktop on Wayland
  Search, preview and paste from the keyboard, with optional network and system pages.
 EOF
