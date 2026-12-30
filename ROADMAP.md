@@ -219,7 +219,7 @@ The access for AI programs that both have is left out, see "Decided against".
 - A file that was moved or deleted is marked, and stays until the user removes it.
 - Text is dragged out as text, not as a file.
 
-**So far:** all of the above, and several shelves, zipping, and halving or converting pictures. On GNOME the shortcut needs the clipboard to be on. A picture from a web page is only kept if the browser hands it over, because Vstack downloads nothing. Tried on GNOME only, with Chrome for web pictures; KDE and Windows compile, macOS was never built.
+**So far:** all of the above, and several shelves, zipping, and halving or converting pictures. On GNOME the shortcut needs the clipboard to be on. A picture from a web page is only kept if the browser hands it over, because Vstack downloads nothing. Web pictures were tried on GNOME only, with Chrome. A test drags text to the shelf and out of it, also from the edge, on KDE and GNOME. Files between real apps, Windows and macOS are still to be tried.
 
 **Later:** sharing by an online link. It needs a server to hold the files, and would be the first thing to send anything of the user's away, so it has to be decided first what server and whose.
 
