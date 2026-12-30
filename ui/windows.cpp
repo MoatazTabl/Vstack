@@ -46,7 +46,7 @@ bool showFiles(const QStringList &paths) {
                 children << ILFindLastID(item);
             }
         }
-        if (!children.isEmpty() && SUCCEEDED(SHOpenFolderAndSelectItems(folder, UINT(children.size()), children.data(), 0)))
+        if (!children.isEmpty() && SUCCEEDED(SHOpenFolderAndSelectItems(folder, UINT(children.size()), (PCUITEMID_CHILD_ARRAY)children.data(), 0)))
             shown = true;
         for (auto *item : items)
             ILFree(item);

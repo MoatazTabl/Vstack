@@ -12,6 +12,7 @@
 # PART=modules turns the clipboard and the network off and on, in the window with all modules. With ONLINE=1 it also
 # runs a speed test on the internet.
 # PART=network looks at what was used in the last weeks, sets a warning, saves a table, and ends a program.
+# PART=shelf drags text to the shelf and out of it, and PART=devices looks at the page with the hardware.
 # PART=speed opens the popup 50 times, and tells how long its first frame takes from the shortcut on.
 # PART=basics tries another language, and windows that fill the screen.
 # PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`. Only for KDE.
@@ -386,8 +387,9 @@ if [ "${PART:-}" = images ]; then
     expect 'their files are deleted with them' 0 "$(saved)"
     expect 'and so is the one with a path, but not what was saved' '0 2' \
         "$(find "$XDG_RUNTIME_DIR/vstack/images" -type f | wc -l) $(find ~/Pictures -type f | wc -l)"
-    # Reading the first image above counted as a paste, so the second one was next.
-    same 'but what is on the clipboard stays whole' image/png ~/large.png
+    # On KDE reading the first image above counted as a paste, so the second one was next. GNOME waits for Ctrl+V.
+    [ $desktop = kde ] && next=large || next=image
+    same 'but what is on the clipboard stays whole' image/png ~/$next.png
     # A white image of 1000 by 800: large enough to keep a small picture for the list.
     small() { find ~/.local/share/vstack/history.files -name '*.small' | wc -l; }
     base64 -d <<< iVBORw0KGgoAAAANSUhEUgAAA+gAAAMgAQAAAACYY3WQAAABcElEQVR42u3NMQEAAAwCIPuX1g579kAB0k+x2+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u91ut9vtdrvdbrfb7Xa73W632+12u/1kxzIwLGgTkxEAAAAASUVORK5CYII= |
@@ -713,11 +715,82 @@ if [ "${PART:-}" = network ]; then
     press key 29+15 wait 2500 move $(at 855,302) click wait 100 key 47 key 23 key 46 key 20 key 23 key 50 wait 2500
     press move $(at 560,372) click wait 2500
     look system-search
-    press move $(at 462,592) click wait 2500
+    press move $(at 1019,386) click wait 700 move $(at 926,422) click wait 2500 # "Actions" and "Quit"
     kill -0 $victim 2> /dev/null; expect 'a program can be ended' 1 $?
     press move $(at 630,302) click wait 300 move $(at 855,302) click key 29+30 key 111 wait 2500
     look system-tree
     expect 'no page has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
+    [ $failed = 1 ] && tail -n 40 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = devices ]; then
+    look() { [ -z "${PICTURES:-}" ] || photo "$PICTURES/$1.png"; }
+    pick home
+    sleep 1
+    # The fourth page, and over the five pages, "Settings" and the two buttons of the window to the switch
+    press key 29+15 wait 150 key 29+15 wait 150 key 29+15 wait 150 $(printf 'key 15 %.0s' {1..8}) key 57 wait 4000
+    look devices
+    expect 'the devices can be turned on' '*"devices": true*' "$(cat ~/.config/vstack/settings.json)"
+    press move $(at 1040,195) click wait 500 move $(at 847,229) click wait 1000 # "Export" and "JSON"
+    look devices-export
+    report=$(cat ~/Downloads/vstack-devices-*.json)
+    expect 'they are found, and can be saved' '*"kind"*' "$report"
+    press key 1 wait 1000
+    [ $desktop = kde ] || expect 'no page has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
+    [ $failed = 1 ] && tail -n 40 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = shelf ]; then
+    look() { [ -z "${PICTURES:-}" ] || photo "$PICTURES/$1.png"; }
+    shown() { grep -c 'shelf shown' ~/vstack.log; }
+    held() { tr -d ' \n' < ~/.local/state/vstack/shelf.json 2> /dev/null; }
+    toggle='key 125+42+45' # Meta+Shift+X
+    clean='key 29+30 key 28 wait 200' # empty the editor
+    # A drag begins after a few small moves.
+    from() { echo "move $1 wait 200 hold wait 500 move $((${1%,*} + 8)),${1#*,} wait 60 move $((${1%,*} + 20)),$((${1#*,} + 12)) wait 200"; }
+    to() { echo "move $((${1%,*} - 6)),${1#*,} wait 150 move $1 wait 400 release wait 900"; }
+    # The shelf is at 924,110 when the screen has 1280 by 720. Its first two places:
+    first=1000,270 second=1160,270
+    stop
+    mkdir -p ~/.config/vstack
+    echo '{"modules": {"clipboard": true, "shelf": true}}' > ~/.config/vstack/settings.json
+    start
+
+    fill() { # the editor with this word, so that the mouse is on it
+        for _ in $(seq 30); do printf "$1 %.0s" $(seq 25); echo; done | wl-copy; sleep 0.4
+        press move 640,400 click wait 200 key 29+30 key 29+47 wait 400 key 29+30 wait 300
+    }
+    in_editor=640,400
+    fill abc
+    press $toggle wait 900
+    expect 'the shortcut opens the shelf' 1 "$(shown)"
+    look shelf-empty
+    press $(from $in_editor) $(to 1096,400)
+    look shelf-text
+    expect 'text can be dropped on it' '*"abcabc*' "$(held)"
+    press move 1250,136 wait 200 click wait 600 # its cross
+
+    fill def
+    press $(from $in_editor) move 1200,360 wait 150 move 1278,360 wait 100 move 1279,362 wait 900 $(to 1096,400)
+    expect 'a drag that rests at the edge opens it' 2 "$(shown)"
+    look shelf-edge
+    expect 'and can end there' '*"abcabc*"defdef*' "$(held)"
+
+    press move 640,400 click wait 200 $clean
+    press $(from $first) $(to $in_editor)
+    press move 640,400 click wait 200 key 29+31 wait 500
+    look shelf-out
+    expect 'what is on it can be dragged into an app' '*@(abc|def)*' "$(cat "$note")"
+    expect 'and stays on it' '*"abcabc*"defdef*' "$(held)"
+
+    press move 1220,136 wait 200 click wait 600
+    [[ "$(held)" != *'"abcabc'* ]]; expect 'it can be cleared' 0 $?
+    look shelf-cleared
+    press move 1220,136 wait 200 click wait 600
+    expect 'and that can be undone' '*"abcabc*"defdef*' "$(held)"
+    stop; start
+    expect 'it is the same after a restart' '*"abcabc*"defdef*' "$(held)"
+    expect 'no window has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed
 fi
@@ -732,7 +805,7 @@ if [ "${PART:-}" = modules ]; then
     chosen() { tr -d ' \n' < ~/.config/vstack/settings.json 2> /dev/null; }
     running() { busctl --user call org.freedesktop.DBus / org.freedesktop.DBus NameHasOwner s io.github.MoatazTabl.Vstack; }
     stop_daemon() { kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.4; }
-    flip='key 15 key 15 key 15 key 15 key 15 key 57' # over the modules and "Settings" to the switch
+    flip="$(printf 'key 15 %.0s' {1..8}) key 57" # over the modules, "Settings" and the two buttons of the window to the switch
     look() { [ -z "${PICTURES:-}" ] || photo "$PICTURES/$1.png"; }
 
     [ $desktop = kde ] && without_tray

@@ -16,6 +16,9 @@ const EVERY: Duration = Duration::from_secs(60);
 const DAYS: u64 = 3;
 const KEEP: usize = DAYS as usize * 24 * 60;
 const TOP: usize = 8;
+/// After so many samples the file is written anew, without those that are too old. Until then each only adds a line,
+/// because the whole file is some megabytes.
+const TIDY: usize = 24 * 60;
 
 #[derive(Serialize, Deserialize)]
 struct Sample {
@@ -90,7 +93,7 @@ impl Resources {
         self.log.get_or_insert_with(|| {
             let mut samples: Vec<Sample> = path()
                 .and_then(|file| fs::read_to_string(file).ok())
-                .and_then(|text| serde_json::from_str(&text).ok())
+                .map(|text| read(&text))
                 .unwrap_or_default();
             prune(&mut samples, now());
             Arc::new(Mutex::new(samples))
@@ -110,6 +113,7 @@ impl Resources {
                 let mut monitor = Monitor::new(system().identify());
                 monitor.read();
                 let mut wait = Duration::from_secs(1);
+                let mut added = TIDY; // tidy at once
                 while matches!(stopped.recv_timeout(wait), Err(mpsc::RecvTimeoutError::Timeout)) {
                     let mut sample = Sample::from_programs(now(), &monitor.read().programs);
                     sample.network = lock(&network).clone();
@@ -120,10 +124,19 @@ impl Resources {
                     let at = sample.at;
                     log.push(sample);
                     prune(&mut log, at);
-                    if let (Some(file), Ok(text)) = (path(), serde_json::to_string(&*log))
-                        && let Err(error) = state::write(&file, &text)
-                    {
-                        eprintln!("vstack: the resource history could not be saved: {error}");
+                    if let Some(file) = path() {
+                        let saved = if added >= TIDY {
+                            state::write(&file, &lines(&log))
+                        } else {
+                            state::append(&file, lines(&log[log.len() - 1..]).trim_end())
+                        };
+                        match saved {
+                            Ok(()) => added = if added >= TIDY { 0 } else { added + 1 },
+                            Err(error) => {
+                                added = TIDY; // there may be half a line now
+                                eprintln!("vstack: the resource history could not be saved: {error}");
+                            }
+                        }
                     }
                     wait = EVERY;
                 }
@@ -161,6 +174,17 @@ fn path() -> Option<PathBuf> {
     system().folders().state("resource-history.json")
 }
 
+/// A line for each sample. What can't be read, such as half a line, is left out.
+fn read(text: &str) -> Vec<Sample> {
+    // One list of all, as it was at first.
+    serde_json::from_str(text)
+        .unwrap_or_else(|_| text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
+}
+
+fn lines(samples: &[Sample]) -> String {
+    samples.iter().filter_map(|sample| Some(serde_json::to_string(sample).ok()? + "\n")).collect()
+}
+
 fn prune(log: &mut Vec<Sample>, now: u64) {
     log.retain(|sample| sample.at >= now.saturating_sub(DAYS * 86_400) && sample.at <= now);
     log.drain(..log.len().saturating_sub(KEEP));
@@ -180,4 +204,17 @@ fn most_used_programs_are_saved_without_commands() {
     let mut log = vec![sample];
     prune(&mut log, DAYS * 86_400 + 51);
     assert!(log.is_empty());
+}
+
+#[test]
+fn the_file_has_a_line_for_each_sample() {
+    let sample =
+        |at| Sample::from_programs(at, &[Program { name: "a\nb".into(), memory: 5, ..Program::default() }]);
+    let text = lines(&[sample(1), sample(2)]);
+    assert_eq!(text.lines().count(), 2);
+    let times = |text: &str| read(text).iter().map(|sample| sample.at).collect::<Vec<_>>();
+    assert_eq!(times(&text), [1, 2]);
+    assert_eq!(times(&format!("{text}{{\"at\":3,\"cp")), [1, 2]);
+    let list = serde_json::to_string(&[sample(4)]).unwrap();
+    assert_eq!(times(&list), [4]);
 }

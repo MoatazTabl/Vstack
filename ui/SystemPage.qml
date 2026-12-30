@@ -811,7 +811,7 @@ Item {
             y: 6
 
             Label {
-                height: 20
+                height: 24
                 horizontalAlignment: Theme.end
                 size: 12
                 text: qsTr("Port")

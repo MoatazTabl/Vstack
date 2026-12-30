@@ -4,6 +4,15 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
+/// Add a line to the file, which `write` made before or which isn't there yet.
+pub fn append(file: &Path, line: &str) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?.write_all(format!("{line}\n").as_bytes())
+}
+
 /// Replace the file in one step, so it is never half written. Delete it if there is no text.
 pub fn write(file: &Path, text: &str) -> io::Result<()> {
     if text.is_empty() {
