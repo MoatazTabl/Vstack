@@ -7,12 +7,27 @@ Rectangle {
 
     readonly property var items: Ui.shelf.items ?? []
     readonly property var tabs: Ui.shelf.tabs ?? []
-    readonly property var files: items.filter(item => item.kind === "file" && !item.missing)
+    // Those that are shown: all of them, or the files of the opened stack.
+    readonly property var here: isInside ? opened : items
+    readonly property var files: here.filter(item => item.kind === "file" && !item.missing)
     // What can leave together: the files and addresses that are still there. Only files can be moved.
-    readonly property var together: items.filter(item => item.uri && !item.missing && (!moving || item.kind === "file"))
+    readonly property var together: here.filter(item => item.uri && !item.missing && (!moving || item.kind === "file"))
     // Whether a drag takes files away from where they are, not copies of them.
     property bool moving: false
     property var movedIds: []
+    property var leftIds: []
+    // While something of the shelf is dragged. It can't be dropped on the shelf itself.
+    property bool carrying: false
+    // The stack whose files are shown.
+    property int openedStack: 0
+    readonly property var opened: openedStack ? items.filter(item => item.stack === openedStack).reverse() : []
+    readonly property bool isInside: opened.length > 1
+    readonly property var entries: isInside ? opened.map(single) : grouped(items)
+    // The ticked ones. A click ticks more of them until none is left.
+    property var tickedIds: []
+    readonly property var ticked: items.filter(item => tickedIds.includes(item.id))
+    readonly property bool isTicking: ticked.length > 0
+    readonly property bool isSeen: Window.visibility !== Window.Hidden
     // The item that is looked at, and what a look at its file showed.
     property int peekedId: -1
     readonly property var peeked: items.find(item => item.id === peekedId) ?? null
@@ -27,12 +42,66 @@ Rectangle {
         else if (pointed === button)
             pointed = null;
     }
-    function carriedBy(item: var): var {
-        if (item.kind === "text")
-            return {"text/plain": item.text};
-        if (item.kind === "link")
-            return {"text/uri-list": item.uri + "\r\n", "text/plain": item.text};
-        return {"text/uri-list": item.uri + "\r\n"};
+    // Each place in the grid is one item or a stack of files.
+    function single(item: var): var {
+        return Object.assign({
+            held: [item]
+        }, item);
+    }
+    function grouped(items: var): var {
+        const made = [];
+        const stacks = {};
+        for (const item of items) {
+            const known = item.stack ? stacks[item.stack] : undefined;
+            if (known) {
+                known.held.unshift(item); // in the order in which they came
+                continue;
+            }
+            const entry = single(item);
+            if (item.stack)
+                stacks[item.stack] = entry;
+            made.push(entry);
+        }
+        return made.map(entry => entry.held.length === 1 ? entry : {
+            held: entry.held,
+            id: entry.id,
+            stack: entry.stack,
+            kind: "stack",
+            name: qsTr("%1 files").arg(entry.held.length),
+            detail: entry.held.map(item => item.name).join(", "),
+            text: "",
+            uri: "",
+            missing: entry.held.every(item => item.missing),
+            picture: false,
+            pinned: entry.pinned
+        });
+    }
+    function tick(entry: var): void {
+        const ids = entry.held.map(item => item.id);
+        const others = tickedIds.filter(id => !ids.includes(id));
+        tickedIds = ids.every(id => tickedIds.includes(id)) ? others : others.concat(ids);
+    }
+    function look(entry: var): void {
+        if (isTicking)
+            tick(entry);
+        else if (entry.kind === "stack")
+            openedStack = entry.stack;
+        else
+            peekedId = entry.id;
+    }
+    // What a drag of these brings: the files and links, or else the texts.
+    function going(held: var): var {
+        const there = held.filter(item => !item.missing);
+        const addresses = there.filter(item => item.uri);
+        return addresses.length ? addresses : there;
+    }
+    function carriedBy(held: var): var {
+        const data = {};
+        if (held.some(item => item.uri))
+            data["text/uri-list"] = held.map(item => item.uri).join("\r\n") + "\r\n";
+        if (held.every(item => item.kind !== "file"))
+            data["text/plain"] = held.map(item => item.text).join("\n");
+        return data;
     }
     function add(paths: var, text: string): void {
         Ui.call({
@@ -51,10 +120,15 @@ Rectangle {
         trouble = what === "same" ? qsTr("Two of them have the same name.") : what === "zip" ? qsTr("The zip could not be made.") : qsTr("The image could not be changed.");
         forget.restart();
     }
-    // After a drag to move: what is gone from its place leaves the shelf.
-    function dragged(ids: var): void {
-        movedIds = ids;
+    // After a drag to move, what is gone from its place leaves the shelf. So does what another app took.
+    function dragged(ids: var, isMove: bool, isTaken: bool): void {
+        if (isMove)
+            movedIds = movedIds.concat(ids);
+        if (isTaken)
+            leftIds = leftIds.concat(ids);
+        moved.interval = movedIds.length ? 1500 : 200;
         moved.restart();
+        tickedIds = [];
     }
 
     border.color: drop.containsDrag ? Theme.focus : Theme.over(0.13)
@@ -70,6 +144,13 @@ Rectangle {
             pause.restart();
         else
             pause.stop();
+    }
+
+    onIsSeenChanged: {
+        if (!isSeen) {
+            tickedIds = [];
+            openedStack = 0;
+        }
     }
 
     transform: Flip {
@@ -96,38 +177,46 @@ Rectangle {
     Timer {
         id: moved
 
-        interval: 1500
-
-        onTriggered: Ui.call({
-            do: "shelfmoved",
-            ids: root.movedIds
-        })
+        onTriggered: {
+            if (root.movedIds.length)
+                Ui.call({
+                    do: "shelfmoved",
+                    ids: root.movedIds
+                });
+            if (root.leftIds.length)
+                Ui.call({
+                    do: "shelfleft",
+                    ids: root.leftIds
+                });
+            root.movedIds = [];
+            root.leftIds = [];
+        }
     }
 
     // What is dragged out of the window.
     component Carried: Item {
         id: carried
 
-        property var mimeData: ({})
-        property var ids: []
-        property bool isFiles: false
-        property bool draggable: true
-        readonly property int action: root.moving && isFiles ? Qt.MoveAction : Qt.CopyAction
+        property var held: []
+        readonly property var leaving: root.going(held)
+        readonly property int action: root.moving && leaving.every(item => item.kind === "file") ? Qt.MoveAction : Qt.CopyAction
 
         anchors.fill: parent
         Drag.dragType: Drag.Automatic
-        Drag.mimeData: carried.mimeData
+        Drag.mimeData: root.carriedBy(carried.leaving)
         // Only one of the two, or a file manager picks for itself and moves what should be copied.
         Drag.proposedAction: carried.action
         Drag.supportedActions: carried.action
 
-        Drag.onDragFinished: {
-            if (carried.action === Qt.MoveAction)
-                root.dragged(carried.ids);
+        Drag.onDragFinished: action => {
+            root.carrying = false;
+            root.dragged(carried.leaving.map(item => item.id), carried.action === Qt.MoveAction, action !== Qt.IgnoreAction);
         }
 
         DragHandler {
-            enabled: carried.draggable
+            id: dragging
+
+            enabled: carried.leaving.length > 0
             target: null
 
             onActiveChanged: {
@@ -135,6 +224,9 @@ Rectangle {
                     carried.Drag.active = false;
                 else
                     carried.parent.grabToImage(result => {
+                        if (!dragging.active)
+                            return; // it was let go already
+                        root.carrying = true;
                         carried.Drag.imageSource = result.url;
                         carried.Drag.active = true;
                     });
@@ -188,6 +280,7 @@ Rectangle {
         id: drop
 
         anchors.fill: parent
+        enabled: !root.carrying
 
         onDropped: event => {
             const paths = [];
@@ -285,6 +378,8 @@ Rectangle {
 
                 onClicked: {
                     root.peekedId = -1;
+                    root.openedStack = 0;
+                    root.tickedIds = [];
                     Ui.call({
                         do: "shelftab",
                         id: modelData.id
@@ -353,11 +448,46 @@ Rectangle {
         color: Theme.hint
         height: 18
         size: 10
-        text: qsTr("Click to preview, drag out to use")
-        visible: root.items.length > 0 && !root.peeked
+        text: root.isTicking ? qsTr("Click others to choose them too") : qsTr("Click to preview, drag out to use")
+        visible: root.items.length > 0 && !root.peeked && !(root.isInside && !root.isTicking)
         width: parent.width - 32
         x: 16
         y: 78
+    }
+    // Above the files of a stack.
+    Row {
+        spacing: 4
+        visible: root.isInside && !root.peeked && !root.isTicking
+        width: parent.width - 24
+        x: 12
+        y: 74
+
+        Action {
+            name: qsTr("Back")
+            path: "M10 3 5 8l5 5"
+            tip: qsTr("Back to everything on the shelf")
+
+            onClicked: root.openedStack = 0
+        }
+        Label {
+            height: 30
+            size: 12
+            text: qsTr("%1 files").arg(root.opened.length)
+            weight: 600
+            width: parent.width - 30 - 70 - 8
+        }
+        Told {
+            height: 28
+            size: 11
+            text: qsTr("Split")
+            tip: qsTr("Show these files one by one on the shelf")
+            width: 70
+
+            onClicked: Ui.call({
+                do: "shelfsplit",
+                stack: root.openedStack
+            })
+        }
     }
 
     GridView {
@@ -370,25 +500,28 @@ Rectangle {
         // Or a drag of the mouse would scroll the list instead of taking something out.
         acceptedButtons: Qt.NoButton
         height: footer.y - y - 6
-        model: root.items
+        model: root.entries
         visible: !root.peeked
         width: parent.width - 16
         x: 8
-        y: 100
+        y: root.isInside ? 108 : 100
 
         delegate: FocusScope {
             id: tile
 
             required property var modelData
             readonly property bool isFile: modelData.kind === "file"
+            readonly property bool isStack: modelData.kind === "stack"
+            readonly property var ids: modelData.held.map(item => item.id)
+            readonly property bool isTicked: ids.every(id => root.tickedIds.includes(id))
 
             Accessible.name: modelData.name
             activeFocusOnTab: true
             height: grid.cellHeight
             width: grid.cellWidth
 
-            Keys.onReturnPressed: root.peekedId = modelData.id
-            Keys.onSpacePressed: root.peekedId = modelData.id
+            Keys.onReturnPressed: root.look(modelData)
+            Keys.onSpacePressed: root.look(modelData)
 
             HoverHandler {
                 id: hover
@@ -398,8 +531,8 @@ Rectangle {
 
                 anchors.fill: parent
                 anchors.margins: 4
-                border.color: tile.activeFocus ? Theme.focus : Theme.strong
-                border.width: tile.activeFocus || tile.modelData.pinned ? 2 : 0
+                border.color: tile.activeFocus || tile.isTicked ? Theme.focus : Theme.strong
+                border.width: tile.activeFocus || tile.isTicked || tile.modelData.pinned ? 2 : 0
                 color: hover.hovered ? Theme.hover : Theme.over(0.05)
                 radius: Theme.round(12)
 
@@ -438,7 +571,48 @@ Rectangle {
                         path: tile.modelData.kind === "link" ? "M7 9 9 7M6.500 5 8 3.500a3 3 0 0 1 4.500 4.500L11 9.500M9.500 11 8 12.500A3 3 0 0 1 3.500 8L5 6.500" : "M4 2h5l3 3v9H4zM9 2v3h3"
                         size: 34
                         stroke: 1
-                        visible: tile.modelData.kind !== "text" && !tile.modelData.picture
+                        visible: tile.modelData.kind !== "text" && !tile.isStack && !tile.modelData.picture
+                    }
+                    // The first files of a stack, as a fan.
+                    Repeater {
+                        model: tile.isStack ? tile.modelData.held.slice(0, 3).reverse() : []
+
+                        Rectangle {
+                            id: sheet
+
+                            required property int index
+                            required property var modelData
+                            // 0 for the first file, which is on top.
+                            readonly property int behind: Math.min(tile.modelData.held.length, 3) - 1 - index
+
+                            anchors.centerIn: parent
+                            anchors.horizontalCenterOffset: behind === 0 ? 0 : behind === 1 ? 16 : -16
+                            border.color: Theme.over(0.2)
+                            border.width: 1
+                            clip: true
+                            color: Theme.glass
+                            height: 54
+                            radius: Theme.round(6)
+                            rotation: behind === 0 ? 0 : behind === 1 ? 9 : -9
+                            width: 46
+
+                            Picture {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                asynchronous: true
+                                fillMode: Image.PreserveAspectCrop
+                                source: sheet.modelData.picture ? sheet.modelData.uri : ""
+                                sourceSize.height: 108
+                            }
+                            Icon {
+                                anchors.centerIn: parent
+                                color: Theme.second
+                                path: "M4 2h5l3 3v9H4zM9 2v3h3"
+                                size: 24
+                                stroke: 1
+                                visible: !sheet.modelData.picture
+                            }
+                        }
                     }
                 }
                 Label {
@@ -464,17 +638,34 @@ Rectangle {
             Carried {
                 id: taken
 
-                draggable: !tile.modelData.missing
-                ids: [tile.modelData.id]
-                isFiles: tile.isFile
-                mimeData: root.carriedBy(tile.modelData)
+                // With a ticked one all ticked ones go.
+                held: tile.isTicked ? root.ticked : tile.modelData.held
 
                 TapHandler {
                     onTapped: point => {
-                        if (!buttons.contains(buttons.mapFromItem(taken, point.position)))
-                            root.peekedId = tile.modelData.id;
+                        const isOn = item => item.visible && item.contains(item.mapFromItem(taken, point.position));
+                        if (!isOn(buttons) && !isOn(box))
+                            root.look(tile.modelData);
                     }
                 }
+            }
+            Action {
+                id: box
+
+                back: tile.isTicked ? Theme.strong : Theme.fade(Theme.glass, 0.92)
+                border.color: activeFocus ? Theme.focus : Theme.over(0.3)
+                border.width: activeFocus ? 2 : 1
+                height: 24
+                lit: tile.isTicked
+                name: qsTr("Choose")
+                opacity: hover.hovered || tile.activeFocus || activeFocus || root.isTicking ? 1 : 0
+                path: tile.isTicked ? "M3.500 8.500l3 3 6-7" : ""
+                tip: qsTr("Choose this one. All chosen ones can be dragged, zipped or taken off together")
+                width: 24
+                x: 10
+                y: 10
+
+                onClicked: root.tick(tile.modelData)
             }
             Rectangle {
                 id: buttons
@@ -485,8 +676,9 @@ Rectangle {
                 // Not hidden, so that the keyboard reaches them.
                 opacity: hover.hovered || tile.activeFocus ? 1 : 0
                 radius: Theme.round(height / 2)
+                visible: !root.isTicking
                 width: actions.width + 4
-                y: 14
+                y: 42
 
                 Row {
                     id: actions
@@ -503,7 +695,7 @@ Rectangle {
 
                         onClicked: Ui.call({
                             do: "shelfpin",
-                            id: tile.modelData.id
+                            ids: tile.ids
                         })
                     }
                     Action {
@@ -514,7 +706,7 @@ Rectangle {
 
                         onClicked: Ui.call({
                             do: "shelfcopy",
-                            id: tile.modelData.id
+                            ids: tile.ids
                         })
                     }
                     Action {
@@ -528,11 +720,11 @@ Rectangle {
                     Action {
                         name: qsTr("Take off the shelf")
                         path: "M3 3l10 10M13 3 3 13"
-                        tip: tile.isFile ? qsTr("Take off the shelf. The file is not deleted") : qsTr("Take off the shelf")
+                        tip: tile.isStack ? qsTr("Take off the shelf. The files are not deleted") : tile.isFile ? qsTr("Take off the shelf. The file is not deleted") : qsTr("Take off the shelf")
 
                         onClicked: Ui.call({
                             do: "shelfremove",
-                            id: tile.modelData.id
+                            ids: tile.ids
                         })
                     }
                 }
@@ -706,40 +898,55 @@ Rectangle {
         }
         Row {
             spacing: 4
-            visible: root.together.length > 1 && !root.peeked
+            visible: (root.isTicking || root.together.length > 1) && !root.peeked
 
             Rectangle {
                 color: Theme.over(0.08)
                 height: 40
                 radius: Theme.round(12)
-                width: footer.width - (pack.visible ? pack.width + 4 : 0)
+                width: footer.width - (pack.visible ? pack.width + 4 : 0) - (off.visible ? off.width + 4 : 0)
 
                 Label {
                     anchors.fill: parent
                     anchors.margins: 6
                     horizontalAlignment: Text.AlignHCenter
                     size: 12
-                    text: (root.moving ? qsTr("Drag all %1 files to move them") : qsTr("Drag all %1 files and links")).arg(root.together.length)
+                    text: root.isTicking ? qsTr("Drag the %1 chosen").arg(root.ticked.length) : (root.moving ? qsTr("Drag all %1 files to move them") : qsTr("Drag all %1 files and links")).arg(root.together.length)
                     weight: 600
                 }
                 Carried {
-                    ids: root.together.map(item => item.id)
-                    isFiles: root.together.every(item => item.kind === "file")
-                    mimeData: ({
-                            "text/uri-list": root.together.map(item => item.uri).join("\r\n") + "\r\n"
-                        })
+                    held: root.isTicking ? root.ticked : root.together
                 }
             }
             Told {
                 id: pack
 
-                height: 40
-                text: qsTr("Zip all")
-                tip: qsTr("Pack all files into one zip and put it on the shelf")
-                visible: root.files.length > 1
-                width: 74
+                readonly property var held: root.isTicking ? root.files.filter(item => root.tickedIds.includes(item.id)) : root.files
 
-                onClicked: Ui.zip(root.files.map(item => item.path), Ui.shelf.folder)
+                height: 40
+                text: root.isTicking ? qsTr("Zip") : qsTr("Zip all")
+                tip: root.isTicking ? qsTr("Pack the chosen files into one zip and put it on the shelf") : qsTr("Pack all files into one zip and put it on the shelf")
+                visible: held.length > (root.isTicking ? 0 : 1)
+                width: root.isTicking ? 50 : 74
+
+                onClicked: {
+                    Ui.zip(held.map(item => item.path), Ui.shelf.folder);
+                    root.tickedIds = [];
+                }
+            }
+            Told {
+                id: off
+
+                height: 40
+                text: qsTr("Take off")
+                tip: qsTr("Take the chosen ones off the shelf. Files are not deleted")
+                visible: root.isTicking
+                width: 78
+
+                onClicked: Ui.call({
+                    do: "shelfremove",
+                    ids: root.tickedIds
+                })
             }
         }
     }

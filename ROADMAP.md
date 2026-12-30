@@ -221,6 +221,8 @@ The access for AI programs that both have is left out, see "Decided against".
 
 **So far:** all of the above, and several shelves, zipping, and halving or converting pictures. On GNOME the shortcut needs the clipboard to be on. A picture from a web page is only kept if the browser hands it over, because Vstack downloads nothing. Web pictures were tried on GNOME only, with Chrome. A test drags text to the shelf and out of it, also from the edge, on KDE and GNOME. Files between real apps, Windows and macOS are still to be tried.
 
+It also tidies itself: what another app took leaves, and the empty shelf closes. Files that were dropped together are one stack, and several things can be chosen with a tick. A key can't be used for that: the shelf doesn't take the keyboard from the app in front, and on Wayland it doesn't see Ctrl or Shift then.
+
 **Later:** sharing by an online link. It needs a server to hold the files, and would be the first thing to send anything of the user's away, so it has to be decided first what server and whose.
 
 **Still open:** changing the shortcut in Vstack's settings.

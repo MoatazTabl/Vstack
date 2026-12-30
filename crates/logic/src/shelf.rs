@@ -12,6 +12,8 @@ use crate::{files, links};
 const LIMIT: usize = 200;
 /// How many shelves there can be.
 const SHELVES: usize = 9;
+/// How long an image that only the shelf has is kept after it was dragged out, in seconds. An app may still use it.
+const WEEK: u64 = 7 * 24 * 60 * 60;
 /// Of one text.
 pub const MAX_TEXT: usize = 1_000_000;
 
@@ -35,6 +37,9 @@ pub struct Held {
     /// The shelf that it is on.
     #[serde(default)]
     pub tab: u64,
+    /// The same number for files that were dropped together, or 0.
+    #[serde(default)]
+    pub stack: u64,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -46,6 +51,9 @@ pub struct Shelf {
     more: Vec<u64>,
     /// The shelf that is shown.
     current: u64,
+    /// Files of the shelf itself that were dragged out, and when.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    out: Vec<(String, u64)>,
     /// What was removed last, with its places.
     #[serde(skip)]
     removed: Vec<(usize, Held)>,
@@ -62,7 +70,7 @@ impl Shelf {
 
     /// Empty for one empty shelf, which needs no file.
     pub fn write(&self) -> String {
-        if self.items.is_empty() && self.more.is_empty() {
+        if self.items.is_empty() && self.more.is_empty() && self.out.is_empty() {
             return String::new();
         }
         serde_json::to_string(self).unwrap_or_default()
@@ -131,6 +139,34 @@ impl Shelf {
         self.add(Kind::File, path);
     }
 
+    /// Files that came together stay together. Those that were on the shelf already join them, but not pinned ones.
+    pub fn add_files(&mut self, paths: &[String]) {
+        if let [path] = paths {
+            return self.add_file(path);
+        }
+        self.next += 1;
+        let (stack, tab) = (self.next, self.current);
+        for path in paths {
+            let is_same = |held: &Held| held.tab == tab && held.kind == Kind::File && held.value == *path;
+            match self.items.iter().position(is_same) {
+                Some(place) if !self.items[place].pinned => {
+                    let held = self.items.remove(place);
+                    self.items.push(held);
+                }
+                Some(_) => continue,
+                None => self.add_file(path),
+            }
+            if let Some(held) = self.items.last_mut().filter(|held| is_same(held)) {
+                held.stack = stack;
+            }
+        }
+    }
+
+    /// Show the files of these stacks one by one.
+    pub fn split(&mut self, stack: u64) {
+        self.items.iter_mut().filter(|held| held.stack == stack).for_each(|held| held.stack = 0);
+    }
+
     /// A text, or the address that it only is.
     pub fn add_text(&mut self, text: &str) {
         if text.trim().is_empty() || text.len() > MAX_TEXT {
@@ -148,7 +184,14 @@ impl Shelf {
             return;
         }
         self.next += 1;
-        self.items.push(Held { id: self.next, kind, value: value.into(), pinned: false, tab: self.current });
+        self.items.push(Held {
+            id: self.next,
+            kind,
+            value: value.into(),
+            pinned: false,
+            tab: self.current,
+            stack: 0,
+        });
         if self.items.len() > LIMIT
             && let Some(oldest) = self.items.iter().position(|held| !held.pinned)
         {
@@ -156,10 +199,31 @@ impl Shelf {
         }
     }
 
-    pub fn remove(&mut self, id: u64) {
-        if self.get(id).is_some() {
-            self.take(|held, _| held.id == id);
+    pub fn remove(&mut self, ids: &[u64]) {
+        if ids.iter().any(|&id| self.get(id).is_some()) {
+            self.take(|held, _| ids.contains(&held.id));
         }
+    }
+
+    /// Another app took these. Those that aren't pinned leave the shelf, which tells whether there were any.
+    pub fn leave(&mut self, ids: &[u64]) -> bool {
+        let leaves = |held: &Held| !held.pinned && ids.contains(&held.id);
+        let any = self.items.iter().any(leaves);
+        if any {
+            self.take(|held, _| leaves(held));
+        }
+        any
+    }
+
+    /// Keep these files for a while, though they aren't on the shelf any more. The time is in seconds.
+    pub fn keep(&mut self, path: &str, now: u64) {
+        self.out.retain(|(kept, _)| kept != path);
+        self.out.push((path.into(), now));
+    }
+
+    /// Forget those that were kept long enough.
+    pub fn expire(&mut self, now: u64) {
+        self.out.retain(|(_, since)| now.saturating_sub(*since) < WEEK);
     }
 
     /// Everything on the shown shelf that isn't pinned.
@@ -179,10 +243,13 @@ impl Shelf {
         }
     }
 
-    pub fn pin(&mut self, id: u64) {
-        if let Some(held) = self.items.iter_mut().find(|held| held.id == id) {
-            held.pinned = !held.pinned;
-        }
+    /// Pin all of these, or none if they all are. The rest of a stack goes with them.
+    pub fn pin(&mut self, ids: &[u64]) {
+        let stacks: Vec<u64> = ids.iter().filter_map(|&id| self.get(id)).map(|held| held.stack).collect();
+        let is_meant =
+            |held: &Held| ids.contains(&held.id) || (held.stack != 0 && stacks.contains(&held.stack));
+        let pinned = !self.items.iter().filter(|held| is_meant(held)).all(|held| held.pinned);
+        self.items.iter_mut().filter(|held| is_meant(held)).for_each(|held| held.pinned = pinned);
     }
 
     /// Forget those of these whose file isn't there any more, after it was moved somewhere else.
@@ -192,10 +259,15 @@ impl Shelf {
         });
     }
 
-    /// The paths of the files on it, also of those that can still come back.
+    /// The paths of the files on it, also of those that can still come back or are kept for a while.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         let removed = self.removed.iter().map(|(_, held)| held);
-        self.items.iter().chain(removed).filter(|held| held.kind == Kind::File).map(|held| &held.value[..])
+        self.items
+            .iter()
+            .chain(removed)
+            .filter(|held| held.kind == Kind::File)
+            .map(|held| &held.value[..])
+            .chain(self.out.iter().map(|(path, _)| &path[..]))
     }
 
     /// What the window shows: the pinned ones, then the others, each the newest first.
@@ -224,7 +296,7 @@ fn shown(held: &Held) -> Value {
     };
     let text = if held.kind == Kind::File { "" } else { value };
     json!({"id": held.id, "kind": held.kind, "name": name, "detail": detail, "uri": uri, "text": text,
-        "missing": missing, "picture": picture, "pinned": held.pinned, "path": if held.kind == Kind::File { value } else { "" }})
+        "missing": missing, "picture": picture, "pinned": held.pinned, "stack": held.stack, "path": if held.kind == Kind::File { value } else { "" }})
 }
 
 /// The address of a file, as other apps take it. The path has `/` on every system.
@@ -273,7 +345,7 @@ mod tests {
     fn what_was_removed_comes_back_to_its_place() {
         let mut shelf = Shelf::default();
         ["a", "b", "c"].iter().for_each(|text| shelf.add_text(text));
-        shelf.remove(2);
+        shelf.remove(&[2]);
         assert_eq!(names(&shelf), ["c", "a"]);
         shelf.undo();
         assert_eq!(names(&shelf), ["c", "b", "a"]);
@@ -285,11 +357,58 @@ mod tests {
     }
 
     #[test]
+    fn files_that_came_together_stay_together() {
+        let stacks = |shelf: &Shelf| -> Vec<u64> {
+            shelf.shown().iter().map(|row| row["stack"].as_u64().unwrap()).collect()
+        };
+        let mut shelf = Shelf::default();
+        shelf.add_files(&["/a".into()]);
+        assert_eq!(stacks(&shelf), [0], "one alone is no stack");
+        shelf.add_file("/pinned");
+        shelf.pin(&[shelf.items[1].id]);
+        shelf.add_files(&["/a".into(), "/pinned".into(), "/b".into()]);
+        assert_eq!(names(&shelf), ["pinned", "b", "a"]);
+        let stack = stacks(&shelf)[1];
+        assert_eq!(stacks(&shelf), [0, stack, stack]);
+        shelf.pin(&[shelf.items[2].id]);
+        assert!(shelf.items.iter().all(|held| held.pinned), "all of a stack is pinned");
+        shelf.pin(&[shelf.items[1].id]);
+        assert_eq!(shelf.items.iter().filter(|held| held.pinned).count(), 1);
+        shelf = Shelf::read(&shelf.write());
+        assert_eq!(stacks(&shelf), [0, stack, stack]);
+        shelf.split(stack);
+        assert_eq!(stacks(&shelf), [0, 0, 0]);
+    }
+
+    #[test]
+    fn what_was_taken_leaves_but_not_what_is_pinned() {
+        let mut shelf = Shelf::default();
+        ["a", "b", "c"].iter().for_each(|text| shelf.add_text(text));
+        shelf.pin(&[1]);
+        assert!(shelf.leave(&[1, 3]));
+        assert_eq!(names(&shelf), ["a", "b"]);
+        assert!(!shelf.leave(&[1]) && shelf.can_undo(), "nothing left, so the last undo stays");
+        shelf.undo();
+        assert_eq!(names(&shelf), ["a", "c", "b"]);
+    }
+
+    #[test]
+    fn an_image_of_the_shelf_is_kept_for_a_week_after_it_left() {
+        let mut shelf = Shelf::default();
+        shelf.keep("/shelf/image.png", 1000);
+        let mut shelf = Shelf::read(&shelf.write());
+        shelf.expire(1000 + WEEK - 1);
+        assert_eq!(shelf.paths().collect::<Vec<_>>(), ["/shelf/image.png"]);
+        shelf.expire(1000 + WEEK);
+        assert_eq!((shelf.paths().count(), shelf.write()), (0, String::new()));
+    }
+
+    #[test]
     fn several_shelves_keep_their_own_things_and_pinned_ones_stay() {
         let mut shelf = Shelf::default();
         shelf.add_text("a");
         shelf.add_text("b");
-        shelf.pin(1);
+        shelf.pin(&[1]);
         assert_eq!(names(&shelf), ["a", "b"], "the pinned one is first");
         shelf.clear();
         assert_eq!(names(&shelf), ["a"]);

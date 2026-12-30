@@ -88,6 +88,8 @@ pub struct Settings {
     /// How the shelf can be opened: by its shortcut and by a drag to the edge of the screen.
     pub shelf_keys: bool,
     pub shelf_edge: bool,
+    /// Whether what was dragged out leaves the shelf.
+    pub shelf_tidy: bool,
     pub resource_history: bool,
     /// When to warn about the use of the network.
     pub limits: Limits,
@@ -110,6 +112,7 @@ impl Default for Settings {
             modules: Modules::default(),
             shelf_keys: true,
             shelf_edge: true,
+            shelf_tidy: true,
             resource_history: false,
             limits: Limits::default(),
         }

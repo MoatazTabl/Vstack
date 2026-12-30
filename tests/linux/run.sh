@@ -761,6 +761,7 @@ if [ "${PART:-}" = shelf ]; then
         press move 640,400 click wait 200 key 29+30 key 29+47 wait 400 key 29+30 wait 300
     }
     in_editor=640,400
+    undo='move 1188,136 wait 200 click wait 600'
     fill abc
     press $toggle wait 900
     expect 'the shortcut opens the shelf' 1 "$(shown)"
@@ -780,8 +781,12 @@ if [ "${PART:-}" = shelf ]; then
     press $(from $first) $(to $in_editor)
     press move 640,400 click wait 200 key 29+31 wait 500
     look shelf-out
-    expect 'what is on it can be dragged into an app' '*@(abc|def)*' "$(cat "$note")"
-    expect 'and stays on it' '*"abcabc*"defdef*' "$(held)"
+    expect 'what is on it can be dragged into an app' '*def*' "$(cat "$note")"
+    [[ "$(held)" == *'"abcabc'* && "$(held)" != *'"defdef'* ]]; expect 'and leaves it then' 0 $?
+    press $undo
+    expect 'undo brings it back' '*"abcabc*"defdef*' "$(held)"
+    press $(from $first) $(to 1096,480)
+    expect 'dropped on the shelf itself it stays' '*"abcabc*"defdef*' "$(held)"
 
     press move 1220,136 wait 200 click wait 600
     [[ "$(held)" != *'"abcabc'* ]]; expect 'it can be cleared' 0 $?
@@ -790,6 +795,45 @@ if [ "${PART:-}" = shelf ]; then
     expect 'and that can be undone' '*"abcabc*"defdef*' "$(held)"
     stop; start
     expect 'it is the same after a restart' '*"abcabc*"defdef*' "$(held)"
+
+    # Three files that came together, a pinned text and two others
+    stop
+    for n in 1 2 3; do echo "file $n" > ~/file$n.txt; done
+    place() { echo "{\"id\":$1,\"kind\":\"$2\",\"value\":\"$3\",\"pinned\":$4,\"stack\":$5}"; }
+    echo "{\"next\":9,\"items\":[$(place 1 file ~/file1.txt false 9),$(place 2 file ~/file2.txt false 9),$(place 3 file \
+        ~/file3.txt false 9),$(place 4 text one false 0),$(place 5 text two false 0),$(place 6 text kept true 0)]}" \
+        > ~/.local/state/vstack/shelf.json
+    start
+    ids() { held | grep -o '"id":[0-9]*' | tr -dc '0-9\n' | sort -n | tr '\n' ' '; }
+    third=1000,398 fourth=1160,398 # below the first two
+    tick() { echo "move $((${1%,*} - 44)),$((${1#*,} - 38)) wait 200 click wait 300"; }
+    shown_before=$(shown)
+    press $toggle wait 900
+    expect 'it opens again' $((shown_before + 1)) "$(shown)"
+    look shelf-stack
+    # The pinned one is first, then the two texts, then the stack.
+    press $(tick $second) $(tick $third)
+    look shelf-ticked
+    press move 640,400 click wait 200 $clean
+    press $(from $second) $(to $in_editor)
+    press move 640,400 click wait 200 key 29+31 wait 500
+    expect 'the ticked ones go together' '*two*one*' "$(tr '\n' ' ' < "$note")"
+    expect 'and leave together' '1 2 3 6 ' "$(ids)"
+    press move ${second%,*},${second#*,} wait 200 move $((${second%,*} + 4)),$((${second#*,} + 50)) click wait 400
+    look shelf-inside
+    press move 1220,199 wait 200 click wait 500 # "Split"
+    [[ "$(held)" != *'"stack":9'* ]]; expect 'a stack can be split' 0 $?
+    press move 1160,320 click wait 400 move 950,205 click wait 300 # look at one, and go back
+    stop
+    echo "{\"next\":9,\"items\":[$(place 1 file ~/file1.txt false 9),$(place 2 file ~/file2.txt false 9)]}" > ~/.local/state/vstack/shelf.json
+    start
+    hidden() { grep -c 'shelf hidden' ~/vstack.log; }
+    hidden_before=$(hidden)
+    press $toggle wait 900 $(from $first) $(to $in_editor) wait 300
+    expect 'a stack is dragged as one' '' "$(ids)"
+    expect 'and the empty shelf closes' $((hidden_before + 1)) "$(hidden)"
+    [ $desktop = kde ] || { press move 640,400 click wait 200 key 29+31 wait 500
+        expect 'the app got both files' '*files:2*' "$(cat "$note")"; }
     expect 'no window has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
     exit $failed

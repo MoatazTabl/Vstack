@@ -828,6 +828,8 @@ public:
         }
         if (shown.isEmpty())
             return hideShelf();
+        if (shown.value(QStringLiteral("done")).toBool())
+            return hideShelf(); // what was dragged out was the last of it
         if (!shown.value(QStringLiteral("open")).toBool())
             return;
         // Where the user is: the window of ours that was clicked, or else the screen with the mouse.
@@ -843,8 +845,11 @@ public:
                 openShelf(screen);
     }
     Q_INVOKABLE void hideShelf() {
-        if (m_shelf)
-            m_shelf->hide();
+        if (!m_shelf || !m_shelf->isVisible())
+            return;
+        m_shelf->hide();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack: shelf hidden");
     }
     /// What a look at a file shows: its size, when it changed, and how it starts if it is text.
     Q_INVOKABLE QVariantMap peek(const QString &path) const {

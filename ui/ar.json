@@ -597,5 +597,18 @@
 "Quit app":"أغلق التطبيق",
 "Quit this process":"أوقف هذه العملية",
 "Review the process tree first.":"راجع شجرة العمليات أولاً.",
-"The process tree changed. Review it again before quitting.":"تغيّرت شجرة العمليات. راجعها مجدداً قبل الإيقاف."
+"The process tree changed. Review it again before quitting.":"تغيّرت شجرة العمليات. راجعها مجدداً قبل الإيقاف.",
+"Take off what was dragged out":"أزل ما سُحب إلى الخارج",
+"The shelf closes when it is empty. Pinned things stay, and Undo brings the others back.":"يُغلق الرف عندما يفرغ. يبقى المثبّت، ويعيد التراجع الباقي.",
+"%1 files":"الملفات: %1",
+"Click others to choose them too":"انقر على غيرها لاختيارها أيضًا",
+"Split":"فصل",
+"Show these files one by one on the shelf":"اعرض هذه الملفات واحدًا واحدًا على الرف",
+"Choose":"اختيار",
+"Choose this one. All chosen ones can be dragged, zipped or taken off together":"اختر هذا. يمكن سحب كل ما اخترته أو ضغطه أو إزالته معًا",
+"Take off the shelf. The files are not deleted":"أزلها من الرف. لن تُحذف الملفات",
+"Drag the %1 chosen":"اسحب المختار (%1)",
+"Pack the chosen files into one zip and put it on the shelf":"اجمع الملفات المختارة في ملف مضغوط واحد وضعه على الرف",
+"Take off":"إزالة",
+"Take the chosen ones off the shelf. Files are not deleted":"أزل ما اخترته من الرف. لا تُحذف الملفات"
 }

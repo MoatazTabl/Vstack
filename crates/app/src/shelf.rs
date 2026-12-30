@@ -3,10 +3,10 @@
 use std::fs::{self, DirBuilder, File};
 use std::io;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use vstack_logic::shelf::Shelf;
+use vstack_logic::shelf::{Kind, Shelf};
 
 use crate::settings::Settings;
 use crate::{state, system};
@@ -20,11 +20,12 @@ impl Saved {
     pub fn open() -> Self {
         let text = system().folders().state("shelf.json").and_then(|file| fs::read_to_string(file).ok());
         let text = text.unwrap_or_default();
-        let shelf = Shelf::read(&text);
+        let mut shelf = Shelf::read(&text);
         // With a file that can't be read, its images have to stay.
         if !text.is_empty() && shelf.write().is_empty() {
             return Self { shelf };
         }
+        shelf.expire(now().as_secs());
         let held: Vec<PathBuf> = shelf.paths().map(PathBuf::from).collect();
         for entry in images().and_then(|folder| fs::read_dir(folder).ok()).into_iter().flatten().flatten() {
             if !held.contains(&entry.path()) {
@@ -41,12 +42,25 @@ impl Saved {
         }
     }
 
+    /// Another app took these, so they leave the shelf. Tells whether it is empty then.
+    pub fn leave(&mut self, ids: &[u64]) -> bool {
+        let own = images().map(|folder| folder.to_string_lossy().replace('\\', "/") + "/");
+        let is_own = |path: &str| own.as_ref().is_some_and(|folder| path.starts_with(folder));
+        let held = ids.iter().filter_map(|&id| self.shelf.get(id)).filter(|held| held.kind == Kind::File);
+        let files: Vec<String> = held.map(|held| held.value.clone()).filter(|path| is_own(path)).collect();
+        // Those that were moved away have left already.
+        if self.shelf.leave(ids) {
+            files.iter().for_each(|path| self.shelf.keep(path, now().as_secs()));
+        }
+        self.shelf.shown().is_empty()
+    }
+
     /// For the window. `open` shows it, otherwise it only changes if it is open.
     pub fn shown(&self, open: bool, can_copy: bool, settings: &Settings) -> Value {
         let tabs: Vec<Value> =
             self.shelf.tabs().into_iter().map(|(id, count)| json!({"id": id, "count": count})).collect();
         json!({"items": self.shelf.shown(), "tabs": tabs, "tab": self.shelf.current(), "open": open,
-            "canCopy": can_copy, "canUndo": self.shelf.can_undo(), "edge": settings.shelf_edge,
+            "canCopy": can_copy, "canUndo": self.shelf.can_undo(), "edge": settings.shelf_edge, "tidy": settings.shelf_tidy,
             "keys": settings.shelf_keys,
             "shortcut": crate::shortcut::SHELF, "folder": folder().map(|folder| folder.to_string_lossy().replace('\\', "/"))})
     }
@@ -59,12 +73,16 @@ impl Saved {
             Some(name) => name,
             None => "png",
         };
-        let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        let time = now().as_millis();
         let path = folder.join(format!("Image {time}.{extension}"));
         io::copy(&mut image, &mut File::create(&path)?)?;
         self.shelf.add_file(&path.to_string_lossy().replace('\\', "/"));
         Ok(())
     }
+}
+
+fn now() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
 fn images() -> Option<PathBuf> {

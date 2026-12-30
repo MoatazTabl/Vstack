@@ -116,13 +116,17 @@ enum Call {
         id: String,
     },
     ShelfRemove {
-        id: u64,
+        ids: Vec<u64>,
     },
     ShelfClear,
     ShelfUndo,
     /// Keep it when the shelf is cleared, or not any more.
     ShelfPin {
-        id: u64,
+        ids: Vec<u64>,
+    },
+    /// Show the files of a stack one by one.
+    ShelfSplit {
+        stack: u64,
     },
     /// Show another shelf.
     ShelfTab {
@@ -134,14 +138,19 @@ enum Call {
     ShelfMoved {
         ids: Vec<u64>,
     },
-    /// How the shelf can be opened.
+    /// Another app took these.
+    ShelfLeft {
+        ids: Vec<u64>,
+    },
+    /// How the shelf can be opened, and whether what is dragged out leaves it.
     ShelfOptions {
         keys: bool,
         edge: bool,
+        tidy: bool,
     },
     /// Put something from the shelf on the clipboard.
     ShelfCopy {
-        id: u64,
+        ids: Vec<u64>,
     },
     Extension {
         enable: bool,
@@ -443,6 +452,7 @@ impl App {
                     modules: self.settings.modules,
                     shelf_keys: self.settings.shelf_keys,
                     shelf_edge: self.settings.shelf_edge,
+                    shelf_tidy: self.settings.shelf_tidy,
                     resource_history: self.settings.resource_history,
                     limits: self.settings.limits,
                     ..settings
@@ -484,26 +494,28 @@ impl App {
             Call::Home => self.open(Showing::Home(String::new())),
             Call::Shelf => self.show_shelf(true),
             Call::ShelfAdd { paths, text } => self.change_shelf(|shelf| {
-                paths.iter().for_each(|path| shelf.add_file(path));
+                shelf.add_files(&paths);
                 shelf.add_text(&text);
             }),
             Call::Shelve { id } => self.shelve(&id),
-            Call::ShelfRemove { id } => self.change_shelf(|shelf| shelf.remove(id)),
+            Call::ShelfRemove { ids } => self.change_shelf(|shelf| shelf.remove(&ids)),
             Call::ShelfClear => self.change_shelf(Shelf::clear),
             Call::ShelfUndo => self.change_shelf(Shelf::undo),
-            Call::ShelfPin { id } => self.change_shelf(|shelf| shelf.pin(id)),
+            Call::ShelfPin { ids } => self.change_shelf(|shelf| shelf.pin(&ids)),
+            Call::ShelfSplit { stack } => self.change_shelf(|shelf| shelf.split(stack)),
             Call::ShelfTab { id } => self.change_shelf(|shelf| shelf.show_tab(id)),
             Call::ShelfNewTab => self.change_shelf(Shelf::add_tab),
             Call::ShelfCloseTab => self.change_shelf(Shelf::close_tab),
             Call::ShelfMoved { ids } => self.change_shelf(|shelf| shelf.moved(&ids)),
-            Call::ShelfOptions { keys, edge } => {
+            Call::ShelfLeft { ids } => self.shelf_left(&ids),
+            Call::ShelfOptions { keys, edge, tidy } => {
                 let settings = &mut self.settings;
-                (settings.shelf_keys, settings.shelf_edge) = (keys, edge);
+                (settings.shelf_keys, settings.shelf_edge, settings.shelf_tidy) = (keys, edge, tidy);
                 self.save_settings();
                 self.watch_shelf();
                 self.show_shelf(false);
             }
-            Call::ShelfCopy { id } => self.copy_from_shelf(id),
+            Call::ShelfCopy { ids } => self.copy_from_shelf(&ids),
             Call::Extension { enable } => {
                 if enable && system().needs_extension() {
                     system().enable_extension();
@@ -707,11 +719,21 @@ impl App {
         }
     }
 
+    /// Take off what another app took, and close the shelf if that was all.
+    fn shelf_left(&mut self, ids: &[u64]) {
+        let Some(saved) = self.shelf.as_mut().filter(|_| self.settings.shelf_tidy) else { return };
+        let done = saved.leave(ids);
+        saved.save();
+        let mut shown = saved.shown(false, self.clipboard.is_some(), &self.settings);
+        shown["done"] = done.into();
+        self.messages.push(json!({"shelf": shown}));
+    }
+
     /// Put a copy on the shelf, and show that.
     fn shelve(&mut self, id: &str) {
         let (Some(clipboard), Some(saved)) = (&self.clipboard, &mut self.shelf) else { return };
         match clipboard.for_shelf(id) {
-            Ok(ForShelf::Files(paths)) => paths.iter().for_each(|path| saved.shelf.add_file(path)),
+            Ok(ForShelf::Files(paths)) => saved.shelf.add_files(&paths),
             Ok(ForShelf::Text(text)) => saved.shelf.add_text(&text),
             Ok(ForShelf::Image(mime, file)) => {
                 if let Err(error) = saved.keep_image(&mime, file) {
@@ -725,11 +747,19 @@ impl App {
         self.show_shelf(true);
     }
 
-    fn copy_from_shelf(&self, id: u64) {
-        let Some(held) = self.shelf.as_ref().and_then(|saved| saved.shelf.get(id)) else { return };
-        let offer = match held.kind {
-            Held::File => copy::files_item(&[vstack_logic::shelf::uri(&held.value)]),
-            Held::Link | Held::Text => copy::text_item(&held.value),
+    /// All the files among these, or else the texts below each other.
+    fn copy_from_shelf(&self, ids: &[u64]) {
+        let Some(saved) = &self.shelf else { return };
+        let (files, texts): (Vec<_>, Vec<_>) =
+            ids.iter().filter_map(|&id| saved.shelf.get(id)).partition(|held| held.kind == Held::File);
+        let offer = if !files.is_empty() {
+            let uris: Vec<_> = files.iter().map(|held| vstack_logic::shelf::uri(&held.value)).collect();
+            copy::files_item(&uris)
+        } else if !texts.is_empty() {
+            let texts: Vec<_> = texts.iter().map(|held| &held.value[..]).collect();
+            copy::text_item(&texts.join("\n"))
+        } else {
+            return;
         };
         match offer {
             // Without the clipboard module there is nothing that could offer it.
@@ -1073,14 +1103,21 @@ mod tests {
             (&shelf["items"][0]["name"], &shelf["items"][1]["missing"]),
             (&json!("a note"), &json!(true))
         );
-        let shelf = held(json!({"do": "shelfremove", "id": 1}));
+        let shelf = held(json!({"do": "shelfremove", "ids": [1]}));
         assert_eq!((shelf["items"].as_array().map(Vec::len), &shelf["canUndo"]), (Some(1), &json!(true)));
         // Without the clipboard there is nothing to copy with, and asking for it does nothing.
         assert_eq!(
-            (&shelf["canCopy"], held(json!({"do": "shelfcopy", "id": 2}))),
+            (&shelf["canCopy"], held(json!({"do": "shelfcopy", "ids": [2]}))),
             (&json!(false), Value::Null)
         );
         assert_eq!(held(json!({"do": "shelf"}))["open"], json!(true));
+        // What another app took leaves, and an empty shelf is done. But only if the user wants that.
+        held(json!({"do": "shelfoptions", "keys": true, "edge": true, "tidy": false}));
+        assert_eq!(held(json!({"do": "shelfleft", "ids": [2]})), Value::Null);
+        let shelf = held(json!({"do": "shelfoptions", "keys": true, "edge": true, "tidy": true}));
+        assert_eq!(shelf["items"].as_array().map(Vec::len), Some(1));
+        let shelf = held(json!({"do": "shelfleft", "ids": [2]}));
+        assert_eq!((&shelf["items"], &shelf["done"]), (&json!([]), &json!(true)));
     }
 
     #[test]

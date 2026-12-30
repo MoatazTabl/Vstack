@@ -385,7 +385,8 @@ Item {
                         Ui.call(Object.assign({
                             do: "shelfoptions",
                             keys: Ui.shelf.keys ?? true,
-                            edge: Ui.shelf.edge ?? true
+                            edge: Ui.shelf.edge ?? true,
+                            tidy: Ui.shelf.tidy ?? true
                         }, {
                             [name]: on
                         }));
@@ -411,6 +412,15 @@ Item {
                         title: qsTr("Open at the screen edge")
 
                         onFlipped: on => ways.set("edge", on)
+                    }
+                    Switch {
+                        accent: Theme.text
+                        more: qsTr("The shelf closes when it is empty. Pinned things stay, and Undo brings the others back.")
+                        on: Ui.shelf.tidy ?? false
+                        path: "M2 8v5h8V8M6 9V2M3.500 4.500 6 2l2.500 2.500M12 6l2 2-2 2"
+                        title: qsTr("Take off what was dragged out")
+
+                        onFlipped: on => ways.set("tidy", on)
                     }
                 }
             }
