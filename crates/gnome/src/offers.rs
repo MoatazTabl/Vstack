@@ -36,6 +36,14 @@ struct Offer {
     marks: [Atom; 2],
     number: Option<u64>,
     pasting: bool,
+    /// When it was last read, as `now` tells it.
+    read: i64,
+}
+
+/// Microseconds on the clock that GNOME Shell has too.
+fn now() -> i64 {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    time.tv_sec * 1_000_000 + time.tv_nsec / 1000
 }
 
 struct Server {
@@ -64,9 +72,14 @@ impl Offers {
     }
 
     /// Only a read following Ctrl+V counts. Chrome can read the offer well after the key went up.
-    pub fn pasting(&self, number: u64) {
+    /// `since` is when that was. An app can be faster than this message, so a read after that counts too.
+    pub fn pasting(&self, number: u64, since: i64) {
         let Some(server) = lock(&self.server).clone() else { return };
         if let Some(offer) = lock(&server.offer).as_mut().filter(|offer| offer.number == Some(number)) {
+            if offer.read >= since {
+                server.pasted(number);
+                return;
+            }
             offer.pasting = true;
         } else {
             return;
@@ -120,7 +133,8 @@ impl Server {
         let (kind, looks) = (WindowClass::INPUT_ONLY, CreateWindowAux::new());
         conn.create_window(0, window, self.root, 0, 0, 1, 1, 0, kind, 0, &looks)?;
         let marks = [atom(MARKER)?, atom(HINT)?];
-        let before = lock(&self.offer).replace(Offer { window, formats, marks, number, pasting: false });
+        let before =
+            lock(&self.offer).replace(Offer { window, formats, marks, number, pasting: false, read: 0 });
         conn.set_selection_owner(window, self.atoms.CLIPBOARD, x11rb::CURRENT_TIME)?.check()?;
         if let Some(before) = before {
             conn.destroy_window(before.window)?;
@@ -152,12 +166,25 @@ impl Server {
         }
     }
 
+    /// Soon, because the app may ask for another format too.
+    fn pasted(&self, number: u64) {
+        let news = self.news.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            news.send(News::Pasted(number));
+        });
+    }
+
     fn answer(&self, request: &SelectionRequestEvent) -> Result<()> {
         let property = if request.property == x11rb::NONE { request.target } else { request.property };
         let known = lock(&self.offer).as_mut().filter(|offer| offer.window == request.owner).map(|offer| {
             let targets: Vec<Atom> = offer.formats.iter().map(|(format, _)| *format).collect();
             let found = offer.formats.iter().find(|(format, _)| *format == request.target);
-            let pasted = found.is_some() && offer.pasting && !offer.marks.contains(&request.target);
+            let read = found.is_some() && !offer.marks.contains(&request.target);
+            if read {
+                offer.read = now();
+            }
+            let pasted = read && offer.pasting;
             if pasted {
                 offer.pasting = false;
             }
@@ -173,11 +200,7 @@ impl Server {
             Some((_, Some(contents), pasted)) => {
                 self.send(to, property, request.target, &contents)?;
                 if let Some(number) = pasted {
-                    let news = self.news.clone();
-                    thread::spawn(move || {
-                        thread::sleep(Duration::from_millis(25));
-                        news.send(News::Pasted(number));
-                    });
+                    self.pasted(number);
                 }
                 true
             }

@@ -45,7 +45,7 @@ const INTERFACE = `
     <signal name="Pressed"><arg type="s"/><arg type="d"/><arg type="d"/></signal>
     <signal name="Copied"><arg type="u"/><arg type="as"/><arg type="s"/><arg type="as"/></signal>
     <signal name="Offered"/>
-    <signal name="OrderedPaste"><arg type="t"/><arg type="b"/></signal>
+    <signal name="OrderedPaste"><arg type="t"/><arg type="b"/><arg type="x"/></signal>
     <signal name="Picked"><arg type="s"/><arg type="s"/></signal>
     <signal name="Looks"><arg type="b"/><arg type="b"/></signal>
   </interface>
@@ -223,7 +223,8 @@ export default class VstackExtension extends Extension {
         if (!this._allows(invocation))
             return;
         try {
-            this._clipboard.watchPaste(number, pasted => this._tell('OrderedPaste', '(tb)', number, pasted));
+            this._clipboard.watchPaste(number, pasted =>
+                this._tell('OrderedPaste', '(tbx)', number, pasted, GLib.get_monotonic_time()));
             invocation.return_value(null);
         } catch (error) {
             this._refuse(invocation, error);

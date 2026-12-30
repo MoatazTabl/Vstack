@@ -406,9 +406,13 @@ impl State {
                 let _ = self.arrived.send(());
             }
             "OrderedPaste" => {
-                if let Ok((number, pasted)) = body.deserialize::<(u64, bool)>() {
+                // The extension from before an update doesn't tell the time. It stays until the next login.
+                let told = body.deserialize::<(u64, bool, i64)>();
+                let told =
+                    told.or_else(|_| body.deserialize().map(|(number, pasted)| (number, pasted, i64::MAX)));
+                if let Ok((number, pasted, since)) = told {
                     if pasted {
-                        self.offers.pasting(number);
+                        self.offers.pasting(number, since);
                     } else {
                         self.news.send(News::Replaced(number));
                     }
