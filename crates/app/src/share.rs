@@ -297,6 +297,8 @@ impl Share {
     /// Something should be sent, but it isn't known where to yet.
     pub fn put(&mut self, load: Load, is_secret: bool) {
         self.basket = Some(Basket { load, is_secret });
+        // What has ended makes room for the devices.
+        self.transfers.retain(|transfer| !matches!(transfer.state, State::Over(_)));
     }
 
     pub fn empty(&mut self) {
@@ -571,5 +573,115 @@ fn images() -> Option<PathBuf> {
 fn clear_images() {
     for entry in images().and_then(|folder| fs::read_dir(folder).ok()).into_iter().flatten().flatten() {
         let _ = fs::remove_file(entry.path());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As if `vstack-net` ran, with what it is told.
+    fn share() -> (Share, mpsc::Receiver<Order>) {
+        crate::app::tests::fake();
+        let mut share = Share::new(Mailbox(mpsc::channel().0), &Settings::default());
+        let (orders, told) = mpsc::channel();
+        share.orders = Some(orders);
+        share.is_visible = true;
+        let fingerprint = "AB".to_string();
+        let device = Device {
+            fingerprint,
+            name: "Phone".into(),
+            kind: "mobile".into(),
+            address: "10.0.0.2".into(),
+            encrypted: true,
+        };
+        share.hear(0, Some(Told::Devices { devices: vec![device] }));
+        (share, told)
+    }
+
+    fn state(share: &Share) -> Value {
+        share.shown()["transfers"][0]["state"].clone()
+    }
+
+    #[test]
+    fn a_password_is_only_sent_after_another_question() {
+        let (mut share, told) = share();
+        share.put(Load::Text("secret".into()), true);
+        share.send("AB");
+        assert!(told.try_recv().is_err() && share.shown()["basket"]["more"] == "");
+        share.allow();
+        share.send("unknown");
+        assert!(told.try_recv().is_err());
+        share.send("AB");
+        assert!(
+            matches!(told.try_recv(), Ok(Order::Send { id: 1, text: Some(text), .. }) if text == "secret")
+        );
+        assert_eq!((&share.shown()["basket"], state(&share)), (&Value::Null, json!("waits")));
+    }
+
+    #[test]
+    fn a_pin_can_be_tried_again() {
+        let (mut share, told) = share();
+        share.put(Load::Files(vec!["/a/b.txt".into()]), false);
+        share.send("AB");
+        for text in ["It wants the PIN that is set there", "That was not the right PIN"] {
+            share.hear(0, Some(Told::Ended { id: 1, how: End::Pin, paths: Vec::new() }));
+            assert_eq!((state(&share), &share.shown()["transfers"][0]["text"]), (json!("pin"), &json!(text)));
+            share.send_with(1, "1234".into());
+        }
+        let pins: Vec<_> = told
+            .try_iter()
+            .filter_map(|order| if let Order::Send { pin, .. } = order { Some(pin) } else { None })
+            .collect();
+        assert_eq!(pins, [None, Some("1234".into()), Some("1234".into())]);
+        share.hear(0, Some(Told::Ended { id: 1, how: End::Done, paths: Vec::new() }));
+        assert_eq!(state(&share), "done");
+        // Something new makes room for the devices.
+        share.put(Load::Text("a".into()), false);
+        assert_eq!(share.shown()["transfers"], json!([]));
+    }
+
+    #[test]
+    fn only_what_is_accepted_is_kept() {
+        let (mut share, told) = share();
+        let asked = |id| Told::Asked {
+            id,
+            from: "Phone".into(),
+            names: Vec::new(),
+            count: 1,
+            bytes: 2,
+            text: Some("hi".into()),
+        };
+        assert!(share.hear(0, Some(asked(INCOMING))).1);
+        share.answer(INCOMING, false);
+        assert!(matches!(told.try_recv(), Ok(Order::Answer { id: INCOMING, accept: false })));
+        let ended = |id, how| Some(Told::Ended { id, how, paths: Vec::new() });
+        assert!(share.hear(0, ended(INCOMING, End::Declined)).0.is_none());
+        share.hear(0, Some(asked(INCOMING + 1)));
+        share.answer(INCOMING + 1, true);
+        // From one that ended before.
+        assert!(share.hear(7, ended(INCOMING + 1, End::Done)).0.is_none());
+        let came = share.hear(0, ended(INCOMING + 1, End::Done)).0;
+        assert!(matches!(came, Some(Came::Text { text, .. }) if text == "hi"));
+    }
+
+    #[test]
+    fn it_only_runs_while_it_is_needed() {
+        let (mut share, told) = share();
+        share.receive(Mode::Minutes);
+        assert!(matches!(told.try_recv(), Ok(Order::Receive { on: true, seconds: Some(600) })));
+        share.show(false);
+        assert!(share.orders.is_some() && share.is_busy());
+        share.hear(0, Some(Told::Receiving { on: false, until: None }));
+        assert!(share.orders.is_none() && !share.is_busy(), "the ten minutes are over");
+
+        let (mut share, _told) = self::share();
+        share.put(Load::Text("a".into()), false);
+        share.send("AB");
+        share.show(false);
+        assert!(share.orders.is_some(), "something is still sent");
+        share.hear(0, None);
+        assert!(share.orders.is_none() && !share.is_busy(), "it ended by itself");
+        assert_eq!(state(&share), "failed");
     }
 }

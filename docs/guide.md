@@ -63,6 +63,12 @@ Log out and back in, then press Meta+V. That key opened KDE's own clipboard hist
   - **On each item:** pin it (pinned ones come first and stay when the shelf is cleared), copy it back to the clipboard, open a file or link, or take it off. Rest the mouse on a button to read what it does. Click an item to look at it: pictures and text are shown, and a file can be opened, zipped, halved in size or saved as PNG or JPEG. "Zip all" packs all files together. What is made this way is new and the original stays as it was.
   - **Moving:** dragging out copies. Pick "Move" at the bottom and dragging files moves them instead. What was moved always leaves the shelf, also if it was pinned. Vstack itself never deletes a file of yours.
   - **Pictures from web pages:** drag one onto the shelf and it is kept as a file, if the browser hands over the picture itself, as Chrome does. Otherwise its address is kept. Nothing is downloaded.
+- **Share:** turn on this module to send to phones and computers with the free [LocalSend](https://localsend.org) app, and to receive from them. Both have to be in the same network.
+  - **Send:** open LocalSend on the other device. Pick "Send to a device" in the actions of a copy (Tab) or on the shelf, or drop files or text on the page "Share" in Toolbelt. Then click "Send" beside the device. If that wants a PIN, Vstack asks for it. A password needs one more click.
+  - **Receive:** choose "10 minutes" or "Always" on the page. The other device then finds this computer under the name on the page, which you can change. Accept or decline each transfer. Files go into Downloads and on the shelf, if that is on. A text goes on the clipboard.
+  - **With a firewall,** as on CachyOS, others can only reach you once it lets them in. With ufw: `sudo ufw allow 53317`. With firewalld: `sudo firewall-cmd --permanent --add-port=53317/tcp --add-port=53317/udp && sudo firewall-cmd --reload`. Sending works without that.
+  - **If the LocalSend app runs on this computer too,** it has the port that others look for, so some of them may not find Vstack. The page says so.
+  - Networks for guests often keep devices apart. Then they can't find each other.
 - **Devices:** turn on this module in Toolbelt to see what is connected.
   - **Plugged in** lists USB and connected Bluetooth devices with their port, speed and the hub in between. **Inside the computer** holds the rest.
   - **Needs attention** lists what runs below its speed, such as a USB 3 device in a slow port, a screen below its refresh rate or a cable that only gives 100 Mbps, and drives or drivers with a problem. The buttons at the top count these.
@@ -196,7 +202,7 @@ The day of a copy is when you last copied **or pasted** it, the same as in the h
 - Copies made while the daemon is down are lost if you log out before it is back. Removals are not.
 - If the daemon can't save a change, you get a notice, and it is tried again later. Other changes still go through, except after "Clear all": everything newer waits for it.
 - If the history file is damaged, Vstack starts a new one with the copies that are still in the popup, and you get a notice. Older copies stay in the damaged file.
-- Text over 64 KB can't be edited before pasting.
+- Text over 64 KB can't be edited before pasting, put on the shelf or sent to a device.
 - A copy over 50 MB is not saved, and you get a notice.
 - Anything over 64 KB, and every image, is a file of its own in `~/.local/share/vstack/history.files`. It is passed on as an open file, so it never has to fit in the memory of Vstack. It is overwritten and deleted together with its copy. A large image also has a small picture for the list beside it, which is deleted with it, or as soon as the image is hidden.
 - On GNOME, pasting anything but plain text needs Xwayland, which the package brings.

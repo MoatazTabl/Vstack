@@ -614,7 +614,7 @@
 "Send to a device":"إرسال إلى جهاز",
 "Share":"مشاركة",
 "With other devices":"مع أجهزة أخرى",
-"Sends to phones and computers with LocalSend, and receives. Only in your network":"يرسل إلى الهواتف والحواسيب عبر LocalSend ويستقبل منها. داخل شبكتك فقط",
+"Sends to and receives from phones and computers with LocalSend":"يرسل إلى الهواتف والحواسيب ويستقبل منها عبر LocalSend",
 "%1 from %2":"%1 من %2",
 "%1 to %2":"%1 إلى %2",
 "Accept it?":"هل تقبل؟",

@@ -712,7 +712,7 @@ Sheet {
             }
             Switch {
                 accent: Theme.link
-                more: qsTr("Sends to phones and computers with LocalSend, and receives. Only in your network")
+                more: qsTr("Sends to and receives from phones and computers with LocalSend")
                 on: root.chosen.modules?.share ?? false
                 path: "M5 8a2 2 0 1 0-4 0a2 2 0 1 0 4 0M15 3a2 2 0 1 0-4 0a2 2 0 1 0 4 0M15 13a2 2 0 1 0-4 0a2 2 0 1 0 4 0M4.800 7.100l6.400-3.200M4.800 8.900l6.400 3.200"
                 title: qsTr("Share")

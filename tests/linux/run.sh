@@ -728,8 +728,8 @@ if [ "${PART:-}" = devices ]; then
     look() { [ -z "${PICTURES:-}" ] || photo "$PICTURES/$1.png"; }
     pick home
     sleep 1
-    # The fourth page, and over the five pages, "Settings" and the two buttons of the window to the switch
-    press key 29+15 wait 150 key 29+15 wait 150 key 29+15 wait 150 $(printf 'key 15 %.0s' {1..8}) key 57 wait 4000
+    # The fourth page, and over the six pages, "Settings" and the two buttons of the window to the switch
+    press key 29+15 wait 150 key 29+15 wait 150 key 29+15 wait 150 $(printf 'key 15 %.0s' {1..9}) key 57 wait 4000
     look devices
     expect 'the devices can be turned on' '*"devices": true*' "$(cat ~/.config/vstack/settings.json)"
     press move $(at 1040,195) click wait 500 move $(at 847,229) click wait 1000 # "Export" and "JSON"
@@ -947,12 +947,24 @@ if [ "${PART:-}" = share ]; then
     expect 'or it is declined' '*"declined"*' "$(grep '"ended","id":4,' ~/other/told)"
     expect 'and not kept' 0 "$(count unwanted)"
 
-    # Three have ended, so that the rest is lower. The wheel brings it back.
+    # From the shelf, with its button
+    press key 1 wait 500 key 125+42+45 wait 900
+    look share-shelf
+    press move 1096,552 wait 200 click wait 2500
+    look share-held
+    asked=$(told '"asked"')
+    press move $(at $device) click wait 1500
+    expect 'what is on the shelf can be sent' $((asked + 1)) "$(told '"asked"')"
+    expect 'and its name is told' '*"names":\["photo.txt"\]*' "$(grep '"asked"' ~/other/told | tail -n 1)"
+    reply true
+    sleep 1.5
+    expect 'it is the same there' 'from the phone' "$(cat ~/other/in/photo.txt)"
+
     press key 1 wait 500
     pick home
     sleep 1
     press $(printf 'key 29+15 wait 150 %.0s' {1..5}) wait 1000
-    for _ in 1 2 3; do press move $(at $close) click wait 400; done
+    press move $(at $close) click wait 400
     press move $(at $off) click wait 700
     look share-off
     press key 1 wait 1000
@@ -973,7 +985,7 @@ if [ "${PART:-}" = modules ]; then
     chosen() { tr -d ' \n' < ~/.config/vstack/settings.json 2> /dev/null; }
     running() { busctl --user call org.freedesktop.DBus / org.freedesktop.DBus NameHasOwner s io.github.MoatazTabl.Vstack; }
     stop_daemon() { kill "$(busctl --user status io.github.MoatazTabl.Vstack | sed -n 's/^PID=//p')"; sleep 0.4; }
-    flip="$(printf 'key 15 %.0s' {1..8}) key 57" # over the modules, "Settings" and the two buttons of the window to the switch
+    flip="$(printf 'key 15 %.0s' {1..9}) key 57" # over the modules, "Settings" and the two buttons of the window to the switch
     look() { [ -z "${PICTURES:-}" ] || photo "$PICTURES/$1.png"; }
 
     [ $desktop = kde ] && without_tray

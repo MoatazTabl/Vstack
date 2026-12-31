@@ -26,7 +26,7 @@ Vstack, Liquid glass, Minimal, Retro, Terminal, Edgerunner, Paper and Bold. Each
 
 ## More than a clipboard
 
-Two more pages, which are off until you want them: **Network** shows the speed and what each app used, and **System** shows your processor, memory, disks and programs.
+More pages, which are off until you want them: **Network** shows the speed and what each app used, **System** your processor, memory, disks and programs, and **Devices** what is plugged in. The **Shelf** holds files while you go where they belong, and **Share** sends to phones and computers with LocalSend.
 
 ![How much each app used the network in 30 days, with sample data](docs/media/network.png)
 

@@ -1173,7 +1173,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::fs::File;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1192,6 +1192,11 @@ mod tests {
 
     /// Counts what it is asked for.
     struct Fake(Folders);
+
+    /// All tests share it.
+    pub fn fake() {
+        let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
+    }
 
     impl System for Fake {
         fn switch(&self, _: Module, on: bool, _: &Settings) -> Result<(), String> {
@@ -1250,7 +1255,7 @@ mod tests {
 
     #[test]
     fn the_devices_page_is_answered() {
-        let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
+        fake();
         let settings = Settings {
             modules: Modules { clipboard: false, devices: true, ..Modules::default() },
             ..Settings::default()
@@ -1290,7 +1295,7 @@ mod tests {
 
     #[test]
     fn the_shelf_holds_what_is_put_on_it() {
-        let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
+        fake();
         let settings = Settings {
             modules: Modules { clipboard: false, shelf: true, ..Modules::default() },
             ..Settings::default()
@@ -1331,7 +1336,7 @@ mod tests {
 
     #[test]
     fn a_module_that_is_off_does_nothing() {
-        let _ = SYSTEM.set(Box::new(Fake(Folders::default())));
+        fake();
         let (news, inbox) = mpsc::channel();
         let settings =
             Settings { modules: Modules { clipboard: false, ..Modules::default() }, ..Settings::default() };

@@ -65,7 +65,7 @@ On macOS the clipboard needs a timer, four times a second: the system tells nobo
 |---|---|---|
 | Main program | The popup, flyouts, shelf, tray icon and settings | None. It may ask the kernel about connections, but can't make any. That needs one more line in its service: `AF_NETLINK` |
 | `vstack-daemon` | The history | None |
-| `vstack-net` | The speed test, and later LocalSend. Runs only while it is needed | Internet for the speed test, otherwise only the local network |
+| `vstack-net` | The speed test and LocalSend. Runs only while it is needed | Internet for the speed test, otherwise only the local network |
 | Panel widget | A small widget for Plasma, and a program of its own on Windows, so a crash there can't touch the clipboard | None |
 
 - `crates/app` does two things now: it holds the window together, and it is the clipboard. These are split into a shell and a clipboard module. The shell has the windows, tray, shortcuts, settings, theme and translations, which all modules share.
@@ -240,7 +240,7 @@ It also tidies itself: what another app took leaves, and the empty shelf closes.
 - If the LocalSend app is running already, both want the same port. Vstack says so.
 - Later, perhaps: a QR code with an address, so a phone can fetch a file without an app.
 
-`docs/privacy.md` then has to say that `vstack-net` also does this, and only on the local network.
+**So far:** all of the above except the QR code, as the module "Share" with a page of its own. It works in both directions with the official LocalSend program for the command line (1.19.2), with texts, folders and a file of 2 GB, while `vstack-net` stays below 5 MB. A test on KDE and GNOME sends and receives between two of our own. Phones, Windows and macOS are still to be tried.
 
 **Done when** it works in both directions with the official app on Android and iPhone, also with a file of 2 GB, while memory stays the same.
 
