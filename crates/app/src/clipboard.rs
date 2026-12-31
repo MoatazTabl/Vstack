@@ -330,6 +330,7 @@ impl Clipboard {
             }
             News::Found(..)
             // The shell has these.
+            | News::Share(..)
             | News::Pointer(..)
             | News::Limits(..)
             | News::Tray(..)
@@ -672,18 +673,30 @@ impl Clipboard {
 
     /// What a copy puts on the shelf, or why it can't go there.
     pub fn for_shelf(&self, id: &str) -> Result<ForShelf, &'static str> {
-        let gone = || tr!("That copy is no longer there.");
-        let item = self.item(id).ok_or_else(gone)?;
         if self.list.secret(id).is_some() {
             return Err(tr!("Passwords and keys don't go on the shelf."));
         }
+        self.taken_out(id).map_err(|gone| gone.unwrap_or(tr!("That copy is too long for the shelf.")))
+    }
+
+    /// What a copy sends to another device, or why it can't. Also tells whether it is a password or a key.
+    pub fn for_share(&self, id: &str) -> Result<(ForShelf, bool), &'static str> {
+        let taken =
+            self.taken_out(id).map_err(|gone| gone.unwrap_or(tr!("That copy is too long to be sent.")))?;
+        Ok((taken, self.list.secret(id).is_some()))
+    }
+
+    /// If it is there but too long, no reason is given.
+    fn taken_out(&self, id: &str) -> Result<ForShelf, Option<&'static str>> {
+        let gone = || Some(tr!("That copy is no longer there."));
+        let item = self.item(id).ok_or_else(gone)?;
         match self.list.kind(item) {
             Kind::Files => Ok(ForShelf::Files(item.text.lines().filter_map(files::expand).collect())),
             Kind::Image => {
                 system().image(id).map(|(mime, file)| ForShelf::Image(mime, file)).ok_or_else(gone)
             }
             // The item only has the start of a very long text.
-            _ if !item.large.is_empty() => Err(tr!("That copy is too long for the shelf.")),
+            _ if !item.large.is_empty() => Err(None),
             _ => Ok(ForShelf::Text(item.text.clone())),
         }
     }

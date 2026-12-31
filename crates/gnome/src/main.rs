@@ -23,9 +23,10 @@ use vstack_app::modules::Module;
 use vstack_app::network::Meter;
 use vstack_app::pause::Pause;
 use vstack_app::settings::{Settings, Theme};
+use vstack_app::share::Link;
 use vstack_app::system::Identify;
 use vstack_app::{App, Folders, Mailbox, News, Order, Picked, Request, Start, System, lock};
-use vstack_linux::{apps, folders, history, session, speed, traffic};
+use vstack_linux::{apps, folders, history, session, share, speed, traffic};
 use zbus::{Connection, block_on, interface};
 
 use shell::Looks;
@@ -233,6 +234,10 @@ impl System for Gnome {
         speed::test(hear)
     }
 
+    fn share(&self) -> Result<Link, String> {
+        share::start()
+    }
+
     /// Without these there is nothing to do until the window is opened again.
     fn closed(&self, settings: &Settings) {
         if !has_work(settings, self.has_extension) {
@@ -246,6 +251,7 @@ fn has_work(settings: &Settings, has_extension: bool) -> bool {
     settings.modules.network
         || settings.modules.clipboard && has_extension
         || settings.modules.system && settings.resource_history
+        || settings.modules.share && settings.share_always
 }
 
 /// One of GNOME's settings, or nothing if there is no such one.

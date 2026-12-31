@@ -13,6 +13,7 @@
 # runs a speed test on the internet.
 # PART=network looks at what was used in the last weeks, sets a warning, saves a table, and ends a program.
 # PART=shelf drags text to the shelf and out of it, and PART=devices looks at the page with the hardware.
+# PART=share sends to another device and receives from it, which is a second vstack-net on the same computer.
 # PART=speed opens the popup 50 times, and tells how long its first frame takes from the shortcut on.
 # PART=basics tries another language, and windows that fill the screen.
 # PART=slow tries apps that answer slowly or not at all, and needs the example `slow` beside `press`. Only for KDE.
@@ -847,6 +848,118 @@ if [ "${PART:-}" = shelf ]; then
         expect 'the app got both files' '*files:2*' "$(cat "$note")"; }
     expect 'no window has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
     [ $failed = 1 ] && tail -n 40 ~/vstack.log
+    exit $failed
+fi
+if [ "${PART:-}" = share ]; then
+    look() { [ -z "${PICTURES:-}" ] || photo "$PICTURES/$1.png"; }
+    chosen() { tr -d ' \n' < ~/.config/vstack/settings.json; }
+    helpers() { pgrep -fc 'vstack-net share' || true; } # one of them is the other device
+    held() { tr -d '\n' < ~/.local/state/vstack/shelf.json 2> /dev/null; }
+    # Of the page, while nothing is above them. What asks, moves or has ended comes first, and is 64 high.
+    device=1024,307 accept=930,210 decline=1020,210 close=1024,210
+    minutes=917,400 always=1015,400 off=819,400 anyway=540,252
+    stop
+    mkdir -p ~/.config/vstack ~/other/in ~/Downloads
+    echo '{"modules": {"clipboard": true, "shelf": true, "share": true}}' > ~/.config/vstack/settings.json
+
+    # Another device on this computer, which is asked with JSON. See crates/logic/src/share.rs.
+    net=$(command -v vstack-net) || net=/usr/bin/vstack-net
+    mkfifo ~/other/orders
+    "$net" share < ~/other/orders > ~/other/told &
+    exec 9> ~/other/orders
+    order() { echo "$1" >&9; }
+    told() { grep -c "$1" ~/other/told; }
+    until_told() { for _ in $(seq 40); do grep -q "$1" ~/other/told && break; sleep 0.2; done; }
+    order "{\"do\": \"hello\", \"name\": \"Phone\", \"identity\": \"$HOME/other/identity\", \"downloads\": \"$HOME/other/in\"}"
+    order '{"do": "receive", "on": true, "seconds": null}'
+    until_told '"receiving"'
+    start
+    expect 'nothing uses the network while nobody shares' 1 "$(helpers)"
+
+    printf 'hello phone' | wl-copy; sleep 0.6
+    press move 640,400 click wait 200 $open wait 500 key 15 wait 500
+    look share-actions
+    press key 103 wait 100 key 103 wait 100 key 103 wait 100 key 28 wait 3500 # the third from below
+    look share-text
+    expect 'a copy can be sent, and only then the network is used' 2 "$(helpers)"
+    press move $(at $device) click wait 300
+    until_told '"asked"'
+    look share-waits
+    expect 'the other device is asked' '*"text":"hello phone"*' "$(grep '"asked"' ~/other/told)"
+    reply() { # accept or decline what was asked last
+        order "{\"do\": \"answer\", \"id\": $(sed -n 's/.*"asked","id":\([0-9]*\).*/\1/p' ~/other/told | tail -n 1), \"accept\": $1}"
+    }
+    reply true
+    until_told '"done"'
+    sleep 0.5
+    look share-sent
+    expect 'and gets it' '*"done"*' "$(grep '"ended"' ~/other/told)"
+    press move $(at $close) click wait 400
+
+    # A password is only sent after another question.
+    printf 'Tr0ub4dor&3xK9' | wl-copy; sleep 0.6
+    share_it() { press key 1 wait 500 move 640,680 click wait 200 $open wait 500 key 15 wait 500 key 103 wait 100 key 103 wait 100 key 103 wait 100 key 28 wait 3000; }
+    share_it
+    look share-secret
+    press move $(at 1024,343) click wait 800 # the page is a bit longer now
+    expect 'a password is not sent at once' 1 "$(told '"asked"')"
+    press move $(at $anyway) click wait 500 move $(at $device) click wait 300
+    until_told 'Tr0ub4dor'
+    expect 'but if the user wants to' 1 "$(told 'Tr0ub4dor')"
+    reply false
+    sleep 1
+    look share-declined
+    expect 'the other device can decline' '*"declined"*' "$(grep '"ended"' ~/other/told | tail -n 1)"
+    press move $(at $close) click wait 400
+
+    # Receive, also while no window is open.
+    order '{"do": "look", "on": true}'
+    until_told '"devices":\[{'
+    me=$(sed -n 's/.*"devices":\[{"fingerprint":"\([^"]*\)".*/\1/p' ~/other/told | tail -n 1)
+    printf 'from the phone' > ~/other/photo.txt
+    send() { order "{\"do\": \"send\", \"id\": $1, \"to\": \"$me\", \"files\": [$2], \"text\": $3, \"pin\": null}"; }
+    send 1 "\"$HOME/other/photo.txt\"" null
+    until_told '"ended","id":1,'
+    expect 'nobody can send while receiving is off' '*"declined"*' "$(grep '"ended","id":1,' ~/other/told)"
+    press move $(at $minutes) click wait 700
+    look share-minutes
+    press key 1 wait 700
+    expect 'the network is still used while others can ask' 2 "$(helpers)"
+    send 2 "\"$HOME/other/photo.txt\"" null
+    sleep 2.5
+    look share-asks
+    expect 'nothing comes before the user accepts' '' "$(ls ~/Downloads)"
+    press move $(at $accept) click wait 1500
+    until_told '"ended","id":2,'
+    look share-received
+    expect 'the file is in Downloads then' 'from the phone' "$(cat ~/Downloads/photo.txt)"
+    expect 'and on the shelf' '*Downloads/photo.txt*' "$(held)"
+    expect 'nothing half is left' photo.txt "$(ls -A ~/Downloads)"
+    send 3 '' '"a text from the phone"'
+    sleep 1.5
+    press move $(at $accept) click wait 1500
+    look share-text-received
+    expect 'a text goes on the clipboard' 'a text from the phone' "$(wl-paste --no-newline)"
+    expect 'and into the history' 1 "$(count 'a text from the phone')"
+    send 4 '' '"unwanted"'
+    sleep 1.5
+    press move $(at $decline) click wait 1000
+    expect 'or it is declined' '*"declined"*' "$(grep '"ended","id":4,' ~/other/told)"
+    expect 'and not kept' 0 "$(count unwanted)"
+
+    # Three have ended, so that the rest is lower. The wheel brings it back.
+    press key 1 wait 500
+    pick home
+    sleep 1
+    press $(printf 'key 29+15 wait 150 %.0s' {1..5}) wait 1000
+    for _ in 1 2 3; do press move $(at $close) click wait 400; done
+    press move $(at $off) click wait 700
+    look share-off
+    press key 1 wait 1000
+    expect 'without a reason to run it ends' 1 "$(helpers)"
+    [ $desktop = kde ] || expect 'no page has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
+    exec 9>&-
+    [ $failed = 1 ] && { tail -n 40 ~/vstack.log; tail -n 30 ~/other/told; }
     exit $failed
 fi
 if [ "${PART:-}" = modules ]; then

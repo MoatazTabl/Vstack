@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use vstack_logic::shelf::{Kind, Shelf};
+use vstack_logic::shelf::{Held, Kind, Shelf};
 
 use crate::settings::Settings;
 use crate::{state, system};
@@ -55,6 +55,14 @@ impl Saved {
         self.shelf.shown().is_empty()
     }
 
+    /// The paths of the files among these, and the texts.
+    pub fn taken(&self, ids: &[u64]) -> (Vec<String>, Vec<String>) {
+        let (files, texts): (Vec<_>, Vec<_>) =
+            ids.iter().filter_map(|&id| self.shelf.get(id)).partition(|held| held.kind == Kind::File);
+        let values = |held: Vec<&Held>| held.iter().map(|held| held.value.clone()).collect();
+        (values(files), values(texts))
+    }
+
     /// For the window. `open` shows it, otherwise it only changes if it is open.
     pub fn shown(&self, open: bool, can_copy: bool, settings: &Settings) -> Value {
         let tabs: Vec<Value> =
@@ -68,17 +76,21 @@ impl Saved {
     /// An image has no file of its own, so it gets one here.
     pub fn keep_image(&mut self, mime: &str, mut image: File) -> io::Result<()> {
         let folder = folder().ok_or(io::ErrorKind::NotFound)?;
-        let extension = match mime.strip_prefix("image/") {
-            Some("svg+xml") => "svg",
-            Some(name) => name,
-            None => "png",
-        };
-        let time = now().as_millis();
-        let path = folder.join(format!("Image {time}.{extension}"));
+        let path = folder.join(image_name(mime));
         io::copy(&mut image, &mut File::create(&path)?)?;
         self.shelf.add_file(&path.to_string_lossy().replace('\\', "/"));
         Ok(())
     }
+}
+
+/// A new one for a file with an image of this type.
+pub fn image_name(mime: &str) -> String {
+    let extension = match mime.strip_prefix("image/") {
+        Some("svg+xml") => "svg",
+        Some(name) => name,
+        None => "png",
+    };
+    format!("Image {}.{extension}", now().as_millis())
 }
 
 fn now() -> Duration {

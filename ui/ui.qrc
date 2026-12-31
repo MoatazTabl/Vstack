@@ -20,6 +20,7 @@
     <file>NetworkPage.qml</file>
     <file>SystemPage.qml</file>
     <file>DevicesPage.qml</file>
+    <file>SharePage.qml</file>
     <file>DeviceDetails.qml</file>
         <file>Shelf.qml</file>
         <file>Edge.qml</file>

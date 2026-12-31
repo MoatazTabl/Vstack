@@ -10,15 +10,17 @@ Item {
     readonly property color accent: Theme.chosen(copy)
     // Passwords and keys don't go there.
     readonly property var shelve: Ui.shelf.items !== undefined && !copy?.secret ? ["shelve"] : []
+    // Passwords and keys only after another question.
+    readonly property var share: Ui.share.mode !== undefined ? ["sharecopy"] : []
     readonly property var names: {
         if (copy?.kind === "image")
-            return ["path", "save", "open", ...shelve, "pin", "delete"];
+            return ["path", "save", "open", ...shelve, ...share, "pin", "delete"];
         if (copy?.kind === "file")
-            return ["special", "plain", "open", ...shelve, "pin", "delete"];
+            return ["special", "plain", "open", ...shelve, ...share, "pin", "delete"];
         return [...(copy?.kind === "link" ? ["open"] : []), ...(copy?.tracked ? ["clean"] : []),
             ...(copy?.secret ? [] : ["special"]), "plain", "edit",
             ...(copy?.secret ? ["show"] : ["text", "code"].includes(copy?.kind) ? ["hide"] : []),
-            ...(copy?.secret ? [] : ["qr"]), ...shelve, "pin", "delete"];
+            ...(copy?.secret ? [] : ["qr"]), ...shelve, ...share, "pin", "delete"];
     }
     readonly property var labels: ({
             open: copy?.kind === "link" ? qsTr("Open in the browser") : qsTr("Show in file manager"),
@@ -36,6 +38,7 @@ Item {
             edit: qsTr("Edit before pasting"),
             qr: qsTr("Show QR code"),
             shelve: qsTr("Put on the shelf"),
+            sharecopy: qsTr("Send to a device"),
             show: qsTr("Not a password"),
             hide: qsTr("It's a password"),
             pin: copy?.pinned ? qsTr("Unpin") : qsTr("Pin"),

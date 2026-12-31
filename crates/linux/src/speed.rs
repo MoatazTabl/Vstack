@@ -31,9 +31,7 @@ pub fn test(hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
             result
         }
         // A session without systemd has no such limits either.
-        Err(error) if has_no_systemd(&error) => {
-            network::run_tester(&network::tester().map_err(|error| error.to_string())?, hear)
-        }
+        Err(error) if has_no_systemd(&error) => network::run_tester(hear),
         Err(error) => Err(format!("the test can't be started: {error}")),
     }
 }
@@ -46,7 +44,7 @@ async fn stop() -> zbus::Result<()> {
     SystemdProxy::new(&Connection::session().await?).await?.stop_unit(UNIT, "replace").await.map(drop)
 }
 
-fn has_no_systemd(error: &zbus::Error) -> bool {
+pub fn has_no_systemd(error: &zbus::Error) -> bool {
     let error = error.to_string();
     ["org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.Spawn."]
         .iter()

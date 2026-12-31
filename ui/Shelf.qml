@@ -959,6 +959,26 @@ Rectangle {
         x: 8
         y: parent.height - height - 8
 
+        Told {
+            id: share
+
+            readonly property var held: root.peeked ? [root.peeked] : root.isTicking ? root.ticked : root.items.filter(item => !item.missing)
+
+            height: 32
+            text: qsTr("Send to a device")
+            tip: qsTr("Send the chosen ones to a phone or another computer, or everything that is here. They stay on the shelf")
+            visible: Ui.share.mode !== undefined && held.length > 0
+            width: footer.width
+
+            onClicked: {
+                Ui.call({
+                    do: "shareheld",
+                    ids: held.map(item => item.id)
+                });
+                root.tickedIds = [];
+                Ui.hideShelf();
+            }
+        }
         // What a drag of a file does.
         Row {
             spacing: 4

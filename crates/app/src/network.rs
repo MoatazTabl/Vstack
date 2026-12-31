@@ -3,7 +3,7 @@
 
 use crate::tr;
 use std::io::{self, BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -274,17 +274,19 @@ fn save_table(usage: &Usage) {
 }
 
 /// `vstack-net`, which is beside our own program.
-pub fn tester() -> io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name(format!("vstack-net{}", std::env::consts::EXE_SUFFIX)))
-}
-
-/// Run that. Every line it prints goes to `hear`, until that returns false.
-pub fn run_tester(program: &Path, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
-    let mut command = Command::new(program);
+pub fn helper() -> io::Result<Command> {
+    let name = format!("vstack-net{}", std::env::consts::EXE_SUFFIX);
+    #[allow(unused_mut)]
+    let mut command = Command::new(std::env::current_exe()?.with_file_name(name));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no console window
-    command.arg("speed").stdin(Stdio::null()).stdout(Stdio::piped());
-    let mut child = command.spawn().map_err(|error| format!("the test can't be started: {error}"))?;
+    Ok(command)
+}
+
+/// Test the speed with that. Every line it prints goes to `hear`, until that returns false.
+pub fn run_tester(hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+    let start = || helper()?.arg("speed").stdin(Stdio::null()).stdout(Stdio::piped()).spawn();
+    let mut child = start().map_err(|error| format!("the test can't be started: {error}"))?;
     if let Some(output) = child.stdout.take() {
         for line in BufReader::new(output).lines() {
             if !line.is_ok_and(|line| hear(&line)) {

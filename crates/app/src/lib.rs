@@ -15,6 +15,7 @@ pub mod modules;
 pub mod network;
 mod resources;
 pub mod settings;
+pub mod share;
 mod shelf;
 pub mod shortcut;
 pub mod system;
@@ -103,8 +104,11 @@ pub trait System: Send + Sync {
     fn closed(&self, _: &Settings) {}
     /// Run `vstack-net`, and pass on every line that it prints until `hear` returns false. On a thread of its own.
     fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
-        let program = network::tester().map_err(|error| error.to_string())?;
-        network::run_tester(&program, hear)
+        network::run_tester(hear)
+    }
+    /// Run `vstack-net share`. On a thread of its own.
+    fn share(&self) -> Result<share::Link, String> {
+        share::run().map_err(|error| error.to_string())
     }
     /// Whether Vstack updates itself. On Linux the package manager does that.
     fn has_updates(&self) -> bool {
@@ -300,6 +304,8 @@ pub enum News {
     Acted(String),
     /// A result of the speed test that belongs to this.
     SpeedTest(Arc<AtomicBool>, speed::Step),
+    /// What `vstack-net share` with this number told, or that it ended.
+    Share(u64, Option<vstack_logic::share::Told>),
     /// Where the mouse is on the whole desktop.
     Pointer(f64, f64, bool),
     /// The offer with this number was pasted.

@@ -515,6 +515,10 @@ Item {
                 Ui.trouble = message.acted;
             if (message.speedTest)
                 Ui.speedTest = message.speedTest;
+            if (message.share !== undefined)
+                Ui.share = message.share ?? {};
+            if (message.page)
+                Ui.page = message.page;
             if (message.home !== undefined)
                 Ui.showHome(message.home);
             if (message.pause !== undefined) {

@@ -6,4 +6,18 @@ rust-version.workspace = true
 
 [dependencies]
 vstack-logic = { path = "../logic" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# For the LocalSend protocol: encrypted connections, the certificate that identifies this computer, and finding
+# others on every network that it is in.
+if-addrs = "0.16"
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+socket2 = { version = "0.6", features = ["all"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "system"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

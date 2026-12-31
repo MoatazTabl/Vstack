@@ -90,6 +90,10 @@ pub struct Settings {
     pub shelf_edge: bool,
     /// Whether what was dragged out leaves the shelf.
     pub shelf_tidy: bool,
+    /// Whether other devices can always ask to send something, and how this computer is called there. Its own name
+    /// if that is empty.
+    pub share_always: bool,
+    pub share_name: String,
     pub resource_history: bool,
     /// When to warn about the use of the network.
     pub limits: Limits,
@@ -113,6 +117,8 @@ impl Default for Settings {
             shelf_keys: true,
             shelf_edge: true,
             shelf_tidy: true,
+            share_always: false,
+            share_name: String::new(),
             resource_history: false,
             limits: Limits::default(),
         }

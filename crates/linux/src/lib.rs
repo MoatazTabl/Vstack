@@ -6,6 +6,7 @@ pub mod folders;
 pub mod history;
 pub mod offer;
 pub mod session;
+pub mod share;
 pub mod speed;
 pub mod stop;
 pub mod traffic;

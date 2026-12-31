@@ -632,7 +632,7 @@ Sheet {
             // Not on GNOME without our extension.
             readonly property bool offersClipboard: Ui.settings.hasClipboard ?? true
 
-            height: offersClipboard ? 280 : 228
+            height: offersClipboard ? 332 : 280
 
             Switch {
                 accent: Theme.text
@@ -707,6 +707,21 @@ Sheet {
                 onFlipped: on => Ui.call({
                     do: "module",
                     module: "shelf",
+                    on: on
+                })
+            }
+            Switch {
+                accent: Theme.link
+                more: qsTr("Sends to phones and computers with LocalSend, and receives. Only in your network")
+                on: root.chosen.modules?.share ?? false
+                path: "M5 8a2 2 0 1 0-4 0a2 2 0 1 0 4 0M15 3a2 2 0 1 0-4 0a2 2 0 1 0 4 0M15 13a2 2 0 1 0-4 0a2 2 0 1 0 4 0M4.800 7.100l6.400-3.200M4.800 8.900l6.400 3.200"
+                title: qsTr("Share")
+                width: parent.width
+                y: modules.offersClipboard ? 270 : 218
+
+                onFlipped: on => Ui.call({
+                    do: "module",
+                    module: "share",
                     on: on
                 })
             }

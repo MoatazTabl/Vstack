@@ -23,11 +23,12 @@ use vstack_app::modules::Module;
 use vstack_app::network::Meter;
 use vstack_app::pause::Pause;
 use vstack_app::settings::Settings;
+use vstack_app::share::Link;
 use vstack_app::system::Identify;
 use vstack_app::{App, Folders, Mailbox, Order, Request, Start, System, lock};
 
 use vstack_linux::stop::Stop;
-use vstack_linux::{apps, history, session, speed, traffic};
+use vstack_linux::{apps, history, session, share, speed, traffic};
 
 /// Starts us, also after an update.
 const SERVICE: &str = "vstack-kde.service";
@@ -222,6 +223,10 @@ impl System for Kde {
 
     fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
         speed::test(hear)
+    }
+
+    fn share(&self) -> Result<Link, String> {
+        share::start()
     }
 }
 

@@ -15,6 +15,7 @@ pub mod pause;
 pub mod qr;
 pub mod queue;
 pub mod sequence;
+pub mod share;
 pub mod shelf;
 pub mod speed;
 pub mod state;

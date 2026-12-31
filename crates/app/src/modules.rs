@@ -14,6 +14,8 @@ pub enum Module {
     Devices,
     /// What is held to be dragged somewhere else.
     Shelf,
+    /// To other devices, and from them.
+    Share,
 }
 
 /// Which ones are on. A new one starts off, so that an update never starts something by itself.
@@ -25,11 +27,12 @@ pub struct Modules {
     pub system: bool,
     pub devices: bool,
     pub shelf: bool,
+    pub share: bool,
 }
 
 impl Default for Modules {
     fn default() -> Self {
-        Self { clipboard: true, network: false, system: false, devices: false, shelf: false }
+        Self { clipboard: true, network: false, system: false, devices: false, shelf: false, share: false }
     }
 }
 
@@ -41,6 +44,7 @@ impl Modules {
             Module::System => self.system,
             Module::Devices => self.devices,
             Module::Shelf => self.shelf,
+            Module::Share => self.share,
         }
     }
 
@@ -51,6 +55,7 @@ impl Modules {
             Module::System => self.system = on,
             Module::Devices => self.devices = on,
             Module::Shelf => self.shelf = on,
+            Module::Share => self.share = on,
         }
     }
 }

@@ -506,6 +506,10 @@ class Ui : public QObject {
     Q_PROPERTY(QString control READ control CONSTANT)
     /// What the shelf shows.
     Q_PROPERTY(QVariantMap shelf MEMBER m_shownShelf NOTIFY shelfChanged)
+    /// What is sent to other devices or comes from them, and which ones are there. See share.rs.
+    Q_PROPERTY(QVariantMap share MEMBER m_share NOTIFY shareChanged)
+    /// The page that the window with all modules should show next.
+    Q_PROPERTY(QString page MEMBER m_page NOTIFY pageChanged)
     /// What the settings window shows.
     Q_PROPERTY(QVariantMap settings MEMBER m_shownSettings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap welcome MEMBER m_shownWelcome NOTIFY welcomeChanged)
@@ -1118,6 +1122,8 @@ signals:
     void behindChanged();
     void settingsChanged();
     void shelfChanged();
+    void shareChanged();
+    void pageChanged();
     void welcomeChanged();
     void shortcutChanged();
     void appsChanged();
@@ -1331,7 +1337,8 @@ private:
     QPointer<QQuickView> m_shelf;
     QList<QQuickView *> m_edges;
     QTimer m_edgeTimer;
-    QVariantMap m_shownShelf;
+    QVariantMap m_shownShelf, m_share;
+    QString m_page;
     QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
     QVariantMap m_traffic, m_usage, m_speedTest, m_monitor, m_devices, m_driveTest, m_autostart;
     QString m_trouble;

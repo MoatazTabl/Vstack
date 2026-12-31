@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vstack_logic::files;
 use vstack_logic::pause::Pause;
-use vstack_logic::shelf::{Kind as Held, Shelf};
+use vstack_logic::shelf::Shelf;
 use vstack_logic::state;
 use vstack_logic::usage::Limits as NetworkLimits;
 
@@ -20,6 +20,7 @@ use crate::icons::Icons;
 use crate::modules::Module;
 use crate::network::Network;
 use crate::settings::{Settings, Theme, own_packs};
+use crate::share::{self, Came, Load, Mode, Share};
 use crate::shelf::Saved;
 use crate::system::{Act, System as Monitor, View};
 use crate::{Hides, Limits, Mailbox, News, Order, Picked, Request, Showing, Update, Wish, system};
@@ -48,6 +49,9 @@ pub struct App {
     devices: crate::device_log::Devices,
     /// Only while its module is on.
     shelf: Option<Saved>,
+    share: Option<Share>,
+    /// The last window was closed while something was still sent or received, which would end with this program.
+    wants_end: bool,
     autostart_scan: u64,
     scanning_autostart: bool,
     resources: crate::resources::Resources,
@@ -151,6 +155,55 @@ enum Call {
     /// Put something from the shelf on the clipboard.
     ShelfCopy {
         ids: Vec<u64>,
+    },
+    /// Whether the page with other devices can be seen.
+    Share {
+        visible: bool,
+    },
+    /// Whether others may ask to send something.
+    ShareMode {
+        mode: Mode,
+    },
+    /// How this computer is called there.
+    ShareName {
+        name: String,
+    },
+    /// Pick a device for a copy of the clipboard.
+    ShareCopy {
+        id: String,
+    },
+    /// The same for what is on the shelf.
+    ShareHeld {
+        ids: Vec<u64>,
+    },
+    /// The same for what was dropped on the page.
+    ShareAdd {
+        #[serde(default)]
+        paths: Vec<String>,
+        #[serde(default)]
+        text: String,
+    },
+    /// Don't send it.
+    ShareEmpty,
+    /// It is a password, but send it.
+    ShareAllow,
+    ShareSend {
+        to: String,
+    },
+    SharePin {
+        id: u64,
+        pin: String,
+    },
+    ShareCancel {
+        id: u64,
+    },
+    ShareAnswer {
+        id: u64,
+        accept: bool,
+    },
+    /// Show what came in the file manager.
+    ShareShow {
+        id: u64,
     },
     Extension {
         enable: bool,
@@ -282,6 +335,8 @@ impl App {
             devices_scan: 0,
             devices: Default::default(),
             shelf: None,
+            share: None,
+            wants_end: false,
             autostart_scan: 0,
             scanning_autostart: false,
             resources: crate::resources::Resources::default(),
@@ -291,6 +346,8 @@ impl App {
         app.messages.push(app.colors());
         app.show_shelf(false);
         app.watch_shelf();
+        app.share = app.settings.modules.share.then(|| Share::new(app.mailbox.clone(), &app.settings));
+        app.show_share();
         app.messages.push(app.shown());
         if app.settings.modules.clipboard && system().has_clipboard() {
             app.clipboard = Some(app.new_clipboard());
@@ -402,6 +459,7 @@ impl App {
                     self.messages.push(json!({"speedTest": network.shown_test()}));
                 }
             }
+            News::Share(number, told) => self.hear_share(number, told),
             News::Tray(picked, _) => {
                 if let Some(clipboard) = &mut self.clipboard {
                     clipboard.tray(picked);
@@ -453,6 +511,8 @@ impl App {
                     shelf_keys: self.settings.shelf_keys,
                     shelf_edge: self.settings.shelf_edge,
                     shelf_tidy: self.settings.shelf_tidy,
+                    share_always: self.settings.share_always,
+                    share_name: std::mem::take(&mut self.settings.share_name),
                     resource_history: self.settings.resource_history,
                     limits: self.settings.limits,
                     ..settings
@@ -516,6 +576,46 @@ impl App {
                 self.show_shelf(false);
             }
             Call::ShelfCopy { ids } => self.copy_from_shelf(&ids),
+            Call::Share { visible } => self.change_share(|share| share.show(visible)),
+            Call::ShareMode { mode } => {
+                self.change_share(|share| share.receive(mode));
+                self.settings.share_always = mode == Mode::Always;
+                self.save_settings();
+            }
+            Call::ShareName { name } => {
+                self.change_share(|share| share.rename(&name));
+                self.settings.share_name = name.trim().into();
+                self.save_settings();
+            }
+            Call::ShareCopy { id } => self.share_copy(&id),
+            Call::ShareHeld { ids } => {
+                let Some(saved) = &self.shelf else { return Value::Null };
+                match saved.taken(&ids) {
+                    (files, _) if !files.is_empty() => self.put_in_share(Load::Files(files), false),
+                    (_, texts) if !texts.is_empty() => {
+                        self.put_in_share(Load::Text(texts.join("\n")), false);
+                    }
+                    _ => {}
+                }
+            }
+            Call::ShareAdd { paths, text } if paths.is_empty() => {
+                if !text.is_empty() {
+                    self.change_share(|share| share.put(Load::Text(text), false));
+                }
+            }
+            Call::ShareAdd { paths, .. } => self.change_share(|share| share.put(Load::Files(paths), false)),
+            Call::ShareEmpty => self.change_share(Share::empty),
+            Call::ShareAllow => self.change_share(Share::allow),
+            Call::ShareSend { to } => self.change_share(|share| share.send(&to)),
+            Call::SharePin { id, pin } => self.change_share(|share| share.send_with(id, pin)),
+            Call::ShareCancel { id } => self.change_share(|share| share.cancel(id)),
+            Call::ShareAnswer { id, accept } => self.change_share(|share| share.answer(id, accept)),
+            Call::ShareShow { id } => {
+                let paths = self.share.as_ref().map(|share| share.paths(id)).unwrap_or_default();
+                if !paths.is_empty() {
+                    system().show_files(paths, String::new());
+                }
+            }
             Call::Extension { enable } => {
                 if enable && system().needs_extension() {
                     system().enable_extension();
@@ -672,7 +772,10 @@ impl App {
                     system().show_files(vec![path], String::new());
                 }
             }
-            Call::Closed => system().closed(&self.settings),
+            Call::Closed => {
+                self.wants_end = true;
+                self.end_if_done();
+            }
             Call::Forget => {
                 if let Some(network) = &self.network {
                     network.clear();
@@ -704,6 +807,108 @@ impl App {
             let shown = saved.shown(open, self.clipboard.is_some(), &self.settings);
             self.messages.push(json!({"shelf": shown}));
         }
+    }
+
+    /// On GNOME the program ends with its last window, but not while something is sent or received.
+    fn end_if_done(&mut self) {
+        if self.wants_end && !self.share.as_ref().is_some_and(Share::is_busy) {
+            self.wants_end = false;
+            system().closed(&self.settings);
+        }
+    }
+
+    fn show_share(&mut self) {
+        let shown = self.share.as_ref().map(Share::shown);
+        self.messages.push(json!({"share": shown}));
+    }
+
+    fn change_share(&mut self, change: impl FnOnce(&mut Share)) {
+        if let Some(share) = &mut self.share {
+            change(share);
+            self.show_share();
+            self.end_if_done();
+        }
+    }
+
+    fn hear_share(&mut self, number: u64, told: Option<vstack_logic::share::Told>) {
+        let Some(share) = &mut self.share else { return };
+        let (came, is_asked) = share.hear(number, told);
+        let is_seen = share.is_visible();
+        match came {
+            Some(Came::Text { from, text }) => self.keep_text(&from, &text),
+            Some(Came::Files { from, paths }) => {
+                if !is_seen {
+                    let count = words::count("%n files", paths.len() as u64);
+                    system().notify(&tr!("%1 from %2 in Downloads", count, from));
+                }
+                if let Some(saved) = &mut self.shelf {
+                    saved.shelf.add_files(&paths);
+                    saved.save();
+                    // It would cover the page with what else is asked.
+                    self.show_shelf(!is_seen);
+                }
+            }
+            None => {}
+        }
+        self.show_share();
+        if is_asked {
+            if !is_seen {
+                system().notify(tr!("Someone wants to send you something. Accept it in Vstack."));
+            }
+            self.open_share();
+        }
+        self.end_if_done();
+    }
+
+    /// A text that came goes on the clipboard, or into a file if there is none.
+    fn keep_text(&mut self, from: &str, text: &str) {
+        let offer = copy::text_item(text).map_err(|error| error.to_string());
+        let kept = match (&mut self.clipboard, offer) {
+            (Some(clipboard), Ok((item, files))) => {
+                system().order(Order::Offer(item.clone(), files.clone(), false, false));
+                // While copies aren't saved, this isn't either.
+                if crate::lock(&self.pause).left().is_none() {
+                    let app = copy::Origin { name: from.into(), id: String::new() };
+                    clipboard.hear(News::Copied(copy::Copied { number: 0, item, files, app }));
+                    clipboard.show(false);
+                }
+                Ok(tr!("A text from %1 is on the clipboard", from))
+            }
+            (None, Ok(_)) => share::keep_text(text).map(|file| tr!("Saved as %1", file.display())),
+            (_, Err(error)) => Err(error),
+        };
+        system().notify(&kept.unwrap_or_else(|error| tr!("The text could not be saved: %1", error)));
+    }
+
+    fn share_copy(&mut self, id: &str) {
+        let Some(clipboard) = self.clipboard.as_ref().filter(|_| self.share.is_some()) else { return };
+        let (load, is_secret) = match clipboard.for_share(id) {
+            Ok((ForShelf::Files(paths), is_secret)) => (Load::Files(paths), is_secret),
+            Ok((ForShelf::Text(text), is_secret)) => (Load::Text(text), is_secret),
+            Ok((ForShelf::Image(mime, file), is_secret)) => match share::keep_image(&mime, file) {
+                Ok(path) => (Load::Files(vec![path]), is_secret),
+                Err(error) => {
+                    eprintln!("vstack: an image can't be sent: {error}");
+                    return system().notify(tr!("The image could not be written to a file."));
+                }
+            },
+            Err(reason) => return system().notify(reason),
+        };
+        self.messages.push(json!({"close": true}));
+        self.put_in_share(load, is_secret);
+    }
+
+    /// Show the devices that this can go to.
+    fn put_in_share(&mut self, load: Load, is_secret: bool) {
+        if self.share.is_some() {
+            self.change_share(|share| share.put(load, is_secret));
+            self.open_share();
+        }
+    }
+
+    fn open_share(&mut self) {
+        self.messages.push(json!({"page": "share"}));
+        self.open(Showing::Home(String::new()));
     }
 
     fn watch_shelf(&self) {
@@ -750,13 +955,11 @@ impl App {
     /// All the files among these, or else the texts below each other.
     fn copy_from_shelf(&self, ids: &[u64]) {
         let Some(saved) = &self.shelf else { return };
-        let (files, texts): (Vec<_>, Vec<_>) =
-            ids.iter().filter_map(|&id| saved.shelf.get(id)).partition(|held| held.kind == Held::File);
+        let (files, texts) = saved.taken(ids);
         let offer = if !files.is_empty() {
-            let uris: Vec<_> = files.iter().map(|held| vstack_logic::shelf::uri(&held.value)).collect();
+            let uris: Vec<_> = files.iter().map(|path| vstack_logic::shelf::uri(path)).collect();
             copy::files_item(&uris)
         } else if !texts.is_empty() {
-            let texts: Vec<_> = texts.iter().map(|held| &held.value[..]).collect();
             copy::text_item(&texts.join("\n"))
         } else {
             return;
@@ -809,6 +1012,11 @@ impl App {
             if !on {
                 self.messages.push(json!({"shelf": null}));
             }
+            return Ok(());
+        }
+        if module == Module::Share {
+            self.share = on.then(|| Share::new(self.mailbox.clone(), &self.settings));
+            self.show_share();
             return Ok(());
         }
         if module == Module::Devices {
@@ -866,6 +1074,7 @@ impl App {
     }
 
     fn open(&mut self, showing: Showing) {
+        self.wants_end = false;
         if self.clipboard.is_some() {
             system().ask_shortcut();
         }

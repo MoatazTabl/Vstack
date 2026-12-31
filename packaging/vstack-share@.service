@@ -1,0 +1,16 @@
+[Unit]
+Description=Vstack sends to other devices and receives from them
+PartOf=graphical-session.target
+CollectMode=inactive-or-failed
+
+[Service]
+# Only while Vstack needs it, which starts it and talks to it through this socket. The popup and the history may not
+# use the network, but this may.
+Type=exec
+ExecStart=/usr/bin/vstack-net share %t/vstack-share-%i
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

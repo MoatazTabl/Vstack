@@ -7,7 +7,7 @@ share=$root/usr/share
 units=$root/usr/lib/systemd
 install -Dm755 "$bin"/vstack-{daemon,net,traffic} "$bin/vstack-$desktop" -t "$root/usr/bin"
 install -Dm644 packaging/"$name".service -t "$share/dbus-1/services"
-install -Dm644 packaging/vstack-{daemon,net}.service "packaging/vstack-$desktop.service" -t "$units/user"
+install -Dm644 packaging/vstack-{daemon,net,share@}.service "packaging/vstack-$desktop.service" -t "$units/user"
 install -d "$units/user/graphical-session.target.wants"
 ln -s "../vstack-$desktop.service" -t "$units/user/graphical-session.target.wants"
 install -Dm644 packaging/vstack-traffic{.socket,@.service} -t "$units/system"

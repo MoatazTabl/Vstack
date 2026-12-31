@@ -52,6 +52,14 @@ Item {
             about: qsTr("Holds files, text and links while you go where they belong"),
             accent: Theme.text,
             path: "M2 11h12M4 11V8h3v3M9 11V5h3v6M3 14h10"
+        },
+        {
+            id: "share",
+            name: qsTr("Share"),
+            more: qsTr("With other devices"),
+            about: qsTr("Sends to phones and computers with LocalSend, and receives. Only in your network"),
+            accent: Theme.link,
+            path: "M5 8a2 2 0 1 0-4 0a2 2 0 1 0 4 0M15 3a2 2 0 1 0-4 0a2 2 0 1 0 4 0M15 13a2 2 0 1 0-4 0a2 2 0 1 0 4 0M4.800 7.100l6.400-3.200M4.800 8.900l6.400 3.200"
         }
     ]
     property int page: 0
@@ -79,7 +87,19 @@ Item {
     height: 726
     width: 1020
 
-    Component.onCompleted: forceActiveFocus()
+    // Something else wants a page to be seen.
+    function turn(): void {
+        const wanted = pages.findIndex(({id}) => id === Ui.page);
+        if (Ui.page)
+            Ui.page = "";
+        if (wanted >= 0)
+            page = wanted;
+    }
+
+    Component.onCompleted: {
+        forceActiveFocus();
+        turn();
+    }
     onAreaChanged: Ui.resizeHome()
     // What had it may be gone, and the keys of the window have to work then.
     Window.onActiveFocusItemChanged: if (Window.activeFocusItem && Window.activeFocusItem === Window.contentItem)
@@ -103,6 +123,14 @@ Item {
         const first = seen === "system" ? "system" : "network";
         Ui.call({do: first, visible: seen === first});
         Ui.call({do: first === "system" ? "network" : "system", visible: false});
+    }
+
+    Connections {
+        function onPageChanged(): void {
+            root.turn();
+        }
+
+        target: Ui
     }
 
     Glass {
@@ -423,6 +451,13 @@ Item {
                         onFlipped: on => ways.set("tidy", on)
                     }
                 }
+            }
+            SharePage {
+                active: root.seen === "share"
+                height: parent.height - y - 16
+                visible: root.isOn && root.current.id === "share"
+                width: parent.width
+                y: 148
             }
             DevicesPage {
                 active: root.seen === "devices"
