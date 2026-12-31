@@ -17,7 +17,8 @@ Rectangle {
     property var movedIds: []
     property var leftIds: []
     // While something of the shelf is dragged. It can't be dropped on the shelf itself.
-    property bool carrying: false
+    property var carriedIds: []
+    readonly property bool carrying: carriedIds.length > 0
     // The stack whose files are shown.
     property int openedStack: 0
     readonly property var opened: openedStack ? items.filter(item => item.stack === openedStack).reverse() : []
@@ -33,6 +34,8 @@ Rectangle {
     readonly property var peeked: items.find(item => item.id === peekedId) ?? null
     readonly property var about: peeked && peeked.kind === "file" && !peeked.missing ? Ui.peek(peeked.path) : null
     property string trouble
+    readonly property string fileIcon: "M4 2h5l3 3v9H4zM9 2v3h3"
+    readonly property string linkIcon: "M7 9 9 7M6.500 5 8 3.500a3 3 0 0 1 4.500 4.500L11 9.500M9.500 11 8 12.500A3 3 0 0 1 3.500 8L5 6.500"
     // The button under the mouse or with the keyboard. What it does is shown beside it after a moment.
     property Item pointed
 
@@ -95,6 +98,12 @@ Rectangle {
         const addresses = there.filter(item => item.uri);
         return addresses.length ? addresses : there;
     }
+    // Make the picture of what may be dragged now. Its icons need a moment.
+    function prepare(carried: Item): void {
+        // The one that was pulled lies on top.
+        const own = item => carried.parent.ids?.includes(item.id) ?? false;
+        bundle.held = carried.leaving.filter(own).concat(carried.leaving.filter(item => !own(item)));
+    }
     function carriedBy(held: var): var {
         const data = {};
         if (held.some(item => item.uri))
@@ -148,6 +157,7 @@ Rectangle {
 
     onIsSeenChanged: {
         if (!isSeen) {
+            bundle.held = [];
             tickedIds = [];
             openedStack = 0;
         }
@@ -209,10 +219,17 @@ Rectangle {
         Drag.supportedActions: carried.action
 
         Drag.onDragFinished: action => {
-            root.carrying = false;
+            root.carriedIds = [];
+            bundle.held = [];
             root.dragged(carried.leaving.map(item => item.id), carried.action === Qt.MoveAction, action !== Qt.IgnoreAction);
         }
 
+        TapHandler {
+            onPressedChanged: {
+                if (pressed)
+                    root.prepare(carried);
+            }
+        }
         DragHandler {
             id: dragging
 
@@ -223,14 +240,63 @@ Rectangle {
                 if (!active)
                     carried.Drag.active = false;
                 else
-                    carried.parent.grabToImage(result => {
+                    bundle.grabToImage(result => {
                         if (!dragging.active)
                             return; // it was let go already
-                        root.carrying = true;
+                        root.carriedIds = carried.leaving.map(item => item.id);
+                        carried.Drag.hotSpot = Qt.point(bundle.width / 2, bundle.height / 2);
                         carried.Drag.imageSource = result.url;
                         carried.Drag.active = true;
                     });
             }
+        }
+    }
+    // One of up to three that lie on each other.
+    component Sheet: Rectangle {
+        id: sheet
+
+        required property var modelData
+        // 0 for the first one, which is on top.
+        property int behind: 0
+        property alias flips: words.flips
+
+        anchors.horizontalCenterOffset: behind === 0 ? 0 : behind === 1 ? 16 : -16
+        border.color: Theme.over(0.2)
+        border.width: 1
+        clip: true
+        color: Theme.glass
+        height: 54
+        radius: Theme.round(6)
+        rotation: behind === 0 ? 0 : behind === 1 ? 9 : -9
+        width: 46
+
+        Picture {
+            anchors.fill: parent
+            anchors.margins: 1
+            asynchronous: true
+            fillMode: Image.PreserveAspectCrop
+            source: sheet.modelData.picture ? sheet.modelData.uri : ""
+            sourceSize.height: 144 // as in the grid, so that it is there at once
+        }
+        Label {
+            id: words
+
+            anchors.fill: parent
+            anchors.margins: 4
+            color: Theme.second
+            maximumLineCount: 4
+            size: 8
+            text: sheet.modelData.kind === "text" ? sheet.modelData.text.slice(0, 60) : ""
+            verticalAlignment: Text.AlignTop
+            wrapMode: Text.Wrap
+        }
+        Icon {
+            anchors.centerIn: parent
+            color: Theme.second
+            path: sheet.modelData.kind === "link" ? root.linkIcon : root.fileIcon
+            size: 24
+            stroke: 1
+            visible: sheet.modelData.kind !== "text" && !sheet.modelData.picture
         }
     }
     component Action: Pill {
@@ -276,6 +342,53 @@ Rectangle {
         onHoveredChanged: root.point(told, hovered)
     }
 
+    // What is dragged, and how many. Only its picture is used, which isn't mirrored for Arabic.
+    Item {
+        id: bundle
+
+        property var held: []
+
+        height: 84
+        // Outside the window and not hidden, or its texts and icons would be missing.
+        visible: held.length > 0
+        width: 110
+        x: -1000
+
+        Repeater {
+            model: bundle.held.slice(0, 3).reverse()
+
+            Sheet {
+                required property int index
+
+                anchors.centerIn: parent
+                behind: Math.min(bundle.held.length, 3) - 1 - index
+                flips: false
+            }
+        }
+        Rectangle {
+            border.color: Theme.glass
+            border.width: 2
+            color: Theme.strong
+            height: 22
+            radius: 11
+            visible: bundle.held.length > 1
+            width: Math.max(22, count.implicitWidth + 12)
+            x: 66
+            y: 4
+
+            Label {
+                id: count
+
+                anchors.fill: parent
+                color: Theme.strongInk
+                flips: false
+                horizontalAlignment: Text.AlignHCenter
+                size: 11
+                text: bundle.held.length
+                weight: 700
+            }
+        }
+    }
     DropArea {
         id: drop
 
@@ -518,6 +631,8 @@ Rectangle {
             Accessible.name: modelData.name
             activeFocusOnTab: true
             height: grid.cellHeight
+            // What is with the mouse isn't here now.
+            opacity: root.carrying && ids.every(id => root.carriedIds.includes(id)) ? 0.35 : 1
             width: grid.cellWidth
 
             Keys.onReturnPressed: root.look(modelData)
@@ -568,7 +683,7 @@ Rectangle {
                     Icon {
                         anchors.centerIn: parent
                         color: Theme.second
-                        path: tile.modelData.kind === "link" ? "M7 9 9 7M6.500 5 8 3.500a3 3 0 0 1 4.500 4.500L11 9.500M9.500 11 8 12.500A3 3 0 0 1 3.500 8L5 6.500" : "M4 2h5l3 3v9H4zM9 2v3h3"
+                        path: tile.modelData.kind === "link" ? root.linkIcon : root.fileIcon
                         size: 34
                         stroke: 1
                         visible: tile.modelData.kind !== "text" && !tile.isStack && !tile.modelData.picture
@@ -577,41 +692,11 @@ Rectangle {
                     Repeater {
                         model: tile.isStack ? tile.modelData.held.slice(0, 3).reverse() : []
 
-                        Rectangle {
-                            id: sheet
-
+                        Sheet {
                             required property int index
-                            required property var modelData
-                            // 0 for the first file, which is on top.
-                            readonly property int behind: Math.min(tile.modelData.held.length, 3) - 1 - index
 
                             anchors.centerIn: parent
-                            anchors.horizontalCenterOffset: behind === 0 ? 0 : behind === 1 ? 16 : -16
-                            border.color: Theme.over(0.2)
-                            border.width: 1
-                            clip: true
-                            color: Theme.glass
-                            height: 54
-                            radius: Theme.round(6)
-                            rotation: behind === 0 ? 0 : behind === 1 ? 9 : -9
-                            width: 46
-
-                            Picture {
-                                anchors.fill: parent
-                                anchors.margins: 1
-                                asynchronous: true
-                                fillMode: Image.PreserveAspectCrop
-                                source: sheet.modelData.picture ? sheet.modelData.uri : ""
-                                sourceSize.height: 108
-                            }
-                            Icon {
-                                anchors.centerIn: parent
-                                color: Theme.second
-                                path: "M4 2h5l3 3v9H4zM9 2v3h3"
-                                size: 24
-                                stroke: 1
-                                visible: !sheet.modelData.picture
-                            }
+                            behind: Math.min(tile.modelData.held.length, 3) - 1 - index
                         }
                     }
                 }

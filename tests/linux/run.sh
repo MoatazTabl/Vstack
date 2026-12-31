@@ -824,6 +824,17 @@ if [ "${PART:-}" = shelf ]; then
     press move 1220,199 wait 200 click wait 500 # "Split"
     [[ "$(held)" != *'"stack":9'* ]]; expect 'a stack can be split' 0 $?
     press move 1160,320 click wait 400 move 950,205 click wait 300 # look at one, and go back
+    press $(tick $second) $(tick $third) # two of the three files
+    if [ -n "${PICTURES:-}" ]; then
+        press $(from $third) move 700,300 wait 3000 move $first wait 200 release wait 900 &
+        sleep 2.5; look shelf-bundle; wait $!
+        press $(tick $second) $(tick $third)
+    fi
+    press $(from $third) $(to $in_editor)
+    expect 'ticked files go together too' '1 6 ' "$(ids)"
+    [ $desktop = kde ] || { press move 640,400 click wait 200 key 29+31 wait 500
+        expect 'and the app got both' '*files:2*' "$(cat "$note")"
+        press $clean; }
     stop
     echo "{\"next\":9,\"items\":[$(place 1 file ~/file1.txt false 9),$(place 2 file ~/file2.txt false 9)]}" > ~/.local/state/vstack/shelf.json
     start
