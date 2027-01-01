@@ -543,6 +543,12 @@ public:
         m_rest.setSingleShot(true);
         m_rest.setInterval(1000);
         connect(&m_rest, &QTimer::timeout, this, &Ui::shrink);
+        m_tidy.setSingleShot(true);
+        m_tidy.setInterval(2000);
+        connect(&m_tidy, &QTimer::timeout, this, [this] {
+            m_view->engine()->collectGarbage();
+            giveBack();
+        });
         connect(view, &QWindow::activeChanged, this, [this] {
             // Something else took the keyboard.
             if (m_shown && !m_moving && m_view->isActive())
@@ -997,8 +1003,12 @@ public:
     Q_INVOKABLE void showIncoming(const QVariant &card) {
         const QVariantMap shown = card.toMap();
         if (shown.isEmpty()) {
-            if (m_incoming)
+            if (m_incoming) {
                 m_incoming->hide();
+                m_incoming->deleteLater(); // it may be the one that called us
+                m_incoming = nullptr;
+                m_tidy.start();
+            }
             return;
         }
         m_card = shown;
@@ -1300,6 +1310,7 @@ private:
             }
             blurWindow(window);
             connect(window, &QQuickWindow::closing, window, &QObject::deleteLater);
+            connect(window, &QObject::destroyed, &m_tidy, qOverload<>(&QTimer::start));
         }
         // KDE and others on Wayland want it there.
         if (!token.isEmpty())
@@ -1402,6 +1413,8 @@ private:
     QElapsedTimer m_clock;
     /// Until the popup was closed for a moment, and won't be opened again at once.
     QTimer m_rest;
+    /// Until the memory of a closed window is given back.
+    QTimer m_tidy;
     /// When the shortcut was pressed, in microseconds since 1970, or 0.
     qint64 m_pressed = 0;
     int m_repeats = 0, m_tokens = 0, m_place = 0;

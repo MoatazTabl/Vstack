@@ -122,13 +122,13 @@ impl Pace {
     fn left(&self, bytes: u64) -> String {
         match (bytes as f64 / self.speed).ceil() {
             seconds if !seconds.is_finite() => String::new(),
-            seconds @ ..10.0 => tr!("%1 s left", seconds.max(1.0)).into(),
-            seconds @ ..58.0 => tr!("%1 s left", (seconds / 5.0).ceil() * 5.0).into(),
+            seconds @ ..10.0 => tr!("%1 s left", seconds.max(1.0)),
+            seconds @ ..58.0 => tr!("%1 s left", (seconds / 5.0).ceil() * 5.0),
             seconds => {
                 let minutes = (seconds / 60.0).round() as u64;
                 match (minutes / 60, minutes % 60) {
-                    (0, minutes) => tr!("%1 min left", minutes).into(),
-                    (hours, minutes) => tr!("%1 h %2 min left", hours, minutes).into(),
+                    (0, minutes) => tr!("%1 min left", minutes),
+                    (hours, minutes) => tr!("%1 h %2 min left", hours, minutes),
                 }
             }
         }
