@@ -666,5 +666,8 @@
 "Another device answered, so nothing was sent":"أجاب جهاز آخر، فلم يُرسل شيء",
 "The window to choose files could not be opened.":"تعذّر فتح نافذة اختيار الملفات.",
 "Close the LocalSend app on this computer, or others may not find Vstack":"أغلق تطبيق LocalSend على هذا الحاسوب، وإلا فقد لا يجد الآخرون Vstack",
-"If others can't find you, allow port 53317 in your firewall":"إن لم يجدك الآخرون، فاسمح بالمنفذ 53317 في جدار الحماية"
+"If others can't find you, allow port 53317 in your firewall":"إن لم يجدك الآخرون، فاسمح بالمنفذ 53317 في جدار الحماية",
+"%1 s left":"بقي %1 ث",
+"%1 min left":"بقي %1 د",
+"%1 h %2 min left":"بقي %1 س و%2 د"
 }

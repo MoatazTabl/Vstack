@@ -122,7 +122,7 @@ Item {
                     color: Theme.second
                     height: parent.height
                     size: 12
-                    text: row.modelData.text
+                    text: [row.modelData.text, row.modelData.state === "moves" ? row.modelData.speed : row.modelData.state === "done" ? row.modelData.size : "", row.modelData.left].filter(text => text).join(" · ")
                     width: parent.width - x - 90
                     x: what.x + what.width + 10
                 }

@@ -119,7 +119,7 @@ impl Default for Settings {
             shelf_keys: true,
             shelf_edge: true,
             shelf_tidy: true,
-            share_always: false,
+            share_always: true,
             share_name: String::new(),
             share_last: String::new(),
             resource_history: false,

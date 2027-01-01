@@ -9,6 +9,7 @@ Item {
     readonly property var devices: share.devices ?? []
     readonly property var transfers: (share.transfers ?? []).filter(transfer => !transfer.incoming && transfer.now)
     // A device that wants a PIN.
+    readonly property var moving: transfers.filter(transfer => transfer.state === "moves").slice(0, 3)
     readonly property var locked: transfers.find(transfer => transfer.state === "pin") ?? null
     // What a click on a device does, while nothing is sent to it.
     property string tip
@@ -18,6 +19,10 @@ Item {
     readonly property bool isAlone: visible && devices.length === 0 && !share.trouble
 
     signal picked(string device)
+
+    function percent(transfer: var): string {
+        return Math.floor(Math.min(1, transfer.part) * 100) + "%";
+    }
 
     onIsAloneChanged: isLong = false
 
@@ -105,7 +110,7 @@ Item {
 
     Flickable {
         anchors.fill: parent
-        anchors.bottomMargin: pin.visible ? pin.height + 8 : 0
+        anchors.bottomMargin: below.height ? below.height + 8 : 0
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         contentHeight: Math.max(height, grid.height)
@@ -133,7 +138,7 @@ Item {
                     readonly property string state: transfer?.state ?? ""
                     readonly property bool runs: state === "waits" || state === "moves"
                     readonly property bool hovered: mouse.containsMouse || drop.containsDrag
-                    readonly property string more: runs && mouse.containsMouse ? qsTr("Click to cancel") : state === "moves" ? Math.floor(transfer.part * 100) + "%" : state === "done" ? qsTr("Sent") : state ? transfer.text : modelData.encrypted ? "" : qsTr("Not encrypted")
+                    readonly property string more: runs && mouse.containsMouse ? qsTr("Click to cancel") : state === "moves" ? percent(transfer) : state === "done" ? qsTr("Sent") : state ? transfer.text : modelData.encrypted ? "" : qsTr("Not encrypted")
 
                     function act(): void {
                         if (runs)
@@ -276,75 +281,110 @@ Item {
         }
     }
 
-    // The PIN that is set on the other device
-    Rectangle {
-        id: pin
-
-        function send(): void {
-            if (typed.text && root.locked)
-                Ui.call({
-                    do: "sharepin",
-                    id: root.locked.id,
-                    pin: typed.text
-                });
-            typed.clear();
-        }
+    Column {
+        id: below
 
         anchors.horizontalCenter: parent.horizontalCenter
-        color: Theme.over(0.08)
-        height: 48
-        radius: Theme.round(16)
-        visible: root.locked !== null
+        spacing: 8
         width: Math.min(parent.width - 16, 400)
         y: parent.height - height
 
-        onVisibleChanged: if (visible)
-            typed.forceActiveFocus()
-
-        Label {
-            height: parent.height
-            text: qsTr("PIN of %1").arg(root.locked?.with ?? "")
-            width: parent.width - 220
-            x: 16
-        }
+        // How much was sent, how fast, and how long the rest takes
         Rectangle {
-            border.color: Theme.focus
-            border.width: typed.activeFocus ? 2 : 0
-            color: Theme.well
-            height: 30
-            radius: Theme.round(15)
-            width: 110
-            x: parent.width - 200
-            y: 9
+            color: Theme.over(0.08)
+            height: rows.height + 16
+            radius: Theme.round(16)
+            visible: root.moving.length > 0
+            width: parent.width
 
-            Input {
-                id: typed
+            Column {
+                id: rows
 
-                Accessible.name: qsTr("PIN")
-                clip: true
-                color: Theme.main
-                font.family: Theme.sans
-                font.pixelSize: Theme.px(13)
-                height: parent.height
-                maximumLength: 30
-                width: parent.width - 24
-                x: 12
+                width: parent.width - 32
+                x: 16
+                y: 8
 
-                transform: Flip {
-                    item: typed
+                Repeater {
+                    model: root.moving
+
+                    Progress {
+                        required property var modelData
+
+                        name: root.moving.length > 1 ? modelData.with : ""
+                        transfer: modelData
+                        width: rows.width
+                    }
                 }
-
-                onAccepted: pin.send()
             }
         }
-        Button {
-            strong: true
-            text: qsTr("Send")
-            width: 72
-            x: parent.width - 82
-            y: 10
+        // The PIN that is set on the other device
+        Rectangle {
+            id: pin
 
-            onClicked: pin.send()
+            function send(): void {
+                if (typed.text && root.locked)
+                    Ui.call({
+                        do: "sharepin",
+                        id: root.locked.id,
+                        pin: typed.text
+                    });
+                typed.clear();
+            }
+
+            color: Theme.over(0.08)
+            height: 48
+            radius: Theme.round(16)
+            visible: root.locked !== null
+            width: parent.width
+
+            onVisibleChanged: if (visible)
+                typed.forceActiveFocus()
+
+            Label {
+                height: parent.height
+                text: qsTr("PIN of %1").arg(root.locked?.with ?? "")
+                width: parent.width - 220
+                x: 16
+            }
+            Rectangle {
+                border.color: Theme.focus
+                border.width: typed.activeFocus ? 2 : 0
+                color: Theme.well
+                height: 30
+                radius: Theme.round(15)
+                width: 110
+                x: parent.width - 200
+                y: 9
+
+                Input {
+                    id: typed
+
+                    Accessible.name: qsTr("PIN")
+                    clip: true
+                    color: Theme.main
+                    font.family: Theme.sans
+                    font.pixelSize: Theme.px(13)
+                    height: parent.height
+                    maximumLength: 30
+                    width: parent.width - 24
+                    x: 12
+
+                    transform: Flip {
+                        item: typed
+                    }
+
+                    onAccepted: pin.send()
+                }
+            }
+            Button {
+                strong: true
+                text: qsTr("Send")
+                width: 72
+                x: parent.width - 82
+                y: 10
+
+                onClicked: pin.send()
+            }
         }
     }
 }

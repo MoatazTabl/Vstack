@@ -877,6 +877,12 @@ if [ "${PART:-}" = share ]; then
     order '{"do": "receive", "on": true, "seconds": null}'
     until_told '"receiving"'
     start
+    sleep 1
+    expect 'others can send to us from the start' 2 "$(helpers)"
+    stop
+    echo '{"modules": {"clipboard": true, "shelf": true, "share": true}, "share_always": false}' > ~/.config/vstack/settings.json
+    start
+    sleep 1
     expect 'nothing uses the network while nobody shares' 1 "$(helpers)"
 
     printf 'hello phone' | wl-copy; sleep 0.6

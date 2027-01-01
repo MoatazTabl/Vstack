@@ -45,7 +45,7 @@ Item {
     Item {
         id: panel
 
-        height: 74 + (words.visible ? words.height + 8 : 0) + (root.asks || root.file && root.isOver ? 46 : root.state === "moves" ? 18 : 6)
+        height: 74 + (words.visible ? words.height + 8 : 0) + (root.asks || root.file && root.isOver ? 46 : root.state === "moves" ? 36 : 6)
         width: 344
         x: 60
         y: 16
@@ -119,7 +119,7 @@ Item {
             color: Theme.second
             height: 18
             size: 12
-            text: root.asks ? qsTr("From %1").arg(root.card.with) + (root.card.size ? " · " + root.card.size : "") : root.card.text ?? ""
+            text: root.asks ? qsTr("From %1").arg(root.card.with) + (root.card.size ? " · " + root.card.size : "") : root.state === "moves" ? qsTr("From %1").arg(root.card.with) : root.card.text ?? ""
             width: parent.width - (root.state === "moves" ? 170 : 116)
             x: 72
             y: 38
@@ -180,6 +180,13 @@ Item {
                 radius: 2
                 width: parent.width * Math.min(1, root.card.part ?? 0)
             }
+        }
+        Progress {
+            transfer: root.card
+            visible: root.state === "moves"
+            width: parent.width - 32
+            x: 16
+            y: 82
         }
         Row {
             readonly property real half: (parent.width - 40) / 2

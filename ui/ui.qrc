@@ -22,6 +22,7 @@
     <file>DevicesPage.qml</file>
     <file>SharePage.qml</file>
     <file>Nearby.qml</file>
+    <file>Progress.qml</file>
     <file>Ring.qml</file>
     <file>Thumb.qml</file>
     <file>Send.qml</file>

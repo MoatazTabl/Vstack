@@ -233,7 +233,7 @@ It also tidies itself: what another app took leaves, and the empty shelf closes.
 
 - Send a copy, or what is on the shelf, to any device with the LocalSend app.
 - Then receive: files land in Downloads and on the shelf, text on the clipboard.
-- Receiving is off by default. It can be on for 10 minutes, or always. Every transfer has to be accepted.
+- While the module is on, others can ask to send something, from the start of Vstack. That can be limited to 10 minutes, or turned off. Every transfer has to be accepted.
 - Names of files are cleaned, the free space is checked first, and what was only half received is deleted.
 - A hidden password is never sent without asking.
 - `vstack-net` starts when it is needed and ends by itself. It looks for devices only while the list of them is open.

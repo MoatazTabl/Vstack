@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
+use std::time::Instant;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vstack_logic::share::{Device, End, INCOMING, Order, Told, numbered};
-use vstack_logic::{files, shelf};
+use vstack_logic::{files, shelf, traffic};
 
 use crate::settings::Settings;
 use crate::shelf::image_name;
@@ -86,6 +87,8 @@ struct Transfer {
     state: State,
     done: u64,
     bytes: u64,
+    /// Once something was sent.
+    pace: Option<Pace>,
     /// To send it again with a PIN.
     again: Option<Load>,
     /// Whether it was sent with one already.
@@ -95,6 +98,41 @@ struct Transfer {
     paths: Vec<String>,
     /// Where it went in the end.
     note: String,
+}
+
+/// How fast something goes.
+struct Pace {
+    at: Instant,
+    done: u64,
+    /// In bytes per second. Zero until that is known.
+    speed: f64,
+}
+
+impl Pace {
+    /// So much was done at this time. Later seconds count more, but one alone doesn't make the time left jump.
+    fn goes(&mut self, done: u64, at: Instant) {
+        let passed = at.duration_since(self.at).as_secs_f64();
+        if passed >= 1.0 {
+            let now = done.saturating_sub(self.done) as f64 / passed;
+            self.speed = if self.speed == 0.0 { now } else { 0.6 * self.speed + 0.4 * now };
+            (self.at, self.done) = (at, done);
+        }
+    }
+
+    fn left(&self, bytes: u64) -> String {
+        match (bytes as f64 / self.speed).ceil() {
+            seconds if !seconds.is_finite() => String::new(),
+            seconds @ ..10.0 => tr!("%1 s left", seconds.max(1.0)).into(),
+            seconds @ ..58.0 => tr!("%1 s left", (seconds / 5.0).ceil() * 5.0).into(),
+            seconds => {
+                let minutes = (seconds / 60.0).round() as u64;
+                match (minutes / 60, minutes % 60) {
+                    (0, minutes) => tr!("%1 min left", minutes).into(),
+                    (hours, minutes) => tr!("%1 h %2 min left", hours, minutes).into(),
+                }
+            }
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -134,7 +172,10 @@ impl Transfer {
             State::Over(Err(reason)) => ("failed", reason.clone()),
         };
         let part = if self.bytes == 0 { 0.0 } else { self.done as f64 / self.bytes as f64 };
-        json!({"id": self.id, "incoming": self.is_incoming(), "to": self.to, "with": self.with,
+        let pace = self.pace.as_ref().filter(|pace| self.state == State::Moves && pace.speed > 0.0);
+        let speed = pace.map(|pace| traffic::speed(pace.speed));
+        let left = pace.map(|pace| pace.left(self.bytes.saturating_sub(self.done)));
+        json!({"id": self.id, "speed": speed, "left": left, "incoming": self.is_incoming(), "to": self.to, "with": self.with,
             "title": self.title, "state": state, "text": text, "part": part, "preview": self.text,
             "paths": files_shown(&self.paths), "size": files::size(self.bytes), "now": self.round == round || self.runs()})
     }
@@ -363,6 +404,7 @@ impl Share {
             state: State::Waits,
             done: 0,
             bytes: 0,
+            pace: None,
             again: Some(load),
             had_pin: false,
             text: None,
@@ -384,7 +426,7 @@ impl Share {
         let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) else { return };
         let Some(load) = transfer.again.clone() else { return };
         let to = transfer.to.clone();
-        transfer.state = State::Waits;
+        (transfer.state, transfer.pace) = (State::Waits, None);
         transfer.had_pin = pin.is_some();
         let (files, text) = match load {
             Load::Files(files) => (files.into_iter().map(PathBuf::from).collect(), None),
@@ -466,6 +508,7 @@ impl Share {
                     state,
                     done: 0,
                     bytes,
+                    pace: None,
                     again: None,
                     had_pin: false,
                     text,
@@ -486,6 +529,10 @@ impl Share {
                         transfer.state = State::Moves;
                     }
                     (transfer.done, transfer.bytes) = (done, bytes);
+                    if done > 0 {
+                        let now = Instant::now();
+                        transfer.pace.get_or_insert(Pace { at: now, done, speed: 0.0 }).goes(done, now);
+                    }
                 }
             }
             Told::Ended { id, how, paths } => came = self.end(id, how, paths),
@@ -676,7 +723,8 @@ mod tests {
     /// As if `vstack-net` ran, with what it is told.
     fn share() -> (Share, mpsc::Receiver<Order>) {
         crate::app::tests::fake();
-        let mut share = Share::new(Mailbox(mpsc::channel().0), &Settings::default());
+        let settings = Settings { share_always: false, ..Settings::default() };
+        let mut share = Share::new(Mailbox(mpsc::channel().0), &settings);
         let (orders, told) = mpsc::channel();
         share.orders = Some(orders);
         share.show(Place::Window, true);
@@ -771,6 +819,21 @@ mod tests {
         share.answer(INCOMING + 2, false);
         share.hide(INCOMING + 1);
         assert_eq!(share.shown()["card"], Value::Null);
+    }
+
+    #[test]
+    fn the_time_left_follows_the_speed() {
+        let start = Instant::now();
+        let at = |seconds| start + std::time::Duration::from_secs_f64(seconds);
+        let mut pace = Pace { at: start, done: 0, speed: 0.0 };
+        pace.goes(5_000_000, at(0.5));
+        assert_eq!((pace.speed, pace.left(1)), (0.0, String::new()), "too early to tell");
+        pace.goes(10_000_000, at(1.0));
+        assert_eq!(traffic::speed(pace.speed), "10.0 MB/s");
+        let left = [1, 42_000_000, 420_000_000, 700_000_000, 50_000_000_000].map(|bytes| pace.left(bytes));
+        assert_eq!(left, ["1 s left", "5 s left", "45 s left", "1 min left", "1 h 23 min left"]);
+        pace.goes(10_000_000, at(2.0));
+        assert_eq!(traffic::speed(pace.speed), "6.0 MB/s", "it stood still for a second");
     }
 
     #[test]
