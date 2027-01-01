@@ -240,7 +240,7 @@ It also tidies itself: what another app took leaves, and the empty shelf closes.
 - If the LocalSend app is running already, both want the same port. Vstack says so.
 - Later, perhaps: a QR code with an address, so a phone can fetch a file without an app.
 
-**So far:** all of the above except the QR code, as the module "Share" with a page of its own. It works in both directions with the official LocalSend program for the command line (1.19.2), with texts, folders and a file of 2 GB, while `vstack-net` stays below 5 MB. A test on KDE and GNOME sends and receives between two of our own. Phones, Windows and macOS are still to be tried.
+**So far:** all of the above except the QR code, as the module "Share". A small window sends with one click on a device, and a card in the corner of the screen asks before anything comes. It works in both directions with the official LocalSend program for the command line (1.19.2), with texts, folders and a file of 2 GB, while `vstack-net` stays below 5 MB. A test on KDE and GNOME sends and receives between two of our own. Phones, Windows and macOS are still to be tried.
 
 **Done when** it works in both directions with the official app on Android and iPhone, also with a file of 2 GB, while memory stays the same.
 

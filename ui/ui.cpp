@@ -508,8 +508,8 @@ class Ui : public QObject {
     Q_PROPERTY(QVariantMap shelf MEMBER m_shownShelf NOTIFY shelfChanged)
     /// What is sent to other devices or comes from them, and which ones are there. See share.rs.
     Q_PROPERTY(QVariantMap share MEMBER m_share NOTIFY shareChanged)
-    /// The page that the window with all modules should show next.
-    Q_PROPERTY(QString page MEMBER m_page NOTIFY pageChanged)
+    /// What someone wants to send to us.
+    Q_PROPERTY(QVariantMap card MEMBER m_card NOTIFY cardChanged)
     /// What the settings window shows.
     Q_PROPERTY(QVariantMap settings MEMBER m_shownSettings NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap welcome MEMBER m_shownWelcome NOTIFY welcomeChanged)
@@ -966,7 +966,7 @@ public:
     /// Whether windows are see-through. The popup does that by itself, because its panels change.
     Q_INVOKABLE void blurWindows(bool seeThrough) {
         m_seeThrough = seeThrough;
-        for (QQuickView *window : {m_settings.data(), m_home.data(), m_welcome.data()})
+        for (QQuickView *window : {m_settings.data(), m_home.data(), m_welcome.data(), m_send.data()})
             if (window)
                 blurWindow(window);
     }
@@ -988,6 +988,53 @@ public:
     Q_INVOKABLE void resizeHome() {
         if (m_home)
             blurWindow(m_home);
+    }
+    /// Open the window that sends something to a device.
+    Q_INVOKABLE void showSend(const QString &token) {
+        showWindow(m_send, "Send", QCoreApplication::translate("", "Send to a device"), token);
+    }
+    /// Show what someone wants to send to us, and how that goes, in a corner of the screen. Null puts it away.
+    Q_INVOKABLE void showIncoming(const QVariant &card) {
+        const QVariantMap shown = card.toMap();
+        if (shown.isEmpty()) {
+            if (m_incoming)
+                m_incoming->hide();
+            return;
+        }
+        m_card = shown;
+        emit cardChanged();
+        if (m_incoming && m_incoming->isVisible())
+            return;
+        if (!m_incoming) {
+            m_incoming = new QQuickView(m_view->engine(), nullptr);
+            m_incoming->setColor(Qt::transparent);
+            m_incoming->setTitle(QStringLiteral("Vstack"));
+            m_incoming->setSource(QUrl(QStringLiteral("qrc:/Incoming.qml")));
+            for (const QQmlError &error : m_incoming->errors())
+                qWarning("vstack: %s", qPrintable(error.toString()));
+            maskIncoming();
+        }
+        const auto place = mousePlace();
+        QScreen *screen = place ? QGuiApplication::screenAt(*place) : nullptr;
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        placeOnScreen(m_incoming, screen, QPoint(screen->size().width() - m_incoming->width(),
+                                                   screen->availableGeometry().top() - screen->geometry().top()));
+        m_incoming->show();
+        if (qEnvironmentVariableIsSet("VSTACK_DEBUG"))
+            qInfo("vstack: Incoming shown");
+    }
+    /// Clicks beside the card go to what is below.
+    Q_INVOKABLE void maskIncoming() {
+        if (m_incoming && m_incoming->rootObject())
+            m_incoming->setMask(m_incoming->rootObject()->property("area").toRectF().toRect());
+    }
+    /// Let the user choose files for a device. Returns false where something else has to ask.
+    Q_INVOKABLE bool pickFiles(QWindow *window, const QString &device) {
+        return ::pickFiles(window, [this, device](const QStringList &paths) {
+            if (!paths.isEmpty())
+                emit filesPicked(device, paths);
+        });
     }
     /// Show how Vstack works.
     Q_INVOKABLE void showWelcome(const QVariantMap &welcome) {
@@ -1123,7 +1170,8 @@ signals:
     void settingsChanged();
     void shelfChanged();
     void shareChanged();
-    void pageChanged();
+    void cardChanged();
+    void filesPicked(const QString &device, const QStringList &paths);
     void welcomeChanged();
     void shortcutChanged();
     void appsChanged();
@@ -1333,12 +1381,11 @@ private:
     }
 
     QQuickView *m_view, *m_drop = nullptr, *m_next = nullptr;
-    QPointer<QQuickView> m_settings, m_welcome, m_home;
+    QPointer<QQuickView> m_settings, m_welcome, m_home, m_send, m_incoming;
     QPointer<QQuickView> m_shelf;
     QList<QQuickView *> m_edges;
     QTimer m_edgeTimer;
-    QVariantMap m_shownShelf, m_share;
-    QString m_page;
+    QVariantMap m_shownShelf, m_share, m_card;
     QVariantMap m_shownSettings, m_shownWelcome, m_shortcut;
     QVariantMap m_traffic, m_usage, m_speedTest, m_monitor, m_devices, m_driveTest, m_autostart;
     QString m_trouble;

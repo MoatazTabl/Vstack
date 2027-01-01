@@ -331,6 +331,7 @@ impl Clipboard {
             News::Found(..)
             // The shell has these.
             | News::Share(..)
+            | News::ShareFiles(..)
             | News::Pointer(..)
             | News::Limits(..)
             | News::Tray(..)

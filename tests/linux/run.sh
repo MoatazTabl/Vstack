@@ -855,9 +855,12 @@ if [ "${PART:-}" = share ]; then
     chosen() { tr -d ' \n' < ~/.config/vstack/settings.json; }
     helpers() { pgrep -fc 'vstack-net share' || true; } # one of them is the other device
     held() { tr -d '\n' < ~/.local/state/vstack/shelf.json 2> /dev/null; }
-    # Of the page, while nothing is above them. What asks, moves or has ended comes first, and is 64 high.
-    device=1024,307 accept=930,210 decline=1020,210 close=1024,210
-    minutes=917,400 always=1015,400 off=819,400 anyway=540,252
+    # In the window that sends. It is a bit lower on GNOME, and both places are inside.
+    device=640,380 anyway=593,258
+    # On the card in the corner, and with one line of text
+    accept=1172,106 accept_text=1172,129 decline_text=1012,129
+    # On the page, where the window is as high as the screen
+    off=832,574 minutes=922,574
     stop
     mkdir -p ~/.config/vstack ~/other/in ~/Downloads
     echo '{"modules": {"clipboard": true, "shelf": true, "share": true}}' > ~/.config/vstack/settings.json
@@ -877,59 +880,65 @@ if [ "${PART:-}" = share ]; then
     expect 'nothing uses the network while nobody shares' 1 "$(helpers)"
 
     printf 'hello phone' | wl-copy; sleep 0.6
-    press move 640,400 click wait 200 $open wait 500 key 15 wait 500
-    look share-actions
-    press key 103 wait 100 key 103 wait 100 key 103 wait 100 key 28 wait 3500 # the third from below
-    look share-text
+    clean='key 29+30 key 28 wait 200' # empty the editor
+    share_it() { press move 640,680 click wait 200 $open wait 500 key 15 wait 500 key 103 wait 100 key 103 wait 100 key 103 wait 100 key 28 wait 3000; } # the third action from below
+    share_it
+    look share-send
     expect 'a copy can be sent, and only then the network is used' 2 "$(helpers)"
-    press move $(at $device) click wait 300
+    press key 28 wait 400
     until_told '"asked"'
     look share-waits
     expect 'the other device is asked' '*"text":"hello phone"*' "$(grep '"asked"' ~/other/told)"
-    reply() { # accept or decline what was asked last
-        order "{\"do\": \"answer\", \"id\": $(sed -n 's/.*"asked","id":\([0-9]*\).*/\1/p' ~/other/told | tail -n 1), \"accept\": $1}"
-    }
+    reply() { order "{\"do\": \"answer\", \"id\": $(sed -n 's/.*"asked","id":\([0-9]*\).*/\1/p' ~/other/told | tail -n 1), \"accept\": $1}"; }
     reply true
     until_told '"done"'
-    sleep 0.5
+    sleep 0.6
     look share-sent
+    sleep 2
+    look share-closed
     expect 'and gets it' '*"done"*' "$(grep '"ended"' ~/other/told)"
-    press move $(at $close) click wait 400
+    expect 'then the window closes, and the network is left alone' 1 "$(helpers)"
 
     # A password is only sent after another question.
     printf 'Tr0ub4dor&3xK9' | wl-copy; sleep 0.6
-    share_it() { press key 1 wait 500 move 640,680 click wait 200 $open wait 500 key 15 wait 500 key 103 wait 100 key 103 wait 100 key 103 wait 100 key 28 wait 3000; }
     share_it
     look share-secret
-    press move $(at 1024,343) click wait 800 # the page is a bit longer now
+    press key 28 wait 200 move $device click wait 800
     expect 'a password is not sent at once' 1 "$(told '"asked"')"
-    press move $(at $anyway) click wait 500 move $(at $device) click wait 300
+    press move $anyway click wait 500 move $device click wait 400
     until_told 'Tr0ub4dor'
     expect 'but if the user wants to' 1 "$(told 'Tr0ub4dor')"
     reply false
-    sleep 1
+    sleep 2.5
     look share-declined
     expect 'the other device can decline' '*"declined"*' "$(grep '"ended"' ~/other/told | tail -n 1)"
-    press move $(at $close) click wait 400
+    expect 'and the window stays then' 2 "$(helpers)"
+    press key 1 wait 500
 
-    # Receive, also while no window is open.
+    # Let others send to us.
     order '{"do": "look", "on": true}'
-    until_told '"devices":\[{'
+    pick home
+    sleep 1
+    press $(printf 'key 29+15 wait 150 %.0s' {1..5}) wait 3000
+    look share-page
     me=$(sed -n 's/.*"devices":\[{"fingerprint":"\([^"]*\)".*/\1/p' ~/other/told | tail -n 1)
     printf 'from the phone' > ~/other/photo.txt
     send() { order "{\"do\": \"send\", \"id\": $1, \"to\": \"$me\", \"files\": [$2], \"text\": $3, \"pin\": null}"; }
     send 1 "\"$HOME/other/photo.txt\"" null
     until_told '"ended","id":1,'
     expect 'nobody can send while receiving is off' '*"declined"*' "$(grep '"ended","id":1,' ~/other/told)"
-    press move $(at $minutes) click wait 700
+    press move $minutes click wait 700
     look share-minutes
     press key 1 wait 700
-    expect 'the network is still used while others can ask' 2 "$(helpers)"
+    expect 'the network is still used while others can send' 2 "$(helpers)"
+
+    # It works without leaving the app in front.
+    press move 400,400 click wait 200 $clean
     send 2 "\"$HOME/other/photo.txt\"" null
-    sleep 2.5
+    sleep 1.5
     look share-asks
     expect 'nothing comes before the user accepts' '' "$(ls ~/Downloads)"
-    press move $(at $accept) click wait 1500
+    press move $(at $accept) click wait 1000
     until_told '"ended","id":2,'
     look share-received
     expect 'the file is in Downloads then' 'from the phone' "$(cat ~/Downloads/photo.txt)"
@@ -937,37 +946,47 @@ if [ "${PART:-}" = share ]; then
     expect 'nothing half is left' photo.txt "$(ls -A ~/Downloads)"
     send 3 '' '"a text from the phone"'
     sleep 1.5
-    press move $(at $accept) click wait 1500
-    look share-text-received
+    look share-asks-text
+    press move $(at $accept_text) click wait 1000
+    look share-text
     expect 'a text goes on the clipboard' 'a text from the phone' "$(wl-paste --no-newline)"
     expect 'and into the history' 1 "$(count 'a text from the phone')"
+    press key 45 wait 100 key 29+31 wait 400
+    expect 'the app in front kept the keys' '*x' "$(cat "$note")"
     send 4 '' '"unwanted"'
     sleep 1.5
-    press move $(at $decline) click wait 1000
+    press move $(at $decline_text) click wait 1000
     expect 'or it is declined' '*"declined"*' "$(grep '"ended","id":4,' ~/other/told)"
     expect 'and not kept' 0 "$(count unwanted)"
 
     # From the shelf, with its button
-    press key 1 wait 500 key 125+42+45 wait 900
+    press key 125+42+45 wait 900
     look share-shelf
     press move 1096,552 wait 200 click wait 2500
     look share-held
     asked=$(told '"asked"')
-    press move $(at $device) click wait 1500
+    press move $device click wait 1500
     expect 'what is on the shelf can be sent' $((asked + 1)) "$(told '"asked"')"
     expect 'and its name is told' '*"names":\["photo.txt"\]*' "$(grep '"asked"' ~/other/told | tail -n 1)"
     reply true
-    sleep 1.5
+    sleep 3
     expect 'it is the same there' 'from the phone' "$(cat ~/other/in/photo.txt)"
 
-    press key 1 wait 500
     pick home
     sleep 1
-    press $(printf 'key 29+15 wait 150 %.0s' {1..5}) wait 1000
-    press move $(at $close) click wait 400
-    press move $(at $off) click wait 700
+    press $(printf 'key 29+15 wait 150 %.0s' {1..5}) wait 1500
+    look share-page-old
+    # Drop what is on the shelf on the device.
+    asked=$(told '"asked"')
+    press key 125+42+45 wait 900 move 1000,270 wait 200 hold wait 500 move 1008,270 wait 60 move 1020,282 wait 200 \
+        move 749,304 wait 150 move 743,304 wait 400 release wait 900
+    look share-dropped
+    expect 'files can be dropped on a device' $((asked + 1)) "$(told '"asked"')"
+    reply true
+    sleep 1.5
+    press move $off click wait 700
     look share-off
-    press key 1 wait 1000
+    press key 1 wait 1500
     expect 'without a reason to run it ends' 1 "$(helpers)"
     [ $desktop = kde ] || expect 'no page has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
     exec 9>&-

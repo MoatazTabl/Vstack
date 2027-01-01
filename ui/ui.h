@@ -34,6 +34,8 @@ void takeKeys(QWindow *window, bool keys);
 void moveToScreen(QWindow *window, QScreen *screen);
 /// Put a small window at this place of a screen, above everything else. It never gets the keys.
 void placeOnScreen(QWindow *window, QScreen *screen, QPoint place);
+/// Let the user choose files for this window. Returns false where something else has to ask.
+bool pickFiles(QWindow *window, std::function<void(QStringList)> answer);
 /// Ask for a token that lets another program come to the front, while this window has the keys.
 void askToken(QWindow *window, std::function<void(QString)> answer);
 /// Tell which keys are pressed next in this window, the way Qt writes them, or 0 if the user gave up. Until then

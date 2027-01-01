@@ -234,6 +234,10 @@ impl System for Gnome {
         speed::test(hear)
     }
 
+    fn pick_files(&self, picked: Box<dyn FnOnce(Vec<String>) + Send>) {
+        session::pick_files(picked);
+    }
+
     fn share(&self) -> Result<Link, String> {
         share::start()
     }

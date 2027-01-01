@@ -21,6 +21,11 @@
     <file>SystemPage.qml</file>
     <file>DevicesPage.qml</file>
     <file>SharePage.qml</file>
+    <file>Nearby.qml</file>
+    <file>Ring.qml</file>
+    <file>Thumb.qml</file>
+    <file>Send.qml</file>
+    <file>Incoming.qml</file>
     <file>DeviceDetails.qml</file>
         <file>Shelf.qml</file>
         <file>Edge.qml</file>

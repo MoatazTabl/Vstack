@@ -6,6 +6,7 @@ Item {
 
     property string title
     property int panelHeight
+    property int panelWidth: 580
     default property alias content: panel.data
     // Where the panel is in the window
     readonly property rect area: Qt.rect(panel.x, panel.y, panel.width, panel.height)
@@ -17,7 +18,7 @@ Item {
     }
 
     height: panelHeight + 126
-    width: 700
+    width: panelWidth + 120
 
     Component.onCompleted: forceActiveFocus()
     // What had it may be gone, and the keys of the window have to work then.
@@ -29,7 +30,7 @@ Item {
         id: panel
 
         height: root.panelHeight
-        width: 580
+        width: root.panelWidth
         x: 60
         y: 34
 

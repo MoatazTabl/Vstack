@@ -2,10 +2,12 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use vstack_app::tr;
 
-use zbus::{Connection, OwnedObjectPath, Variant, block_on, proxy};
+use futures_util::StreamExt;
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant, block_on, proxy};
 
 /// Starts and stops the programs of the session.
 #[proxy(
@@ -57,6 +59,40 @@ pub fn open_link(address: String, token: String) {
             notify(tr!("That link could not be opened."));
         }
     });
+}
+
+/// Let the user choose files in a window of the desktop.
+pub fn pick_files(picked: Box<dyn FnOnce(Vec<String>) + Send>) {
+    thread::spawn(move || match block_on(ask_for_files()) {
+        Ok(paths) => picked(paths),
+        Err(error) => {
+            eprintln!("vstack: files can't be chosen: {error}");
+            notify(tr!("The window to choose files could not be opened."));
+        }
+    });
+}
+
+/// Nothing if the user chose none.
+async fn ask_for_files() -> zbus::Result<Vec<String>> {
+    let (name, path) = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop");
+    let connection = Connection::session().await?;
+    // The answer can come before the call returns, so what it is called has to be known before.
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let token = format!("vstack{}", NUMBER.fetch_add(1, Ordering::Relaxed));
+    let own =
+        connection.unique_name().map(|own| own.trim_start_matches(':').replace('.', "_")).unwrap_or_default();
+    let request = format!("/org/freedesktop/portal/desktop/request/{own}/{token}");
+    let request = Proxy::new(&connection, name, request, "org.freedesktop.portal.Request").await?;
+    let mut answers = request.receive_signal("Response").await?;
+    let options =
+        HashMap::from([("handle_token", Variant::from(&token[..])), ("multiple", Variant::from(true))]);
+    let body = ("", tr!("Choose files to send"), options);
+    let interface = "org.freedesktop.portal.FileChooser";
+    connection.call_method(Some(name), path, Some(interface), "OpenFile", &body).await?;
+    let Some(answer) = answers.next().await else { return Ok(Vec::new()) };
+    let (_, mut chosen): (u32, HashMap<String, OwnedVariant>) = answer.body().deserialize()?;
+    let uris = chosen.remove("uris").and_then(|uris| Vec::<String>::try_from(uris).ok()).unwrap_or_default();
+    Ok(uris.iter().map(|uri| vstack_logic::files::path(uri)).collect())
 }
 
 /// ShowItems selects the files, including when they are in different folders.

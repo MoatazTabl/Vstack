@@ -368,6 +368,12 @@ Item {
             openCurrent();
         } else if (action === "edit") {
             edit();
+        } else if (action === "sharecopy") {
+            const id = current.id;
+            openWindow(token => tell("sharecopy", {
+                    id: id,
+                    token: token
+                }));
         } else if (action === "qr") {
             panel.acting = false;
             coded = current.id;
@@ -515,10 +521,12 @@ Item {
                 Ui.trouble = message.acted;
             if (message.speedTest)
                 Ui.speedTest = message.speedTest;
-            if (message.share !== undefined)
+            if (message.share !== undefined) {
                 Ui.share = message.share ?? {};
-            if (message.page)
-                Ui.page = message.page;
+                Ui.showIncoming(Ui.share.card ?? null);
+            }
+            if (message.send !== undefined)
+                Ui.showSend(message.send);
             if (message.home !== undefined)
                 Ui.showHome(message.home);
             if (message.pause !== undefined) {

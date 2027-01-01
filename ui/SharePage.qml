@@ -1,468 +1,296 @@
 import QtQuick
 import Vstack
 
-// Sends to devices with LocalSend, and receives from them. See crates/app/src/share.rs.
+// Who is near, who can see us, and what was sent and received last. See crates/app/src/share.rs.
 Item {
     id: root
 
     property bool active
     readonly property var share: Ui.share
-    readonly property var basket: share.basket ?? null
-    readonly property var devices: share.devices ?? []
-    readonly property var transfers: share.transfers ?? []
-    // Nothing was found for some seconds.
-    property bool isLong: false
-    readonly property bool isAlone: active && devices.length === 0
+    readonly property var old: (share.transfers ?? []).filter(transfer => transfer.incoming || !transfer.now)
+    readonly property bool isOpen: share.mode === "minutes" || share.mode === "always"
 
-    function time(seconds: real): string {
-        return new Date(seconds * 1000).toLocaleTimeString(Theme.locale, Locale.ShortFormat);
-    }
-
-    onActiveChanged: Ui.call({
-        do: "share",
-        visible: active
-    })
-    onIsAloneChanged: isLong = false
-    Component.onDestruction: if (active)
+    function see(visible: bool): void {
         Ui.call({
             do: "share",
-            visible: false
-        })
-
-    Timer {
-        interval: 5000
-        running: root.isAlone && !root.isLong
-
-        onTriggered: root.isLong = true
+            place: "page",
+            visible: visible
+        });
     }
 
-    // Files and texts can be dropped anywhere here.
-    DropArea {
-        id: drop
+    onActiveChanged: see(active)
+    Component.onCompleted: if (active)
+        see(true)
+    Component.onDestruction: if (active)
+        see(false)
 
-        anchors.fill: parent
-
-        onDropped: event => {
-            const paths = event.hasUrls ? event.urls.map(url => Ui.localPath(url)).filter(path => path) : [];
-            const text = paths.length ? "" : event.hasUrls ? event.urls[0].toString() : event.hasText ? event.text : "";
-            if (!paths.length && !text)
-                return;
-            event.accept(Qt.CopyAction);
+    Connections {
+        function onFilesPicked(device: string, paths: var): void {
             Ui.call({
-                do: "shareadd",
-                paths: paths,
-                text: text
+                do: "sharesend",
+                to: device,
+                paths: paths
             });
         }
+
+        target: Ui
     }
 
-    component Head: Label {
-        color: Theme.second
-        height: 24
-        size: 12
-        weight: 600
-        x: 8
-    }
-    component Line: Rectangle {
-        color: ownLine.isOwn ? "transparent" : Theme.over(0.06)
-        radius: Theme.round(14)
-        width: column.width
+    // The devices
+    Rectangle {
+        id: stage
+
+        color: ownStage.isOwn ? "transparent" : Theme.over(0.06)
+        height: parent.height - 84 - (recent.visible ? recent.height + 8 : 0)
+        radius: Theme.round(18)
+        width: parent.width
 
         Part {
-            id: ownLine
+            id: ownStage
 
             anchors.fill: parent
             part: "card"
         }
+        Nearby {
+            anchors.fill: parent
+            anchors.bottomMargin: 34
+            anchors.margins: 12
+            tip: qsTr("Choose files")
+            visible: root.active
+
+            onPicked: device => {
+                if (!Ui.pickFiles(root.Window.window, device))
+                    Ui.call({
+                        do: "sharepick",
+                        to: device
+                    });
+            }
+        }
+        Label {
+            color: Theme.second
+            height: 20
+            horizontalAlignment: Text.AlignHCenter
+            size: 12
+            text: !root.isOpen ? qsTr("Drop files on a device, or click it to choose some") : root.share.usual === false ? qsTr("Close the LocalSend app on this computer, or others may not find Vstack") : qsTr("If others can't find you, allow port 53317 in your firewall")
+            visible: root.isOpen || (root.share.devices ?? []).length > 0
+            width: parent.width - 40
+            x: 20
+            y: parent.height - 30
+        }
     }
 
-    Flickable {
-        id: view
+    // What went and came last
+    Column {
+        id: recent
 
-        anchors.fill: parent
-        boundsBehavior: Flickable.StopAtBounds
-        clip: true
-        contentHeight: column.height
-        contentWidth: width
+        spacing: 0
+        visible: root.old.length > 0
+        width: parent.width
+        y: stage.height + 8
 
-        Column {
-            id: column
+        Repeater {
+            model: root.old.slice(0, 2)
 
-            spacing: 8
-            width: view.width
+            Item {
+                id: row
 
-            // What is asked, comes, goes, or has ended
-            Repeater {
-                model: root.transfers
+                required property var modelData
+                readonly property bool failed: modelData.state === "failed"
 
-                Line {
-                    id: transfer
-
-                    required property var modelData
-                    readonly property string state: modelData.state
-                    readonly property bool runs: ["asks", "waits", "moves"].includes(state)
-                    readonly property string preview: state === "asks" ? modelData.preview ?? "" : ""
-
-                    border.color: Theme.focus
-                    border.width: state === "asks" ? 2 : 0
-                    height: 56 + (preview ? words.height + 10 : 0)
-
-                    Label {
-                        height: 18
-                        text: (transfer.modelData.incoming ? qsTr("%1 from %2") : qsTr("%1 to %2")).arg(transfer.modelData.title).arg(transfer.modelData.with)
-                        weight: 600
-                        width: parent.width - buttons.width - 34
-                        x: 14
-                        y: 10
-                    }
-                    Label {
-                        color: transfer.state === "failed" ? Theme.strong : Theme.second
-                        height: 16
-                        size: 11
-                        text: transfer.state === "asks" ? qsTr("Accept it?") : transfer.modelData.text
-                        width: parent.width - buttons.width - 34
-                        x: 14
-                        y: 30
-                    }
-                    Label {
-                        id: words
-
-                        elide: Text.ElideRight
-                        height: Math.min(implicitHeight, 90)
-                        maximumLineCount: 5
-                        size: 12
-                        text: transfer.preview
-                        visible: transfer.preview !== ""
-                        width: parent.width - 28
-                        wrapMode: Text.Wrap
-                        x: 14
-                        y: 54
-                    }
-                    Rectangle {
-                        color: Theme.code
-                        height: 3
-                        radius: 1.5
-                        visible: transfer.state === "moves"
-                        width: (parent.width - 28) * Math.min(1, transfer.modelData.part)
-                        x: 14
-                        y: 50
-                    }
-                    Row {
-                        id: buttons
-
-                        spacing: 6
-                        x: parent.width - width - 12
-                        y: 14
-
-                        Rectangle {
-                            color: Theme.well
-                            height: 28
-                            radius: Theme.round(14)
-                            visible: transfer.state === "pin"
-                            width: 90
-
-                            Input {
-                                id: pin
-
-                                Accessible.name: qsTr("PIN")
-                                color: Theme.main
-                                clip: true
-                                font.family: Theme.sans
-                                font.pixelSize: Theme.px(13)
-                                height: parent.height
-                                maximumLength: 30
-                                width: parent.width - 20
-                                x: 10
-
-                                onAccepted: again.clicked()
-                            }
-                        }
-                        Button {
-                            id: again
-
-                            strong: true
-                            text: qsTr("Send")
-                            visible: transfer.state === "pin"
-                            width: 76
-
-                            onClicked: Ui.call({
-                                do: "sharepin",
-                                id: transfer.modelData.id,
-                                pin: pin.text
-                            })
-                        }
-                        Button {
-                            strong: true
-                            text: qsTr("Accept")
-                            visible: transfer.state === "asks"
-                            width: 84
-
-                            onClicked: Ui.call({
-                                do: "shareanswer",
-                                id: transfer.modelData.id,
-                                accept: true
-                            })
-                        }
-                        Button {
-                            text: qsTr("Decline")
-                            visible: transfer.state === "asks"
-                            width: 84
-
-                            onClicked: Ui.call({
-                                do: "shareanswer",
-                                id: transfer.modelData.id,
-                                accept: false
-                            })
-                        }
-                        Button {
-                            text: qsTr("Show")
-                            visible: transfer.modelData.canShow && !transfer.runs
-                            width: 70
-
-                            onClicked: Ui.call({
-                                do: "shareshow",
-                                id: transfer.modelData.id
-                            })
-                        }
-                        Button {
-                            text: transfer.runs ? qsTr("Cancel") : qsTr("Close")
-                            visible: transfer.state !== "asks"
-                            width: 76
-
-                            onClicked: Ui.call({
-                                do: "sharecancel",
-                                id: transfer.modelData.id
-                            })
-                        }
-                    }
-                }
-            }
-
-            // What waits for a device
-            Line {
-                border.color: Theme.focus
-                border.width: drop.containsDrag ? 2 : 0
-                height: root.basket?.secret ? 96 : 60
+                height: 32
+                width: recent.width
 
                 Icon {
-                    color: Theme.second
-                    path: "M8 10V2M5 5l3-3 3 3M2 9v5h12V9"
-                    stroke: 1.6
-                    x: 16
-                    y: 22
+                    color: row.failed ? Theme.fileInk : Theme.second
+                    path: row.failed ? "M4 4l8 8M12 4l-8 8" : row.modelData.incoming ? "M8 2.500v10M4 8.500l4 4 4-4" : "M8 13.500v-10M4 7.500l4-4 4 4"
+                    size: 13
+                    stroke: 1.7
+                    x: 14
+                    y: 9
                 }
                 Label {
-                    height: 18
-                    text: root.basket ? qsTr("Send: %1").arg(root.basket.title) : qsTr("Drop files or text here to send them")
+                    id: what
+
+                    height: parent.height
+                    size: 12
+                    text: (row.modelData.incoming ? qsTr("%1 from %2") : qsTr("%1 to %2")).arg(row.modelData.title).arg(row.modelData.with)
                     weight: 600
-                    width: parent.width - 150
-                    x: 46
-                    y: 12
+                    width: Math.min(implicitWidth, 300)
+                    x: 38
                 }
                 Label {
                     color: Theme.second
-                    height: 16
-                    maximumLineCount: 1
+                    height: parent.height
+                    size: 12
+                    text: row.modelData.text
+                    width: parent.width - x - 90
+                    x: what.x + what.width + 10
+                }
+                Button {
+                    height: 24
                     size: 11
-                    text: !root.basket ? qsTr("Or pick “Send to a device” for a copy or on the shelf") : root.basket.secret ? qsTr("This looks like a password") : root.basket.more.replace(/\s+/g, " ")
-                    width: parent.width - 150
-                    x: 46
-                    y: 32
-                }
-                Button {
-                    text: qsTr("Cancel")
-                    visible: root.basket !== null
-                    width: 76
-                    x: parent.width - width - 12
-                    y: 16
+                    text: qsTr("Show")
+                    visible: row.modelData.incoming && row.modelData.paths.length > 0
+                    width: 62
+                    x: parent.width - 74
+                    y: 4
 
                     onClicked: Ui.call({
-                        do: "shareempty"
-                    })
-                }
-                Button {
-                    strong: true
-                    text: qsTr("Send it anyway")
-                    visible: root.basket?.secret ?? false
-                    width: 150
-                    x: 46
-                    y: 56
-
-                    onClicked: Ui.call({
-                        do: "shareallow"
+                        do: "shareshow",
+                        id: row.modelData.id
                     })
                 }
             }
+        }
+    }
 
-            Head {
-                text: qsTr("Devices nearby")
+    // Who can send to us, and as whom they see us
+    Rectangle {
+        color: ownMe.isOwn ? "transparent" : Theme.over(0.06)
+        height: 76
+        radius: Theme.round(18)
+        width: parent.width
+        y: parent.height - height
+
+        Part {
+            id: ownMe
+
+            anchors.fill: parent
+            part: "card"
+        }
+        Rectangle {
+            color: root.isOpen ? Theme.image : Theme.quiet
+            height: 42
+            radius: Theme.round(21)
+            width: 42
+            x: 16
+            y: 17
+
+            Behavior on color {
+                ColorAnimation {
+                    duration: Theme.time(200)
+                }
+            }
+
+            Icon {
+                anchors.centerIn: parent
+                color: root.isOpen ? Theme.inkOn(Theme.image) : Theme.main
+                path: "M8 2v8M5 7l3 3 3-3M2.500 11v3h11v-3"
+                size: 19
+            }
+        }
+        Input {
+            id: called
+
+            Accessible.name: qsTr("Your name for others")
+            activeFocusOnTab: true
+            clip: true
+            color: Theme.main
+            font.family: Theme.sans
+            font.pixelSize: Theme.px(13)
+            font.weight: Theme.weight(600)
+            height: 22
+            maximumLength: 40
+            text: root.share.wishedName || (root.share.name ?? "")
+            width: Math.min(270, Math.max(40, contentWidth + 4))
+            x: 72
+            y: 17
+
+            transform: Flip {
+                item: called
+            }
+
+            Keys.onReturnPressed: root.Window.window.contentItem.forceActiveFocus()
+            onEditingFinished: {
+                const wanted = text.trim() === root.share.name && !root.share.wishedName ? "" : text;
+                if (wanted.trim() !== (root.share.wishedName ?? ""))
+                    Ui.call({
+                        do: "sharename",
+                        name: wanted
+                    });
+            }
+        }
+        Rectangle {
+            color: called.activeFocus ? Theme.focus : Theme.over(0.25)
+            height: 1
+            width: called.width
+            x: called.x
+            y: 39
+        }
+        Icon {
+            color: Theme.second
+            path: "M10.500 3l2.500 2.500L6 12.500l-3 .500.500-3z"
+            size: 12
+            x: called.x + called.width + 6
+            y: 22
+        }
+        Label {
+            color: Theme.second
+            height: 18
+            size: 12
+            text: root.share.mode === "always" ? qsTr("Others can send to you. You accept first") : root.share.mode === "minutes" && root.share.until ? qsTr("Others can send to you until %1").arg(new Date(root.share.until * 1000).toLocaleTimeString(Theme.locale, Locale.ShortFormat)) : qsTr("Nobody can send to you")
+            width: parent.width - 72 - choice.width - 24
+            x: 72
+            y: 42
+        }
+        Rectangle {
+            id: choice
+
+            readonly property var modes: [["off", qsTr("Off")], ["minutes", qsTr("10 minutes")], ["always", qsTr("Always")]]
+            readonly property int current: modes.findIndex(([mode]) => mode === root.share.mode)
+
+            color: Theme.well
+            height: 34
+            radius: Theme.round(17)
+            width: 276
+            x: parent.width - width - 14
+            y: 21
+
+            Rectangle {
+                color: Theme.strong
+                height: 28
+                radius: Theme.round(14)
+                visible: choice.current >= 0
+                width: 90
+                x: 3 + Math.max(0, choice.current) * 90
+                y: 3
+
+                Behavior on x {
+                    NumberAnimation {
+                        duration: Theme.time(240)
+                        easing.bezierCurve: Theme.highlightCurve
+                    }
+                }
             }
             Repeater {
-                model: root.devices
+                model: choice.modes
 
-                Line {
-                    id: device
-
+                Pill {
+                    required property int index
                     required property var modelData
-                    readonly property bool canSend: root.basket !== null && !root.basket.secret
 
-                    height: 52
-
-                    About {
-                        accent: Theme.link
-                        more: device.modelData.address + (device.modelData.encrypted ? "" : " · " + qsTr("Not encrypted"))
-                        path: device.modelData.kind === "mobile" ? "M5 1.500h6v13H5zM7.500 12.500h1" : "M3 3h10v7H3zM8 10v3m-3 0h6"
-                        title: device.modelData.name
-                        width: parent.width - 100
-                    }
-                    Button {
-                        Accessible.name: qsTr("Send to %1").arg(device.modelData.name)
-                        enabled: device.canSend
-                        opacity: device.canSend ? 1 : 0.4
-                        strong: device.canSend
-                        text: qsTr("Send")
-                        width: 76
-                        x: parent.width - width - 12
-                        y: 12
-
-                        onClicked: if (device.canSend)
-                            Ui.call({
-                                do: "sharesend",
-                                to: device.modelData.fingerprint
-                            })
-                    }
-                }
-            }
-            Label {
-                height: root.isLong ? 54 : 30
-                color: Theme.second
-                size: 12
-                text: root.isLong ? qsTr("No device found yet. Open LocalSend on the other device, in the same network. If this computer has a firewall, it has to allow port 53317 for TCP and UDP.") : qsTr("Looking for devices with LocalSend…")
-                verticalAlignment: Text.AlignTop
-                visible: root.isAlone && !root.share.trouble
-                width: parent.width - 16
-                wrapMode: Text.Wrap
-                x: 8
-            }
-            Label {
-                color: Theme.strong
-                height: visible ? 36 : 0
-                size: 12
-                text: root.share.trouble ? qsTr("Sharing doesn't work now: %1").arg(root.share.trouble) : ""
-                verticalAlignment: Text.AlignTop
-                visible: text !== ""
-                width: parent.width - 16
-                wrapMode: Text.Wrap
-                x: 8
-            }
-
-            Head {
-                text: qsTr("Receive")
-            }
-            Line {
-                height: 104
-
-                Row {
-                    spacing: 6
-                    x: parent.width - width - 12
-                    y: 12
-
-                    Repeater {
-                        model: [["off", qsTr("Off")], ["minutes", qsTr("10 minutes")], ["always", qsTr("Always")]]
-
-                        Button {
-                            required property var modelData
-
-                            Accessible.checked: strong
-                            Accessible.role: Accessible.RadioButton
-                            strong: root.share.mode === modelData[0]
-                            text: modelData[1]
-                            width: 92
-
-                            onClicked: Ui.call({
-                                do: "sharemode",
-                                mode: modelData[0]
-                            })
-                        }
-                    }
-                }
-                Label {
-                    height: 18
-                    text: root.share.mode === "always" ? qsTr("Others can ask") : root.share.until ? qsTr("Others can ask until %1").arg(root.time(root.share.until)) : qsTr("Nobody can send to you")
-                    weight: 600
-                    width: parent.width - 330
-                    x: 14
-                    y: 10
-                }
-                Label {
-                    color: Theme.second
-                    height: 16
-                    size: 11
-                    text: qsTr("You accept each transfer first")
-                    width: parent.width - 330
-                    x: 14
-                    y: 30
-                }
-                Label {
-                    color: Theme.second
-                    height: 28
-                    size: 12
-                    text: qsTr("Your name there")
-                    width: 130
-                    x: 14
-                    y: 62
-                }
-                Rectangle {
+                    Accessible.checkable: true
+                    Accessible.checked: index === choice.current
+                    Accessible.role: Accessible.RadioButton
+                    activeFocusOnTab: true
+                    backHover: index === choice.current ? "transparent" : Theme.hover
                     border.color: Theme.focus
-                    border.width: called.activeFocus ? 2 : 0
-                    color: Theme.well
+                    border.width: activeFocus ? 2 : 0
                     height: 28
-                    radius: Theme.round(14)
-                    width: 220
-                    x: 150
-                    y: 62
+                    ink: index === choice.current ? Theme.strongInk : Theme.main
+                    text: modelData[1]
+                    weight: 600
+                    width: 90
+                    x: 3 + index * 90
+                    y: 3
 
-                    Input {
-                        id: called
-
-                        Accessible.name: qsTr("Your name there")
-                        activeFocusOnTab: true
-                        clip: true
-                        color: Theme.main
-                        font.family: Theme.sans
-                        font.pixelSize: Theme.px(13)
-                        height: parent.height
-                        maximumLength: 40
-                        text: root.share.wishedName ?? ""
-                        width: parent.width - 24
-                        x: 12
-
-                        onEditingFinished: if (text.trim() !== (root.share.wishedName ?? ""))
-                            Ui.call({
-                                do: "sharename",
-                                name: text
-                            })
-                    }
-                    Label {
-                        color: Theme.second
-                        height: parent.height
-                        text: root.share.name ?? ""
-                        visible: called.text === ""
-                        width: parent.width - 24
-                        x: 12
-                    }
+                    Keys.onReturnPressed: clicked()
+                    Keys.onSpacePressed: clicked()
+                    onClicked: Ui.call({
+                        do: "sharemode",
+                        mode: modelData[0]
+                    })
                 }
-            }
-            Label {
-                color: Theme.second
-                height: 36
-                size: 12
-                text: qsTr("Another app here, probably LocalSend, uses the port that is meant for this, so some devices may not find Vstack.")
-                verticalAlignment: Text.AlignTop
-                visible: root.share.usual === false
-                width: parent.width - 16
-                wrapMode: Text.Wrap
-                x: 8
             }
         }
     }

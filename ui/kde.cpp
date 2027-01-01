@@ -165,6 +165,9 @@ QIcon systemIcon(const QString &path) { return path.startsWith(u'/') ? QIcon(pat
 
 void languageChanged() {}
 
+// The desktop's portal does. See session.rs.
+bool pickFiles(QWindow *, std::function<void(QStringList)>) { return false; }
+
 void comeToFront(QWindow *window) { window->requestActivate(); }
 
 bool canBlur() { return KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind); }

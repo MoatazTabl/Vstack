@@ -1357,6 +1357,7 @@ dependencies = [
  "rustix",
  "vstack-app",
  "vstack-ipc",
+ "vstack-logic",
  "vstack-traffic",
  "zbus",
 ]

@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QElapsedTimer>
+#include <QFileDialog>
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QIcon>
@@ -75,6 +76,17 @@ void placeOnScreen(QWindow *window, QScreen *screen, QPoint place) {
     window->setScreen(screen);
     window->setPosition(screen->geometry().topLeft() + place);
     adjustWindow(window, true);
+}
+
+bool pickFiles(QWindow *window, std::function<void(QStringList)> answer) {
+    auto *dialog = new QFileDialog(nullptr, QCoreApplication::translate("", "Choose files to send"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setFileMode(QFileDialog::ExistingFiles);
+    dialog->winId(); // or there is no window yet
+    dialog->windowHandle()->setTransientParent(window);
+    QObject::connect(dialog, &QFileDialog::filesSelected, window, std::move(answer));
+    dialog->open();
+    return true;
 }
 
 // We have the focus, so any window may come to the front.

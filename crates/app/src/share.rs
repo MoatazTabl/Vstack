@@ -10,8 +10,8 @@ use std::thread;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vstack_logic::files;
 use vstack_logic::share::{Device, End, INCOMING, Order, Told, numbered};
+use vstack_logic::{files, shelf};
 
 use crate::settings::Settings;
 use crate::shelf::image_name;
@@ -52,6 +52,14 @@ pub enum Mode {
     Always,
 }
 
+/// Where the devices can be seen: in the window that sends something, or on the page with all of this.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Window,
+    Page,
+}
+
 /// What waits until the user picks a device.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Load {
@@ -67,19 +75,26 @@ struct Basket {
 
 struct Transfer {
     id: u64,
-    /// The name of the other device.
+    /// The fingerprint of the device that gets it, and its name or that of the one it comes from.
+    to: String,
     with: String,
+    /// What was sent together, so that a device shows how that goes and not something older.
+    round: u64,
+    /// Whether the card about something that comes was put away.
+    is_hidden: bool,
     title: String,
     state: State,
     done: u64,
     bytes: u64,
     /// To send it again with a PIN.
-    again: Option<(String, Load)>,
+    again: Option<Load>,
     /// Whether it was sent with one already.
     had_pin: bool,
     /// What someone wants to send, if it is only a text.
     text: Option<String>,
     paths: Vec<String>,
+    /// Where it went in the end.
+    note: String,
 }
 
 #[derive(PartialEq)]
@@ -103,27 +118,32 @@ impl Transfer {
         matches!(self.state, State::Asks | State::Waits | State::Moves)
     }
 
-    fn shown(&self) -> Value {
+    fn is_over(&self) -> bool {
+        matches!(self.state, State::Over(_))
+    }
+
+    fn shown(&self, round: u64) -> Value {
         let (state, text) = match &self.state {
             State::Asks => ("asks", String::new()),
-            State::Waits => ("waits", tr!("Waiting until it is accepted there").into()),
+            State::Waits => ("waits", tr!("Waiting…").into()),
             State::Moves => ("moves", tr!("%1 of %2", files::size(self.done), files::size(self.bytes))),
-            State::Pin(false) => ("pin", tr!("It wants the PIN that is set there").into()),
-            State::Pin(true) => ("pin", tr!("That was not the right PIN").into()),
-            State::Over(Ok(())) if self.is_incoming() => ("done", tr!("Received").into()),
+            State::Pin(false) => ("pin", tr!("Wants a PIN").into()),
+            State::Pin(true) => ("pin", tr!("Wrong PIN").into()),
+            State::Over(Ok(())) if self.is_incoming() => ("done", self.note.clone()),
             State::Over(Ok(())) => ("done", tr!("Sent").into()),
             State::Over(Err(reason)) => ("failed", reason.clone()),
         };
         let part = if self.bytes == 0 { 0.0 } else { self.done as f64 / self.bytes as f64 };
-        json!({"id": self.id, "incoming": self.is_incoming(), "with": self.with, "title": self.title,
-            "state": state, "text": text, "part": part, "preview": self.text, "canShow": !self.paths.is_empty()})
+        json!({"id": self.id, "incoming": self.is_incoming(), "to": self.to, "with": self.with,
+            "title": self.title, "state": state, "text": text, "part": part, "preview": self.text,
+            "paths": files_shown(&self.paths), "size": files::size(self.bytes), "now": self.round == round || self.runs()})
     }
 }
 
 /// Something came, and has to be put where it belongs.
 pub enum Came {
-    Files { from: String, paths: Vec<String> },
-    Text { from: String, text: String },
+    Files { id: u64, paths: Vec<String> },
+    Text { id: u64, from: String, text: String },
 }
 
 pub struct Share {
@@ -132,7 +152,7 @@ pub struct Share {
     number: u64,
     /// Nothing while it isn't needed.
     orders: Option<Sender<Order>>,
-    is_visible: bool,
+    seen: Vec<Place>,
     mode: Mode,
     /// Of `Mode::Minutes`, in seconds since 1970.
     until: Option<u64>,
@@ -147,6 +167,9 @@ pub struct Share {
     /// The newest first.
     transfers: Vec<Transfer>,
     next: u64,
+    round: u64,
+    /// The device that got something last comes first.
+    last: String,
 }
 
 impl Share {
@@ -156,7 +179,7 @@ impl Share {
             mailbox,
             number: 0,
             orders: None,
-            is_visible: false,
+            seen: Vec::new(),
             mode: if settings.share_always { Mode::Always } else { Mode::Off },
             until: None,
             wished_name: settings.share_name.clone(),
@@ -167,24 +190,30 @@ impl Share {
             basket: None,
             transfers: Vec::new(),
             next: 1,
+            round: 0,
+            last: settings.share_last.clone(),
         };
         share.settle();
         share
     }
 
-    /// Whether the user sees all of this anyway.
-    pub fn is_visible(&self) -> bool {
-        self.is_visible
+    /// The device that got something last.
+    pub fn last(&self) -> &str {
+        &self.last
     }
 
-    /// Whether something goes on that would end with this program.
-    pub fn is_busy(&self) -> bool {
+    fn is_busy(&self) -> bool {
         self.mode != Mode::Off || self.transfers.iter().any(Transfer::runs)
+    }
+
+    /// Whether something goes on, or is shown, that would end with this program.
+    pub fn needs_us(&self) -> bool {
+        self.is_busy() || self.transfers.iter().any(|transfer| transfer.is_incoming() && !transfer.is_hidden)
     }
 
     /// Start `vstack-net` if it is needed now, or end it if it isn't any more.
     fn settle(&mut self) {
-        let is_needed = self.is_visible || self.is_busy();
+        let is_needed = !self.seen.is_empty() || self.is_busy();
         if !is_needed {
             self.stop();
         } else if self.orders.is_none() {
@@ -244,7 +273,7 @@ impl Share {
         });
         self.orders = Some(orders);
         self.order(Order::Hello { name: self.wished_name.clone(), identity, downloads });
-        if self.is_visible {
+        if !self.seen.is_empty() {
             self.order(Order::Look { on: true });
         }
         if self.mode != Mode::Off {
@@ -263,15 +292,22 @@ impl Share {
         self.order(Order::Receive { on: self.mode != Mode::Off, seconds });
     }
 
-    /// The page with the devices can be seen, or not any more.
-    pub fn show(&mut self, visible: bool) {
-        if visible != self.is_visible {
-            self.is_visible = visible;
-            let runs = self.orders.is_some();
-            self.settle();
-            if runs {
-                self.order(Order::Look { on: visible });
+    /// The devices can be seen there, or not any more.
+    pub fn show(&mut self, place: Place, visible: bool) {
+        let looked = !self.seen.is_empty();
+        self.seen.retain(|&seen| seen != place);
+        if visible {
+            self.seen.push(place);
+        } else {
+            self.round += 1;
+            if place == Place::Window {
+                self.basket = None;
             }
+        }
+        let (looks, runs) = (!self.seen.is_empty(), self.orders.is_some());
+        self.settle();
+        if runs && looks != looked {
+            self.order(Order::Look { on: looks });
         }
     }
 
@@ -297,12 +333,7 @@ impl Share {
     /// Something should be sent, but it isn't known where to yet.
     pub fn put(&mut self, load: Load, is_secret: bool) {
         self.basket = Some(Basket { load, is_secret });
-        // What has ended makes room for the devices.
-        self.transfers.retain(|transfer| !matches!(transfer.state, State::Over(_)));
-    }
-
-    pub fn empty(&mut self) {
-        self.basket = None;
+        self.round += 1;
     }
 
     /// The user wants to send it, although it looks like a password.
@@ -312,21 +343,33 @@ impl Share {
         }
     }
 
-    pub fn send(&mut self, to: &str) {
+    /// Send this, or what waits. That can go to several devices, one after another.
+    pub fn send(&mut self, to: &str, load: Option<Load>) {
         let Some(device) = self.devices.iter().find(|device| device.fingerprint == to) else { return };
-        let Some(basket) = self.basket.take_if(|basket| !basket.is_secret) else { return };
+        let waits =
+            || self.basket.as_ref().filter(|basket| !basket.is_secret).map(|basket| basket.load.clone());
+        let Some(load) = load.or_else(waits) else { return };
+        // A second click while it is sent.
+        if self.transfers.iter().any(|transfer| transfer.to == to && transfer.runs()) {
+            return;
+        }
         let transfer = Transfer {
             id: self.next,
+            to: to.into(),
             with: device.name.clone(),
-            title: title(&basket.load),
+            round: self.round,
+            is_hidden: false,
+            title: title(&load),
             state: State::Waits,
             done: 0,
             bytes: 0,
-            again: Some((to.into(), basket.load)),
+            again: Some(load),
             had_pin: false,
             text: None,
             paths: Vec::new(),
+            note: String::new(),
         };
+        self.last = to.into();
         self.next += 1;
         self.transfers.insert(0, transfer);
         self.go(self.next - 1, None);
@@ -339,7 +382,8 @@ impl Share {
 
     fn go(&mut self, id: u64, pin: Option<String>) {
         let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) else { return };
-        let Some((to, load)) = transfer.again.clone() else { return };
+        let Some(load) = transfer.again.clone() else { return };
+        let to = transfer.to.clone();
         transfer.state = State::Waits;
         transfer.had_pin = pin.is_some();
         let (files, text) = match load {
@@ -360,10 +404,25 @@ impl Share {
         self.settle();
     }
 
+    /// Put the card about something that came away, with those before it that have ended.
+    pub fn hide(&mut self, id: u64) {
+        for transfer in &mut self.transfers {
+            transfer.is_hidden |= transfer.id == id || transfer.is_over();
+        }
+    }
+
+    /// Say where something that came is now.
+    pub fn note(&mut self, id: u64, note: String) {
+        if let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) {
+            transfer.note = note;
+        }
+    }
+
     pub fn answer(&mut self, id: u64, accept: bool) {
         let asks = |transfer: &&mut Transfer| transfer.id == id && transfer.state == State::Asks;
         if let Some(transfer) = self.transfers.iter_mut().find(asks) {
             transfer.state = State::Moves;
+            transfer.is_hidden = !accept;
             self.order(Order::Answer { id, accept });
         }
     }
@@ -374,16 +433,16 @@ impl Share {
         transfer.map(|transfer| transfer.paths.clone()).unwrap_or_default()
     }
 
-    /// Returns what came, and whether someone asks for something now.
-    pub fn hear(&mut self, number: u64, told: Option<Told>) -> (Option<Came>, bool) {
+    /// Returns what came.
+    pub fn hear(&mut self, number: u64, told: Option<Told>) -> Option<Came> {
         if number != self.number || self.orders.is_none() {
-            return (None, false); // from one that was ended
+            return None; // from one that was ended
         }
         let Some(told) = told else {
             self.lose();
-            return (None, false);
+            return None;
         };
-        let mut result = (None, false);
+        let mut came = None;
         match told {
             Told::Ready { name, usual } => (self.name, self.has_usual_port) = (name, Some(usual)),
             Told::Unready { reason } => self.trouble = reason,
@@ -392,14 +451,17 @@ impl Share {
             Told::Devices { devices } => self.devices = devices,
             Told::Asked { id, from, names, count, bytes, text } => {
                 let title = match &text {
-                    Some(_) => tr!("A text").into(),
-                    None if count == 1 => format!("{}, {}", names.concat(), files::size(bytes)),
-                    None => format!("{}, {}", words::count("%n files", count as u64), files::size(bytes)),
+                    Some(_) => tr!("Text").into(),
+                    None if count == 1 => names.concat(),
+                    None => words::count("%n files", count as u64),
                 };
                 let state = State::Asks;
                 let transfer = Transfer {
                     id,
+                    to: String::new(),
                     with: from,
+                    round: 0,
+                    is_hidden: false,
                     title,
                     state,
                     done: 0,
@@ -408,9 +470,9 @@ impl Share {
                     had_pin: false,
                     text,
                     paths: Vec::new(),
+                    note: files::size(bytes),
                 };
                 self.transfers.insert(0, transfer);
-                result.1 = true;
             }
             Told::Refused { from, bytes } => system().notify(&tr!(
                 "%1 wanted to send %2, but there is not enough room for it.",
@@ -426,14 +488,14 @@ impl Share {
                     (transfer.done, transfer.bytes) = (done, bytes);
                 }
             }
-            Told::Ended { id, how, paths } => result.0 = self.end(id, how, paths),
+            Told::Ended { id, how, paths } => came = self.end(id, how, paths),
         }
         self.settle();
-        result
+        came
     }
 
     fn end(&mut self, id: u64, how: End, paths: Vec<PathBuf>) -> Option<Came> {
-        let is_visible = self.is_visible;
+        let is_seen = !self.seen.is_empty();
         let transfer = self.transfers.iter_mut().find(|transfer| transfer.id == id)?;
         let from = transfer.with.clone();
         transfer.state = match how {
@@ -448,14 +510,12 @@ impl Share {
             transfer.paths = paths.iter().map(|path| path.to_string_lossy().replace('\\', "/")).collect();
             let text = transfer.text.take().filter(|_| transfer.state == State::Over(Ok(())));
             came = match text {
-                Some(text) => Some(Came::Text { from, text }),
+                Some(text) => Some(Came::Text { id, from, text }),
                 // Also those that came before the rest failed.
-                None if !transfer.paths.is_empty() => {
-                    Some(Came::Files { from, paths: transfer.paths.clone() })
-                }
+                None if !transfer.paths.is_empty() => Some(Came::Files { id, paths: transfer.paths.clone() }),
                 None => None,
             };
-        } else if !is_visible {
+        } else if !is_seen {
             match &transfer.state {
                 State::Over(Ok(())) => system().notify(&tr!("%1 was sent to %2.", transfer.title, from)),
                 State::Over(Err(reason)) => {
@@ -466,8 +526,8 @@ impl Share {
         }
         let mut old = 0;
         self.transfers.retain(|transfer| {
-            old += usize::from(matches!(transfer.state, State::Over(_)));
-            old <= OLD || !matches!(transfer.state, State::Over(_))
+            old += usize::from(transfer.is_over());
+            old <= OLD || !transfer.is_over()
         });
         came
     }
@@ -488,22 +548,42 @@ impl Share {
 
     pub fn shown(&self) -> Value {
         let basket = self.basket.as_ref().map(|basket| {
-            let more = match &basket.load {
-                Load::Files(paths) => paths.iter().map(|path| name(path)).collect::<Vec<_>>().join(", "),
-                Load::Text(_) if basket.is_secret => String::new(),
-                Load::Text(text) => text.chars().take(SHOWN).collect(),
+            let (paths, more) = match &basket.load {
+                Load::Files(paths) => (&paths[..], size(paths)),
+                Load::Text(_) if basket.is_secret => (&[][..], String::new()),
+                Load::Text(text) => (&[][..], text.chars().take(SHOWN).collect()),
             };
-            json!({"title": title(&basket.load), "more": more, "secret": basket.is_secret})
+            let is_files = matches!(basket.load, Load::Files(_));
+            json!({"title": title(&basket.load), "more": more, "secret": basket.is_secret, "files": is_files,
+                "paths": files_shown(paths)})
         });
-        let transfers: Vec<Value> = self.transfers.iter().map(Transfer::shown).collect();
+        let transfers: Vec<Value> =
+            self.transfers.iter().map(|transfer| transfer.shown(self.round)).collect();
+        // All of it went where it should, so the window isn't needed any more.
+        let mut sent =
+            self.transfers.iter().filter(|transfer| transfer.round == self.round && !transfer.is_incoming());
+        let is_sent = self.basket.is_some()
+            && sent.clone().next().is_some()
+            && sent.all(|transfer| transfer.state == State::Over(Ok(())));
+        // One question at a time, or else how the last one goes.
+        let mut cards: Vec<_> =
+            self.transfers.iter().filter(|transfer| transfer.is_incoming() && !transfer.is_hidden).collect();
+        cards.sort_by_key(|transfer| match transfer.state {
+            State::Asks => 0,
+            State::Over(_) => 2,
+            _ => 1,
+        });
+        let card = cards.first().map(|transfer| transfer.shown(self.round));
+        let mut devices: Vec<_> = self.devices.iter().collect();
+        devices.sort_by_key(|device| device.fingerprint != self.last);
         let mode = match self.mode {
             Mode::Off => "off",
             Mode::Minutes => "minutes",
             Mode::Always => "always",
         };
         json!({"mode": mode, "until": self.until, "name": self.name, "wishedName": self.wished_name,
-            "usual": self.has_usual_port.unwrap_or(true), "trouble": self.trouble, "devices": self.devices,
-            "basket": basket, "transfers": transfers})
+            "usual": self.has_usual_port.unwrap_or(true), "trouble": self.trouble, "devices": devices,
+            "basket": basket, "transfers": transfers, "sent": is_sent, "card": card})
     }
 }
 
@@ -517,8 +597,21 @@ fn title(load: &Load) -> String {
             [path] => name(path).into(),
             _ => words::count("%n files", paths.len() as u64),
         },
-        Load::Text(_) => tr!("A text").into(),
+        Load::Text(_) => tr!("Text").into(),
     }
+}
+
+/// The first ones, to draw them.
+fn files_shown(paths: &[String]) -> Vec<Value> {
+    let file = |path: &String| json!({"uri": shelf::uri(path), "picture": files::is_picture(path)});
+    paths.iter().take(3).map(file).collect()
+}
+
+/// Of all files together. Nothing if there is a folder, which would take time to measure.
+fn size(paths: &[String]) -> String {
+    let sizes =
+        paths.iter().map(|path| fs::metadata(path).ok().filter(fs::Metadata::is_file).map(|file| file.len()));
+    sizes.sum::<Option<u64>>().map(files::size).unwrap_or_default()
 }
 
 /// Why it didn't work, or nothing.
@@ -526,12 +619,12 @@ fn reason(how: End, is_incoming: bool) -> Option<String> {
     Some(match how {
         End::Done => return None,
         End::Declined if is_incoming => tr!("Declined").into(),
-        End::Declined => tr!("The other device declined, or doesn't receive now").into(),
+        End::Declined => tr!("Declined, or it doesn't receive now").into(),
         End::Cancelled => tr!("Cancelled").into(),
-        End::Busy => tr!("The other device is busy with something else").into(),
-        End::Pin => tr!("The other device wants a PIN").into(),
-        End::Unreachable => tr!("The device can't be reached any more").into(),
-        End::Stranger => tr!("Another device answered there, so nothing was sent").into(),
+        End::Busy => tr!("Busy with something else").into(),
+        End::Pin => tr!("Wants a PIN").into(),
+        End::Unreachable => tr!("Can't be reached any more").into(),
+        End::Stranger => tr!("Another device answered, so nothing was sent").into(),
         End::Stopped => tr!("The other device stopped").into(),
         End::TooMany => tr!("Those are too many files. Make a zip of them first").into(),
         End::Unreadable(name) => tr!("This can't be read: %1", name),
@@ -586,7 +679,8 @@ mod tests {
         let mut share = Share::new(Mailbox(mpsc::channel().0), &Settings::default());
         let (orders, told) = mpsc::channel();
         share.orders = Some(orders);
-        share.is_visible = true;
+        share.show(Place::Window, true);
+        assert!(matches!(told.try_recv(), Ok(Order::Look { on: true })));
         let fingerprint = "AB".to_string();
         let device = Device {
             fingerprint,
@@ -607,24 +701,29 @@ mod tests {
     fn a_password_is_only_sent_after_another_question() {
         let (mut share, told) = share();
         share.put(Load::Text("secret".into()), true);
-        share.send("AB");
+        share.send("AB", None);
         assert!(told.try_recv().is_err() && share.shown()["basket"]["more"] == "");
         share.allow();
-        share.send("unknown");
+        share.send("unknown", None);
         assert!(told.try_recv().is_err());
-        share.send("AB");
+        share.send("AB", None);
         assert!(
             matches!(told.try_recv(), Ok(Order::Send { id: 1, text: Some(text), .. }) if text == "secret")
         );
-        assert_eq!((&share.shown()["basket"], state(&share)), (&Value::Null, json!("waits")));
+        assert_eq!((state(&share), &share.shown()["sent"]), (json!("waits"), &json!(false)));
+        // A second click doesn't send it twice.
+        share.send("AB", None);
+        assert!(told.try_recv().is_err());
+        share.hear(0, Some(Told::Ended { id: 1, how: End::Done, paths: Vec::new() }));
+        assert_eq!((share.last(), &share.shown()["sent"]), ("AB", &json!(true)));
     }
 
     #[test]
     fn a_pin_can_be_tried_again() {
         let (mut share, told) = share();
         share.put(Load::Files(vec!["/a/b.txt".into()]), false);
-        share.send("AB");
-        for text in ["It wants the PIN that is set there", "That was not the right PIN"] {
+        share.send("AB", None);
+        for text in ["Wants a PIN", "Wrong PIN"] {
             share.hear(0, Some(Told::Ended { id: 1, how: End::Pin, paths: Vec::new() }));
             assert_eq!((state(&share), &share.shown()["transfers"][0]["text"]), (json!("pin"), &json!(text)));
             share.send_with(1, "1234".into());
@@ -636,9 +735,10 @@ mod tests {
         assert_eq!(pins, [None, Some("1234".into()), Some("1234".into())]);
         share.hear(0, Some(Told::Ended { id: 1, how: End::Done, paths: Vec::new() }));
         assert_eq!(state(&share), "done");
-        // Something new makes room for the devices.
+        // The device shows only how the newest thing goes.
+        assert_eq!(share.shown()["transfers"][0]["now"], true);
         share.put(Load::Text("a".into()), false);
-        assert_eq!(share.shown()["transfers"], json!([]));
+        assert_eq!(share.shown()["transfers"][0]["now"], false);
     }
 
     #[test]
@@ -652,17 +752,25 @@ mod tests {
             bytes: 2,
             text: Some("hi".into()),
         };
-        assert!(share.hear(0, Some(asked(INCOMING))).1);
+        share.hear(0, Some(asked(INCOMING)));
+        assert_eq!(share.shown()["card"]["state"], "asks");
         share.answer(INCOMING, false);
         assert!(matches!(told.try_recv(), Ok(Order::Answer { id: INCOMING, accept: false })));
         let ended = |id, how| Some(Told::Ended { id, how, paths: Vec::new() });
-        assert!(share.hear(0, ended(INCOMING, End::Declined)).0.is_none());
+        assert!(share.hear(0, ended(INCOMING, End::Declined)).is_none());
         share.hear(0, Some(asked(INCOMING + 1)));
         share.answer(INCOMING + 1, true);
         // From one that ended before.
-        assert!(share.hear(7, ended(INCOMING + 1, End::Done)).0.is_none());
-        let came = share.hear(0, ended(INCOMING + 1, End::Done)).0;
+        assert!(share.hear(7, ended(INCOMING + 1, End::Done)).is_none());
+        let came = share.hear(0, ended(INCOMING + 1, End::Done));
         assert!(matches!(came, Some(Came::Text { text, .. }) if text == "hi"));
+        // What was declined has no card, and a question comes before what has ended.
+        assert_eq!((&share.shown()["card"]["state"], share.needs_us()), (&json!("done"), true));
+        share.hear(0, Some(asked(INCOMING + 2)));
+        assert_eq!(share.shown()["card"]["id"], INCOMING + 2);
+        share.answer(INCOMING + 2, false);
+        share.hide(INCOMING + 1);
+        assert_eq!(share.shown()["card"], Value::Null);
     }
 
     #[test]
@@ -670,15 +778,15 @@ mod tests {
         let (mut share, told) = share();
         share.receive(Mode::Minutes);
         assert!(matches!(told.try_recv(), Ok(Order::Receive { on: true, seconds: Some(600) })));
-        share.show(false);
+        share.show(Place::Window, false);
         assert!(share.orders.is_some() && share.is_busy());
         share.hear(0, Some(Told::Receiving { on: false, until: None }));
         assert!(share.orders.is_none() && !share.is_busy(), "the ten minutes are over");
 
         let (mut share, _told) = self::share();
         share.put(Load::Text("a".into()), false);
-        share.send("AB");
-        share.show(false);
+        share.send("AB", None);
+        share.show(Place::Window, false);
         assert!(share.orders.is_some(), "something is still sent");
         share.hear(0, None);
         assert!(share.orders.is_none() && !share.is_busy(), "it ended by itself");

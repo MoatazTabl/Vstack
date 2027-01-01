@@ -87,19 +87,7 @@ Item {
     height: 726
     width: 1020
 
-    // Something else wants a page to be seen.
-    function turn(): void {
-        const wanted = pages.findIndex(({id}) => id === Ui.page);
-        if (Ui.page)
-            Ui.page = "";
-        if (wanted >= 0)
-            page = wanted;
-    }
-
-    Component.onCompleted: {
-        forceActiveFocus();
-        turn();
-    }
+    Component.onCompleted: forceActiveFocus()
     onAreaChanged: Ui.resizeHome()
     // What had it may be gone, and the keys of the window have to work then.
     Window.onActiveFocusItemChanged: if (Window.activeFocusItem && Window.activeFocusItem === Window.contentItem)
@@ -123,14 +111,6 @@ Item {
         const first = seen === "system" ? "system" : "network";
         Ui.call({do: first, visible: seen === first});
         Ui.call({do: first === "system" ? "network" : "system", visible: false});
-    }
-
-    Connections {
-        function onPageChanged(): void {
-            root.turn();
-        }
-
-        target: Ui
     }
 
     Glass {
