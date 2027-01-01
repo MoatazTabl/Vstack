@@ -2,6 +2,7 @@
 //! belongs to a module is passed on to it.
 
 use crate::{tr, words};
+use std::path::Path;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -202,6 +203,16 @@ enum Call {
     ShareAnswer {
         id: u64,
         accept: bool,
+    },
+    /// Choose the folder for what comes, or for only one transfer, which is accepted then. The number of that is
+    /// never 0.
+    SharePickFolder {
+        id: u64,
+    },
+    /// It was chosen, or the downloads if it is empty.
+    ShareFolder {
+        id: u64,
+        path: String,
     },
     /// Put the card about something that came away.
     ShareHide {
@@ -466,6 +477,7 @@ impl App {
                 }
             }
             News::Share(number, told) => self.hear_share(number, told),
+            News::ShareFolder(id, path) => self.share_folder(id, path),
             News::ShareFiles(to, paths) => {
                 self.share_with(&to, (!paths.is_empty()).then_some(Load::Files(paths)))
             }
@@ -523,6 +535,7 @@ impl App {
                     share_always: self.settings.share_always,
                     share_name: std::mem::take(&mut self.settings.share_name),
                     share_last: std::mem::take(&mut self.settings.share_last),
+                    share_folder: std::mem::take(&mut self.settings.share_folder),
                     resource_history: self.settings.resource_history,
                     limits: self.settings.limits,
                     ..settings
@@ -621,16 +634,31 @@ impl App {
             }
             Call::SharePick { to } => {
                 let mailbox = self.mailbox.clone();
-                system().pick_files(Box::new(move |paths| {
-                    if !paths.is_empty() {
-                        mailbox.send(News::ShareFiles(to, paths));
-                    }
-                }));
+                system().pick_files(
+                    false,
+                    Box::new(move |paths| {
+                        if !paths.is_empty() {
+                            mailbox.send(News::ShareFiles(to, paths));
+                        }
+                    }),
+                );
             }
+            Call::SharePickFolder { id } => {
+                let mailbox = self.mailbox.clone();
+                system().pick_files(
+                    true,
+                    Box::new(move |paths| {
+                        if let Some(path) = paths.into_iter().next() {
+                            mailbox.send(News::ShareFolder(id, path));
+                        }
+                    }),
+                );
+            }
+            Call::ShareFolder { id, path } => self.share_folder(id, path),
             Call::ShareHide { id } => self.change_share(|share| share.hide(id)),
             Call::SharePin { id, pin } => self.change_share(|share| share.send_with(id, pin)),
             Call::ShareCancel { id } => self.change_share(|share| share.cancel(id)),
-            Call::ShareAnswer { id, accept } => self.change_share(|share| share.answer(id, accept)),
+            Call::ShareAnswer { id, accept } => self.change_share(|share| share.answer(id, accept, None)),
             Call::ShareShow { id } => {
                 let paths = self.share.as_ref().map(|share| share.paths(id)).unwrap_or_default();
                 if !paths.is_empty() {
@@ -860,6 +888,18 @@ impl App {
         }
     }
 
+    fn share_folder(&mut self, id: u64, path: String) {
+        if !path.is_empty() && !share::can_save_in(Path::new(&path)) {
+            return system().notify(&tr!("Files can't be saved in %1.", path));
+        }
+        if id != 0 {
+            return self.change_share(|share| share.answer(id, true, Some(path.into())));
+        }
+        self.change_share(|share| share.save_in(&path));
+        self.settings.share_folder = path;
+        self.save_settings();
+    }
+
     fn hear_share(&mut self, number: u64, told: Option<vstack_logic::share::Told>) {
         let Some(share) = &mut self.share else { return };
         let (id, note) = match share.hear(number, told) {
@@ -868,10 +908,11 @@ impl App {
                 Some(saved) => {
                     saved.shelf.add_files(&paths);
                     saved.save();
+                    let note = share.came_to(&paths, true);
                     self.show_shelf(false);
-                    (id, tr!("In Downloads and on the shelf").into())
+                    (id, note)
                 }
-                None => (id, tr!("In Downloads").into()),
+                None => (id, share.came_to(&paths, false)),
             },
             None => (0, String::new()),
         };
@@ -892,7 +933,8 @@ impl App {
                 }
                 Ok(tr!("On your clipboard").to_string())
             }
-            (None, Ok(_)) => share::keep_text(text).map(|file| tr!("Saved as %1", file.display())),
+            (None, Ok(_)) => share::keep_text(text, &self.settings.share_folder)
+                .map(|file| tr!("Saved as %1", file.display())),
             (_, Err(error)) => Err(error),
         };
         kept.unwrap_or_else(|error| tr!("The text could not be saved: %1", error))

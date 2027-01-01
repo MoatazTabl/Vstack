@@ -78,13 +78,16 @@ void placeOnScreen(QWindow *window, QScreen *screen, QPoint place) {
     adjustWindow(window, true);
 }
 
-bool pickFiles(QWindow *window, std::function<void(QStringList)> answer) {
-    auto *dialog = new QFileDialog(nullptr, QCoreApplication::translate("", "Choose files to send"));
+bool pickFiles(QWindow *window, bool folder, std::function<void(QStringList)> answer) {
+    auto *dialog = new QFileDialog(nullptr, folder ? QCoreApplication::translate("", "Choose where to save files")
+                                                   : QCoreApplication::translate("", "Choose files to send"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setFileMode(QFileDialog::ExistingFiles);
+    dialog->setFileMode(folder ? QFileDialog::Directory : QFileDialog::ExistingFiles);
+    dialog->setOption(QFileDialog::ShowDirsOnly, folder);
     dialog->winId(); // or there is no window yet
     dialog->windowHandle()->setTransientParent(window);
-    QObject::connect(dialog, &QFileDialog::filesSelected, window, std::move(answer));
+    // The card in the corner may be gone by then, and would take this with it.
+    QObject::connect(dialog, &QFileDialog::filesSelected, qApp, std::move(answer));
     dialog->open();
     return true;
 }

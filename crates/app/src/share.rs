@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -209,6 +209,8 @@ pub struct Share {
     transfers: Vec<Transfer>,
     next: u64,
     round: u64,
+    /// Where files go, or into the downloads if this is empty or isn't there.
+    folder: String,
     /// The device that got something last comes first.
     last: String,
 }
@@ -232,6 +234,7 @@ impl Share {
             transfers: Vec::new(),
             next: 1,
             round: 0,
+            folder: settings.share_folder.clone(),
             last: settings.share_last.clone(),
         };
         share.settle();
@@ -313,7 +316,8 @@ impl Share {
             let _ = reader.join();
         });
         self.orders = Some(orders);
-        self.order(Order::Hello { name: self.wished_name.clone(), identity, downloads });
+        let folder = self.folder();
+        self.order(Order::Hello { name: self.wished_name.clone(), identity, downloads, folder });
         if !self.seen.is_empty() {
             self.order(Order::Look { on: true });
         }
@@ -460,12 +464,40 @@ impl Share {
         }
     }
 
-    pub fn answer(&mut self, id: u64, accept: bool) {
+    fn folder(&self) -> Option<PathBuf> {
+        (!self.folder.is_empty()).then(|| PathBuf::from(&self.folder))
+    }
+
+    /// Files go there from now on, or into the downloads if it is empty.
+    pub fn save_in(&mut self, folder: &str) {
+        self.folder = folder.into();
+        self.order(Order::Save { folder: self.folder() });
+    }
+
+    /// What to tell about files that came.
+    pub fn came_to(&self, paths: &[String], on_shelf: bool) -> String {
+        let folder = paths.first().and_then(|path| Path::new(path).parent());
+        let downloads = system().folders().downloads.as_deref();
+        let is_missing = self.folder().is_some_and(|folder| !folder.is_dir());
+        let name = match folder {
+            _ if folder == downloads && is_missing => {
+                return tr!("In Downloads, because %1 is missing", name(&self.folder));
+            }
+            _ if folder == downloads => tr!("Downloads").into(),
+            // A disk on Windows has no name.
+            Some(folder) => folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned(),
+            None => String::new(),
+        };
+        if on_shelf { tr!("In %1 and on the shelf", name) } else { tr!("In %1", name) }
+    }
+
+    /// The folder is only for this one.
+    pub fn answer(&mut self, id: u64, accept: bool, folder: Option<PathBuf>) {
         let asks = |transfer: &&mut Transfer| transfer.id == id && transfer.state == State::Asks;
         if let Some(transfer) = self.transfers.iter_mut().find(asks) {
             transfer.state = State::Moves;
             transfer.is_hidden = !accept;
-            self.order(Order::Answer { id, accept });
+            self.order(Order::Answer { id, accept, folder });
         }
     }
 
@@ -522,6 +554,12 @@ impl Share {
                 from,
                 files::size(bytes)
             )),
+            Told::Full { id } => {
+                if let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) {
+                    transfer.state = State::Asks;
+                    system().notify(tr!("There is not enough room in that folder."));
+                }
+            }
             Told::Moving { id, done, bytes } => {
                 if let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) {
                     // Before it is accepted nothing is sent.
@@ -621,6 +659,9 @@ impl Share {
             _ => 1,
         });
         let card = cards.first().map(|transfer| transfer.shown(self.round));
+        let downloads = system().folders().downloads.as_deref();
+        let folder = self.folder().or_else(|| downloads.map(Path::to_path_buf)).unwrap_or_default();
+        let folder = files::shorten(&folder.to_string_lossy());
         let mut devices: Vec<_> = self.devices.iter().collect();
         devices.sort_by_key(|device| device.fingerprint != self.last);
         let mode = match self.mode {
@@ -629,7 +670,8 @@ impl Share {
             Mode::Always => "always",
         };
         json!({"mode": mode, "until": self.until, "name": self.name, "wishedName": self.wished_name,
-            "usual": self.has_usual_port.unwrap_or(true), "trouble": self.trouble, "devices": devices,
+            "usual": self.has_usual_port.unwrap_or(true), "trouble": self.trouble, "folder": folder, "ownFolder": !self.folder.is_empty(),
+            "noFolder": self.folder().is_some_and(|folder| !folder.is_dir()), "devices": devices,
             "basket": basket, "transfers": transfers, "sent": is_sent, "card": card})
     }
 }
@@ -652,6 +694,13 @@ fn title(load: &Load) -> String {
 fn files_shown(paths: &[String]) -> Vec<Value> {
     let file = |path: &String| json!({"uri": shelf::uri(path), "picture": files::is_picture(path)});
     paths.iter().take(3).map(file).collect()
+}
+
+/// Whether files can be made in there.
+pub fn can_save_in(folder: &Path) -> bool {
+    let file = folder.join(format!(".vstack-{}", std::process::id()));
+    let made = fs::OpenOptions::new().write(true).create_new(true).open(&file).is_ok();
+    made && fs::remove_file(file).is_ok()
 }
 
 /// Of all files together. Nothing if there is a folder, which would take time to measure.
@@ -689,8 +738,10 @@ pub fn keep_image(mime: &str, mut image: fs::File) -> io::Result<String> {
 }
 
 /// Save a text that came where files go.
-pub fn keep_text(text: &str) -> Result<PathBuf, String> {
-    let folder = system().folders().downloads.as_ref().ok_or("there is no folder for it")?;
+pub fn keep_text(text: &str, folder: &str) -> Result<PathBuf, String> {
+    let downloads = system().folders().downloads.as_deref();
+    let chosen = Some(Path::new(folder)).filter(|folder| folder.is_dir());
+    let folder = chosen.or(downloads).ok_or("there is no folder for it")?;
     fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     for number in 1..1000 {
         let name = "Text.txt".to_string();
@@ -802,12 +853,12 @@ mod tests {
         };
         share.hear(0, Some(asked(INCOMING)));
         assert_eq!(share.shown()["card"]["state"], "asks");
-        share.answer(INCOMING, false);
-        assert!(matches!(told.try_recv(), Ok(Order::Answer { id: INCOMING, accept: false })));
+        share.answer(INCOMING, false, None);
+        assert!(matches!(told.try_recv(), Ok(Order::Answer { id: INCOMING, accept: false, .. })));
         let ended = |id, how| Some(Told::Ended { id, how, paths: Vec::new() });
         assert!(share.hear(0, ended(INCOMING, End::Declined)).is_none());
         share.hear(0, Some(asked(INCOMING + 1)));
-        share.answer(INCOMING + 1, true);
+        share.answer(INCOMING + 1, true, None);
         // From one that ended before.
         assert!(share.hear(7, ended(INCOMING + 1, End::Done)).is_none());
         let came = share.hear(0, ended(INCOMING + 1, End::Done));
@@ -816,9 +867,40 @@ mod tests {
         assert_eq!((&share.shown()["card"]["state"], share.needs_us()), (&json!("done"), true));
         share.hear(0, Some(asked(INCOMING + 2)));
         assert_eq!(share.shown()["card"]["id"], INCOMING + 2);
-        share.answer(INCOMING + 2, false);
+        share.answer(INCOMING + 2, false, None);
         share.hide(INCOMING + 1);
         assert_eq!(share.shown()["card"], Value::Null);
+    }
+
+    #[test]
+    fn a_folder_without_room_asks_again() {
+        let (mut share, told) = share();
+        let names = vec!["a.txt".into()];
+        let asked = Told::Asked { id: INCOMING, from: "Phone".into(), names, count: 1, bytes: 2, text: None };
+        share.hear(0, Some(asked));
+        share.answer(INCOMING, true, Some("/small".into()));
+        assert!(
+            matches!(told.try_recv(), Ok(Order::Answer { folder: Some(folder), .. }) if folder == Path::new("/small"))
+        );
+        share.hear(0, Some(Told::Full { id: INCOMING }));
+        assert_eq!(share.shown()["card"]["state"], "asks");
+    }
+
+    #[test]
+    fn it_says_where_files_are() {
+        let (mut share, told) = share();
+        let folder = std::env::temp_dir().join(format!("vstack-came-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        assert!(can_save_in(&folder) && !can_save_in(&folder.join("none")));
+        let chosen = folder.to_string_lossy();
+        share.save_in(&chosen);
+        assert!(matches!(told.try_recv(), Ok(Order::Save { folder: Some(known) }) if known == folder));
+        assert_eq!(share.shown()["noFolder"], false);
+        assert_eq!(share.came_to(&[format!("{chosen}/a.txt")], false), format!("In {}", name(&chosen)));
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((&share.shown()["noFolder"], &share.shown()["ownFolder"]), (&json!(true), &json!(true)));
+        share.save_in("");
+        assert!(matches!(told.try_recv(), Ok(Order::Save { folder: None })));
     }
 
     #[test]

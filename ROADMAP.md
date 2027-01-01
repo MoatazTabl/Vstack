@@ -232,7 +232,7 @@ It also tidies itself: what another app took leaves, and the empty shelf closes.
 ## Milestone 8: LocalSend
 
 - Send a copy, or what is on the shelf, to any device with the LocalSend app.
-- Then receive: files land in Downloads and on the shelf, text on the clipboard.
+- Then receive: files land in Downloads, or in a folder that the user picks for all or for one transfer, and on the shelf, text on the clipboard.
 - While the module is on, others can ask to send something, from the start of Vstack. That can be limited to 10 minutes, or turned off. Every transfer has to be accepted.
 - Names of files are cleaned, the free space is checked first, and what was only half received is deleted.
 - A hidden password is never sent without asking.

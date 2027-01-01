@@ -106,8 +106,8 @@ pub trait System: Send + Sync {
     fn test_speed(&self, hear: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
         network::run_tester(hear)
     }
-    /// Let the user choose files. Only where Qt can't ask by itself.
-    fn pick_files(&self, _picked: Box<dyn FnOnce(Vec<String>) + Send>) {}
+    /// Let the user choose files, or one folder. Only where Qt can't ask by itself.
+    fn pick_files(&self, _folder: bool, _picked: Box<dyn FnOnce(Vec<String>) + Send>) {}
     /// Run `vstack-net share`. On a thread of its own.
     fn share(&self) -> Result<share::Link, String> {
         share::run().map_err(|error| error.to_string())
@@ -310,6 +310,8 @@ pub enum News {
     Share(u64, Option<vstack_logic::share::Told>),
     /// The user chose these files for a device.
     ShareFiles(String, Vec<String>),
+    /// The user chose this folder for what comes, or for only one transfer.
+    ShareFolder(u64, String),
     /// Where the mouse is on the whole desktop.
     Pointer(f64, f64, bool),
     /// The offer with this number was pasted.

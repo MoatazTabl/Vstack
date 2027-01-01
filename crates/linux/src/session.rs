@@ -61,9 +61,9 @@ pub fn open_link(address: String, token: String) {
     });
 }
 
-/// Let the user choose files in a window of the desktop.
-pub fn pick_files(picked: Box<dyn FnOnce(Vec<String>) + Send>) {
-    thread::spawn(move || match block_on(ask_for_files()) {
+/// Let the user choose files, or one folder, in a window of the desktop.
+pub fn pick_files(folder: bool, picked: Box<dyn FnOnce(Vec<String>) + Send>) {
+    thread::spawn(move || match block_on(ask_for_files(folder)) {
         Ok(paths) => picked(paths),
         Err(error) => {
             eprintln!("vstack: files can't be chosen: {error}");
@@ -73,7 +73,7 @@ pub fn pick_files(picked: Box<dyn FnOnce(Vec<String>) + Send>) {
 }
 
 /// Nothing if the user chose none.
-async fn ask_for_files() -> zbus::Result<Vec<String>> {
+async fn ask_for_files(folder: bool) -> zbus::Result<Vec<String>> {
     let (name, path) = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop");
     let connection = Connection::session().await?;
     // The answer can come before the call returns, so what it is called has to be known before.
@@ -84,9 +84,13 @@ async fn ask_for_files() -> zbus::Result<Vec<String>> {
     let request = format!("/org/freedesktop/portal/desktop/request/{own}/{token}");
     let request = Proxy::new(&connection, name, request, "org.freedesktop.portal.Request").await?;
     let mut answers = request.receive_signal("Response").await?;
-    let options =
-        HashMap::from([("handle_token", Variant::from(&token[..])), ("multiple", Variant::from(true))]);
-    let body = ("", tr!("Choose files to send"), options);
+    let options = HashMap::from([
+        ("handle_token", Variant::from(&token[..])),
+        ("multiple", Variant::from(!folder)),
+        ("directory", Variant::from(folder)),
+    ]);
+    let title = if folder { tr!("Choose where to save files") } else { tr!("Choose files to send") };
+    let body = ("", title, options);
     let interface = "org.freedesktop.portal.FileChooser";
     connection.call_method(Some(name), path, Some(interface), "OpenFile", &body).await?;
     let Some(answer) = answers.next().await else { return Ok(Vec::new()) };

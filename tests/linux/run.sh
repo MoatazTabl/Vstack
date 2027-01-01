@@ -860,7 +860,7 @@ if [ "${PART:-}" = share ]; then
     # On the card in the corner, and with one line of text
     accept=1172,106 accept_text=1172,129 decline_text=1012,129
     # On the page, where the window is as high as the screen
-    off=832,574 minutes=922,574
+    off=832,538 minutes=922,538
     stop
     mkdir -p ~/.config/vstack ~/other/in ~/Downloads
     echo '{"modules": {"clipboard": true, "shelf": true, "share": true}}' > ~/.config/vstack/settings.json
@@ -994,6 +994,21 @@ if [ "${PART:-}" = share ]; then
     look share-off
     press key 1 wait 1500
     expect 'without a reason to run it ends' 1 "$(helpers)"
+
+    # Into a folder that the user chose, and into Downloads while that is missing
+    stop
+    mkdir ~/chosen
+    echo "{\"modules\": {\"clipboard\": true, \"share\": true}, \"share_folder\": \"$HOME/chosen\"}" > ~/.config/vstack/settings.json
+    start
+    sleep 3
+    receive() { send "$1" "\"$HOME/other/photo.txt\"" null; sleep 1.5; press move $(at $accept) click wait 1000; until_told "\"ended\",\"id\":$1,"; }
+    receive 5
+    look share-chosen
+    expect 'files go into the folder that was chosen' 'from the phone' "$(cat ~/chosen/photo.txt)"
+    rm -r ~/chosen
+    receive 6
+    look share-missing
+    expect 'and into Downloads while that is missing' 2 "$(ls ~/Downloads | wc -l)"
     [ $desktop = kde ] || expect 'no page has a mistake' '' "$(grep 'qrc:' ~/vstack.log | sort | uniq -c)"
     exec 9>&-
     [ $failed = 1 ] && { tail -n 40 ~/vstack.log; tail -n 30 ~/other/told; }

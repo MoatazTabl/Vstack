@@ -654,8 +654,6 @@
 "Others can send to you. You accept first":"يمكن للآخرين الإرسال إليك بعد موافقتك",
 "Others can send to you until %1":"يمكن للآخرين الإرسال إليك حتى %1",
 "Choose files to send":"اختر ملفات لإرسالها",
-"In Downloads and on the shelf":"في التنزيلات وعلى الرف",
-"In Downloads":"في التنزيلات",
 "On your clipboard":"في حافظتك",
 "Waiting…":"بانتظار القبول…",
 "Wants a PIN":"يريد رمزًا",
@@ -669,5 +667,16 @@
 "If others can't find you, allow port 53317 in your firewall":"إن لم يجدك الآخرون، فاسمح بالمنفذ 53317 في جدار الحماية",
 "%1 s left":"بقي %1 ث",
 "%1 min left":"بقي %1 د",
-"%1 h %2 min left":"بقي %1 س و%2 د"
+"%1 h %2 min left":"بقي %1 س و%2 د",
+"In %1":"في %1",
+"In %1 and on the shelf":"في %1 وعلى الرف",
+"Downloads":"التنزيلات",
+"In Downloads, because %1 is missing":"في التنزيلات، لأن %1 غير موجود",
+"There is not enough room in that folder.":"لا توجد مساحة كافية في هذا المجلد.",
+"Files can't be saved in %1.":"لا يمكن حفظ الملفات في %1.",
+"Choose where to save files":"اختر مكان حفظ الملفات",
+"%1 is missing, so files go to Downloads":"%1 غير موجود، لذا تُحفظ الملفات في التنزيلات",
+"Files go to %1":"تُحفظ الملفات في %1",
+"Use Downloads":"استخدم التنزيلات",
+"Change":"تغيير"
 }

@@ -96,9 +96,15 @@ Item {
                 visible: root.state !== "done"
             }
             Tick {
+                id: tick
+
                 anchors.centerIn: parent
                 scale: 1.2
                 shown: root.state === "done" ? 1 : 0
+
+                transform: Flip {
+                    item: tick
+                }
             }
         }
         Thumb {
@@ -189,7 +195,9 @@ Item {
             y: 82
         }
         Row {
-            readonly property real half: (parent.width - 40) / 2
+            // A text has no folder.
+            readonly property bool saves: !root.words
+            readonly property real half: (parent.width - 40 - (saves ? 48 : 0)) / 2
 
             id: answers
 
@@ -204,6 +212,20 @@ Item {
                 width: answers.half
 
                 onClicked: root.answer(false)
+            }
+            Button {
+                Accessible.name: qsTr("Choose where to save files")
+                height: 32
+                visible: answers.saves
+                width: 40
+
+                onClicked: Ui.pickFolder(root.Window.window, root.card.id)
+
+                Icon {
+                    anchors.centerIn: parent
+                    path: "M1.500 3.500h4.500l1.500 2h7v8h-13z"
+                    size: 16
+                }
             }
             Button {
                 height: 32

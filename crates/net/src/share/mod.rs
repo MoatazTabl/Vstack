@@ -73,6 +73,8 @@ struct Hub {
     name: String,
     identity: Identity,
     downloads: PathBuf,
+    /// Where files go instead.
+    folder: Mutex<Option<PathBuf>>,
     /// Where we can be reached, or 0.
     port: AtomicU16,
     vstack: Mutex<Box<dyn Write + Send>>,
@@ -123,6 +125,11 @@ impl Hub {
             download: false,
             announce: None,
         }
+    }
+
+    /// Where files go. A disk that was chosen may be unplugged.
+    fn root(&self) -> PathBuf {
+        lock(&self.folder).clone().filter(|folder| folder.is_dir()).unwrap_or_else(|| self.downloads.clone())
     }
 
     fn is_looking(&self) -> bool {
@@ -200,7 +207,8 @@ impl Hub {
                 }
                 receive::cancel(self, id);
             }
-            Order::Answer { id, accept } => receive::decide(self, id, accept),
+            Order::Answer { id, accept, folder } => receive::decide(self, id, accept, folder),
+            Order::Save { folder } => *lock(&self.folder) = folder,
         }
     }
 
@@ -267,13 +275,14 @@ fn serve(from: impl Read, to: Box<dyn Write + Send>) -> io::Result<()> {
     let mut orders = BufReader::new(from)
         .lines()
         .map(|line| line.and_then(|line| serde_json::from_str::<Order>(&line).map_err(io::Error::other)));
-    let Some(Order::Hello { name, identity, downloads }) = orders.next().transpose()? else {
+    let Some(Order::Hello { name, identity, downloads, folder }) = orders.next().transpose()? else {
         return Err(io::ErrorKind::InvalidData.into());
     };
     let hub = Arc::new(Hub {
         name: alias(if name.trim().is_empty() { own_name() } else { name }.as_str()),
         identity: Identity::open(&identity).map_err(io::Error::other)?,
         downloads,
+        folder: Mutex::new(folder),
         port: AtomicU16::new(0),
         vstack: Mutex::new(to),
         devices: Mutex::default(),
@@ -283,6 +292,7 @@ fn serve(from: impl Read, to: Box<dyn Write + Send>) -> io::Result<()> {
         sends: Mutex::default(),
     });
     save::clean(&hub.downloads);
+    save::clean(&hub.root());
     match receive::listen(&hub) {
         Ok(port) => hub.tell(&Told::Ready { name: hub.name.clone(), usual: port == PORT }),
         Err(error) => hub.tell(&Told::Unready { reason: error.to_string() }),
@@ -302,11 +312,11 @@ fn serve(from: impl Read, to: Box<dyn Write + Send>) -> io::Result<()> {
     for sending in lock(&hub.sends).values() {
         sending.cancel();
     }
-    let session = lock(&hub.session).as_ref().map(|session| session.id);
-    if let Some(id) = session {
-        receive::cancel(&hub, id);
+    let session = lock(&hub.session).clone();
+    if let Some(session) = session {
+        receive::cancel(&hub, session.id);
         thread::sleep(Duration::from_millis(300)); // to tell the other device
-        save::clean(&hub.downloads);
+        save::clean(&session.root());
     }
     Ok(())
 }

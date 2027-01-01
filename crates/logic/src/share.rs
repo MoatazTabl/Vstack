@@ -27,8 +27,14 @@ pub enum Order {
         /// How others see this computer. Its own name if this is empty.
         name: String,
         identity: PathBuf,
+        /// Made if it isn't there.
         downloads: PathBuf,
+        /// Where files go instead, as long as it is there.
+        #[serde(default)]
+        folder: Option<PathBuf>,
     },
+    /// Files go there from now on, or into the downloads again.
+    Save { folder: Option<PathBuf> },
     /// Look for devices, or stop that.
     Look { on: bool },
     /// Let others ask whether they may send something, for so many seconds or until this changes.
@@ -45,7 +51,13 @@ pub enum Order {
     /// End a transfer in either direction.
     Cancel { id: u64 },
     /// Whether something may come.
-    Answer { id: u64, accept: bool },
+    Answer {
+        id: u64,
+        accept: bool,
+        /// Only for this one.
+        #[serde(default)]
+        folder: Option<PathBuf>,
+    },
 }
 
 /// What becomes of that.
@@ -84,6 +96,10 @@ pub enum Told {
     Refused {
         from: String,
         bytes: u64,
+    },
+    /// It was accepted, but there is no room in that folder, so it still needs an `Answer`.
+    Full {
+        id: u64,
     },
     /// So much of it has arrived.
     Moving {

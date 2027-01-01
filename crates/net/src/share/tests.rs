@@ -31,7 +31,7 @@ impl Computer {
         });
         let mut computer = Self { orders: Some(orders), told: receiver, downloads };
         let (downloads, identity) = (computer.downloads.join("in"), computer.downloads.join("identity"));
-        computer.order(&Order::Hello { name: name.into(), identity, downloads });
+        computer.order(&Order::Hello { name: name.into(), identity, downloads, folder: None });
         computer
     }
 
@@ -115,7 +115,7 @@ fn files_and_texts_arrive() {
         (names, bytes, text),
         (vec!["a.jpg".into(), "empty".into(), "large.bin".into()], 30_000_003, None)
     );
-    two.order(&Order::Answer { id, accept: true });
+    two.order(&Order::Answer { id, accept: true, folder: None });
     assert_eq!(one.ended(), (End::Done, Vec::new()));
     let (how, mut paths) = two.ended();
     paths.sort();
@@ -129,7 +129,7 @@ fn files_and_texts_arrive() {
     one.send(2, &to, Vec::new(), Some("مرحبا"));
     let (id, .., text) = two.asked();
     assert_eq!(text.as_deref(), Some("مرحبا"));
-    two.order(&Order::Answer { id, accept: true });
+    two.order(&Order::Answer { id, accept: true, folder: None });
     assert_eq!((one.ended().0, two.ended().0), (End::Done, End::Done));
 
     // Except for a long one
@@ -137,7 +137,7 @@ fn files_and_texts_arrive() {
     one.send(3, &to, Vec::new(), Some(&long));
     let (id, names, _, text) = two.asked();
     assert_eq!((names, text), (vec!["Text.txt".to_string()], None));
-    two.order(&Order::Answer { id, accept: true });
+    two.order(&Order::Answer { id, accept: true, folder: None });
     assert_eq!((one.ended().0, two.ended().0), (End::Done, End::Done));
     assert_eq!(fs::read_to_string(folder.join("Text.txt")).unwrap(), long);
 
@@ -145,7 +145,7 @@ fn files_and_texts_arrive() {
     let file = write(&one.downloads, "no.txt", 5);
     one.send(4, &to, vec![file.clone()], None);
     let (id, ..) = two.asked();
-    two.order(&Order::Answer { id, accept: false });
+    two.order(&Order::Answer { id, accept: false, folder: None });
     assert_eq!((one.ended().0, two.ended().0), (End::Declined, End::Declined));
     // or that nobody waits for any more
     one.send(5, &to, vec![file.clone()], None);
@@ -161,6 +161,38 @@ fn files_and_texts_arrive() {
 }
 
 #[test]
+fn files_go_where_the_user_wants() {
+    let (mut one, mut two) = (Computer::start("from"), Computer::start("into"));
+    two.order(&Order::Receive { on: true, seconds: None });
+    let to = one.find("into");
+    let file = write(&one.downloads, "a.txt", 5);
+    let (usual, other) = (two.downloads.join("usual"), two.downloads.join("other"));
+    fs::create_dir_all(&usual).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let mut came_to = |id, folder: Option<&PathBuf>| {
+        one.send(id, &to, vec![file.clone()], None);
+        let (id, ..) = two.asked();
+        two.order(&Order::Answer { id, accept: true, folder: folder.cloned() });
+        assert_eq!(one.ended().0, End::Done);
+        two.ended().1
+    };
+    assert_eq!(came_to(1, Some(&other)), [other.join("a.txt")]);
+    let downloads = came_to(2, None)[0].parent().unwrap().to_path_buf();
+    assert!(downloads.ends_with("in"), "the folder was only for one of them");
+    two.order(&Order::Save { folder: Some(usual.clone()) });
+    let mut came_to = |id| {
+        one.send(id, &to, vec![file.clone()], None);
+        let (id, ..) = two.asked();
+        two.order(&Order::Answer { id, accept: true, folder: None });
+        assert_eq!(one.ended().0, End::Done);
+        two.ended().1
+    };
+    assert_eq!(came_to(3), [usual.join("a.txt")]);
+    fs::remove_dir_all(&usual).unwrap();
+    assert_eq!(came_to(4), [downloads.join("a (2).txt")], "it isn't there any more");
+}
+
+#[test]
 fn half_a_file_is_deleted() {
     let (mut one, mut two) = (Computer::start("sends half"), Computer::start("gets half"));
     two.order(&Order::Receive { on: true, seconds: Some(600) });
@@ -171,7 +203,7 @@ fn half_a_file_is_deleted() {
     for (number, sender_cancels) in [(1, true), (2, false)] {
         one.send(number, &to, vec![huge.clone()], None);
         let (id, ..) = two.asked();
-        two.order(&Order::Answer { id, accept: true });
+        two.order(&Order::Answer { id, accept: true, folder: None });
         two.hear(|told| matches!(told, Told::Moving { done, .. } if done > 0).then_some(()));
         if sender_cancels {
             one.order(&Order::Cancel { id: number });

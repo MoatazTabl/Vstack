@@ -1041,10 +1041,19 @@ public:
     }
     /// Let the user choose files for a device. Returns false where something else has to ask.
     Q_INVOKABLE bool pickFiles(QWindow *window, const QString &device) {
-        return ::pickFiles(window, [this, device](const QStringList &paths) {
+        return ::pickFiles(window, false, [this, device](const QStringList &paths) {
             if (!paths.isEmpty())
                 emit filesPicked(device, paths);
         });
+    }
+    /// Let the user choose the folder for what comes, or for one transfer if this isn't 0.
+    Q_INVOKABLE void pickFolder(QWindow *window, qint64 id) {
+        const bool asks = ::pickFiles(window, true, [this, id](const QStringList &paths) {
+            if (!paths.isEmpty())
+                call({{"do", "sharefolder"}, {"id", id}, {"path", paths.first()}});
+        });
+        if (!asks)
+            call({{"do", "sharepickfolder"}, {"id", id}});
     }
     /// Show how Vstack works.
     Q_INVOKABLE void showWelcome(const QVariantMap &welcome) {

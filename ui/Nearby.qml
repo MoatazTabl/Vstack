@@ -219,9 +219,15 @@ Item {
                             visible: device.state !== "done"
                         }
                         Tick {
+                            id: tick
+
                             anchors.centerIn: parent
                             scale: 1.6
                             shown: device.state === "done" ? 1 : 0
+
+                            transform: Flip {
+                                item: tick
+                            }
 
                             Behavior on shown {
                                 NumberAnimation {

@@ -90,6 +90,13 @@ struct About {
     preview: Option<String>,
 }
 
+impl Session {
+    /// Where its files go.
+    pub fn root(&self) -> PathBuf {
+        lock(&self.folder).root().into()
+    }
+}
+
 /// Wait for others. Returns the port.
 pub fn listen(hub: &Arc<Hub>) -> io::Result<u16> {
     let bind = |port| TcpListener::bind((Ipv4Addr::UNSPECIFIED, port));
@@ -198,7 +205,8 @@ fn prepare(hub: &Arc<Hub>, wire: &mut BufReader<Wire>, address: Ipv4Addr, asked:
         _ => None,
     };
     let from = alias(&asked.info.alias);
-    if text.is_none() && !save::has_room(&hub.downloads, bytes) {
+    let root = hub.root();
+    if text.is_none() && !save::has_room(&root, bytes) {
         hub.tell(&Told::Refused { from, bytes });
         return refuse(403, "Not enough room");
     }
@@ -219,7 +227,7 @@ fn prepare(hub: &Arc<Hub>, wire: &mut BufReader<Wire>, address: Ipv4Addr, asked:
         answer: Mutex::default(),
         is_over: AtomicBool::new(false),
         files: Mutex::new(files),
-        folder: Mutex::new(Folder::new(&hub.downloads)),
+        folder: Mutex::new(Folder::new(&root)),
         paths: Mutex::default(),
         done: AtomicU64::new(0),
         bytes,
@@ -286,8 +294,14 @@ fn decision(session: &Session, wire: &mut BufReader<Wire>) -> Option<bool> {
 }
 
 /// The user decided.
-pub fn decide(hub: &Hub, id: u64, accept: bool) {
+pub fn decide(hub: &Hub, id: u64, accept: bool, folder: Option<PathBuf>) {
     if let Some(session) = lock(&hub.session).as_ref().filter(|session| session.id == id) {
+        if let Some(folder) = folder.filter(|_| accept && lock(&session.answer).is_none()) {
+            if !save::has_room(&folder, session.bytes) {
+                return hub.tell(&Told::Full { id });
+            }
+            *lock(&session.folder) = Folder::new(&folder);
+        }
         lock(&session.answer).get_or_insert(accept);
     }
 }
@@ -296,7 +310,7 @@ pub fn decide(hub: &Hub, id: u64, accept: bool) {
 pub fn cancel(hub: &Arc<Hub>, id: u64) {
     let Some(session) = lock(&hub.session).clone().filter(|session| session.id == id) else { return };
     if !session.is_accepted.load(Ordering::Relaxed) {
-        return decide(hub, id, false);
+        return decide(hub, id, false, None);
     }
     end(hub, &session, End::Cancelled);
     let hub = hub.clone();
@@ -414,7 +428,7 @@ fn save(
     sha256: Option<&str>,
     came: &mut u64,
 ) -> Result<(), Trouble> {
-    let (part, mut file) = Part::new(&hub.downloads).map_err(Trouble::Here)?;
+    let (part, mut file) = Part::new(&session.root()).map_err(Trouble::Here)?;
     let mut sum = sha256.filter(|sum| !sum.is_empty()).map(|sum| (sum, Context::new(&SHA256)));
     let mut buffer = vec![0; 128 * 1024];
     loop {

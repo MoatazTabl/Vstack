@@ -28,6 +28,10 @@ impl Folder {
         Self { root: root.into(), tops: HashMap::new() }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Give a file that is complete its name. Returns that, or the folder that came with it.
     pub fn keep(&mut self, part: Part, name: &str) -> io::Result<PathBuf> {
         let mut folders = place(name);

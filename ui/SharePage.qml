@@ -41,7 +41,7 @@ Item {
         id: stage
 
         color: ownStage.isOwn ? "transparent" : Theme.over(0.06)
-        height: parent.height - 84 - (recent.visible ? recent.height + 8 : 0)
+        height: parent.height - 120 - (recent.visible ? recent.height + 8 : 0)
         radius: Theme.round(18)
         width: parent.width
 
@@ -147,7 +147,7 @@ Item {
     // Who can send to us, and as whom they see us
     Rectangle {
         color: ownMe.isOwn ? "transparent" : Theme.over(0.06)
-        height: 76
+        height: 112
         radius: Theme.round(18)
         width: parent.width
         y: parent.height - height
@@ -232,6 +232,60 @@ Item {
             width: parent.width - 72 - choice.width - 24
             x: 72
             y: 42
+        }
+        Rectangle {
+            color: Theme.over(0.1)
+            height: 1
+            width: parent.width - 32
+            x: 16
+            y: 74
+        }
+        Icon {
+            color: Theme.second
+            path: "M1.500 3.500h4.500l1.500 2h7v8h-13z"
+            size: 15
+            x: 30
+            y: 86
+        }
+        Label {
+            color: root.share.noFolder ? Theme.fileInk : Theme.main
+            elide: Text.ElideMiddle
+            height: 20
+            size: 12
+            text: (root.share.noFolder ? qsTr("%1 is missing, so files go to Downloads") : qsTr("Files go to %1")).arg("\u2066" + (root.share.folder ?? "") + "\u2069") // a path, also in Arabic
+            width: own.x - x - 12
+            x: 72
+            y: 83
+        }
+        Row {
+            id: own
+
+            spacing: 6
+            x: parent.width - width - 14
+            y: 81
+
+            Button {
+                height: 24
+                size: 11
+                text: qsTr("Use Downloads")
+                visible: root.share.ownFolder ?? false
+                width: 112
+
+                onClicked: Ui.call({
+                    do: "sharefolder",
+                    id: 0,
+                    path: ""
+                })
+            }
+            Button {
+                Accessible.description: qsTr("Choose where to save files")
+                height: 24
+                size: 11
+                text: qsTr("Change")
+                width: 76
+
+                onClicked: Ui.pickFolder(root.Window.window, 0)
+            }
         }
         Rectangle {
             id: choice

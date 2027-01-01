@@ -94,6 +94,8 @@ pub struct Settings {
     /// if that is empty.
     pub share_always: bool,
     pub share_name: String,
+    /// Where files go that come from others. Into the downloads if this is empty.
+    pub share_folder: String,
     /// The device that got something last.
     pub share_last: String,
     pub resource_history: bool,
@@ -121,6 +123,7 @@ impl Default for Settings {
             shelf_tidy: true,
             share_always: true,
             share_name: String::new(),
+            share_folder: String::new(),
             share_last: String::new(),
             resource_history: false,
             limits: Limits::default(),
